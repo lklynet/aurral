@@ -3,6 +3,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
+import { UUID_REGEX } from "../../lib/uuid.ts";
+import { trackSearchArtist } from "./downloadJobs/trackSearchQueries.ts";
 import {
   DownloadFailedError,
   DownloadUnlistedError,
@@ -15,13 +17,18 @@ import {
 import { getDownloadClient, getUsenetClient } from "./download/downloadClientSettings.ts";
 import { enqueueSystemTask } from "./jobs/systemTasks.ts";
 import { createSearchResultCache } from "./downloadJobs/searchResultCache.ts";
-import type { ReleaseManifest } from "./releaseManifest.ts";
+import { sameVersion, type ReleaseManifest } from "./releaseManifest.ts";
 import {
+  buildUsenetAliasQueries,
+  buildUsenetCoreTrackQuery,
   buildUsenetSearchQueries,
   isAudioFile,
+  isPlausibleUsenetCandidate,
   isProwlarrMusicQuery,
+  newznabQueryText,
   rankUsenetReleases,
   selectRankedUsenetCandidates,
+  selectUsenetAlbumCandidates,
   type UsenetRelease,
   type UsenetSearchContext,
 } from "./downloadJobs/usenetReleaseSearch.ts";
@@ -30,14 +37,26 @@ import { getPathMappings, resolveLocalPath } from "./pathMappings.ts";
 import { mergeSearchResults } from "./pipelineHelpers.ts";
 import { prowlarrClient } from "./prowlarrClient.ts";
 import {
+  getIsrcRecordingAliases,
+  getRecordingReleases,
+  getSingleSourceAlbum,
+  searchTracks,
+} from "./providers/metadataProvider.ts";
+import {
   classifyAdvertisedQuality,
   orderAdvertisedQualityCandidates,
 } from "./qualityProfileModel.ts";
 import { getQualityProfile } from "./qualityProfile.ts";
 import { isUsenetClientKey } from "./usenetClientCommon.ts";
+import { bestArtistSimilarity, titleSimilarity } from "./trackMatching/nativeMatcher.ts";
 
 const MIN_CANDIDATES = 2;
 const MAX_CANDIDATES = 5;
+const MAX_ALTERNATE_ALBUM_QUERIES = 3;
+const CATALOGUE_SEARCH_DURATION_GAP_MS = 5000;
+const VINYL_LISTING = /(?:^|[\s._-])(?:lp|vinyl)(?=$|[\s._-])/iu;
+const SCENE_WEB_FLAC =
+  /(?:^|[\s._-])(16|24|32)[-/](44\.1|48|88\.2|96|176\.4|192|352\.8|384)[\s._-]+web[\s._-]+flac(?=$|[\s._-])/iu;
 const MANUAL_RESULTS = 100;
 const SKIPPED_FOLDERS = new Set(["__macosx", ".sync", ".ds_store"]);
 
@@ -166,6 +185,99 @@ async function queueState({ client, nzbId }: ReturnType<typeof pendingDownload>)
   if (!slot) return null;
   return (await client.needsPassword(slot)) ? "locked" : "waiting";
 }
+function sourceAlbumForSingle(track: ResolvedTrack, recordingMbid: string) {
+  const { albumMbid } = track;
+  if (!albumMbid || !UUID_REGEX.test(albumMbid)) return null;
+  return getSingleSourceAlbum(albumMbid, recordingMbid).catch(() => null);
+}
+
+async function officialRecordingPlacements(recordingMbid: string) {
+  const lookup = await getRecordingReleases(recordingMbid).catch(() => null);
+  return (lookup?.placements ?? [])
+    .filter((placement) => placement.status === "Official" && placement.tracks.length > 0)
+    .sort(
+      (left, right) =>
+        Number(left.secondaryTypes.includes("Compilation")) -
+          Number(right.secondaryTypes.includes("Compilation")) ||
+        (left.firstReleaseDate || left.releaseDate || "9999").localeCompare(
+          right.firstReleaseDate || right.releaseDate || "9999",
+        ),
+    );
+}
+
+async function* recordingReleasePlacements(recordingMbid: string) {
+  yield* await officialRecordingPlacements(recordingMbid);
+  const aliases = await getIsrcRecordingAliases(recordingMbid).catch(() => []);
+  for (const alias of aliases) {
+    yield* await officialRecordingPlacements(alias);
+  }
+}
+
+async function findCatalogueTrack(track: ResolvedTrack, artist: string) {
+  const { trackName, durationMs } = track;
+  if (!trackName || !durationMs) return null;
+  const artistMbid = track.artistName?.trim() === artist ? track.artistMbid : null;
+  const results = await searchTracks(trackName, { artistName: artist }).catch(() => []);
+  const matches = new Map(
+    results
+      .filter(
+        (hit) =>
+          UUID_REGEX.test(hit.recordingId) &&
+          (!artistMbid || artistMbid === hit.artistId) &&
+          bestArtistSimilarity(artist, hit.artistName) === 1 &&
+          titleSimilarity(trackName, hit.title) === 1 &&
+          sameVersion(trackName, hit.title) &&
+          hit.durationMs != null &&
+          Math.abs(hit.durationMs - durationMs) <= CATALOGUE_SEARCH_DURATION_GAP_MS,
+      )
+      .map((hit) => [hit.recordingId, hit]),
+  );
+  return matches.size === 1 ? (matches.values().next().value ?? null) : null;
+}
+
+async function alternateAlbumContext(track: ResolvedTrack, artist: string) {
+  const discovered = track.trackMbid ? null : await findCatalogueTrack(track, artist);
+  const recordingMbid = track.trackMbid || discovered?.recordingId;
+  if (!recordingMbid || !UUID_REGEX.test(recordingMbid)) return null;
+  const catalogueAlbum =
+    discovered?.albumId && discovered.albumTitle
+      ? { id: discovered.albumId, title: discovered.albumTitle }
+      : null;
+  return { recordingMbid, catalogueAlbum };
+}
+
+async function* otherOfficialAlbumTitles(
+  track: ResolvedTrack,
+  recordingMbid: string,
+  catalogueAlbum: { id: string; title: string } | null,
+) {
+  const groups = new Set([track.albumMbid?.toLowerCase()]);
+  const titles = new Set(["", newznabQueryText(track.albumName).toLowerCase()]);
+  const source = catalogueAlbum ?? (await sourceAlbumForSingle(track, recordingMbid));
+  if (source && !titles.has(newznabQueryText(source.title).toLowerCase())) {
+    groups.add(source.id);
+    titles.add(newznabQueryText(source.title).toLowerCase());
+    yield source.title;
+  }
+  for await (const placement of recordingReleasePlacements(recordingMbid)) {
+    if (groups.has(placement.releaseGroupMbid)) continue;
+    const title = placement.releaseGroupTitle || placement.releaseTitle;
+    if (!title) continue;
+    const queryTitle = newznabQueryText(title).toLowerCase();
+    if (titles.has(queryTitle)) continue;
+    groups.add(placement.releaseGroupMbid);
+    titles.add(queryTitle);
+    yield title;
+  }
+}
+
+function completeAlbumDuration(album: AlbumQuery, track: ResolvedTrack | null) {
+  const tracks = album.tracks;
+  if (!tracks.length || (track && !album.releaseMbid)) return 0;
+  if (tracks.some((entry) => !entry.durationMs)) return 0;
+  return tracks.reduce((sum, entry) => sum + (entry.durationMs || 0), 0);
+}
+
 
 const cleanupFingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -231,12 +343,14 @@ function createUsenetSource() {
     const albumGrab = !track;
     // A live album's releases say "(Live)"; only the release record says the album is live.
     const context: UsenetSearchContext = {
-      ...(track ?? {
-        artistName: album.artist,
-        albumName: album.title,
-        albumTrackCount: album.tracks.length || null,
-        releaseTracks: album.tracks,
-      }),
+      ...(track
+        ? { ...track, releaseTracks: album.tracks }
+        : {
+            artistName: album.artist,
+            albumName: album.title,
+            albumTrackCount: album.tracks.length || null,
+            releaseTracks: album.tracks,
+          }),
       secondaryTypes: releaseTypes(manifest),
     };
     const indexers = (await prowlarrClient.getEnabledUsenetIndexers().catch(() => [])).filter(
@@ -253,22 +367,33 @@ function createUsenetSource() {
       currentTier: upgrade?.currentTier ?? null,
       upgrade: upgrade !== null,
       readName: (entry: { raw: { release: UsenetRelease } }) => entry.raw.release.title,
+      readAdvertised: (entry: { raw: { release: UsenetRelease } }) => {
+        const parts = SCENE_WEB_FLAC.exec(entry.raw.release.title || "");
+        return parts ? { bitDepth: Number(parts[1]), sampleRate: Number(parts[2]) * 1000 } : null;
+      },
     };
     const allowed = (release: UsenetRelease) => !denied.has(releaseIdentity(release.guid));
     const found: UsenetRelease[] = [];
     const seen = new Set<string>();
     let lastError = "";
-    const ordered = () => {
-      const identities = new Set<string>();
-      return orderAdvertisedQualityCandidates(
-        rankUsenetReleases(found, context).filter(
-          (entry) => entry.releaseAdmissible && (!albumGrab || entry.resolvedAlbumName),
-        ),
-        quality,
-      ).filter((entry) => {
-        const identity = releaseIdentity(entry.raw.release.guid);
+    const identityOf = (release: UsenetRelease) =>
+      releaseIdentity(release.guid) || releaseKey(release);
+    const ordered = (request = context, excluded?: ReadonlySet<string>) => {
+      const identities = new Set(excluded);
+      const ranked = rankUsenetReleases(found, request).filter(
+        (entry) => entry.releaseAdmissible && (!albumGrab || entry.resolvedAlbumName),
+      );
+      if (request !== context) {
+        // A vinyl archive can contain one file per side instead of individual tracks.
+        ranked.sort(
+          (left, right) =>
+            Number(VINYL_LISTING.test(left.raw.file)) - Number(VINYL_LISTING.test(right.raw.file)),
+        );
+      }
+      return orderAdvertisedQualityCandidates(ranked, quality).filter((entry) => {
+        const identity = identityOf(entry.raw.release);
         if (identities.has(identity)) return false;
-        if (identity) identities.add(identity);
+        identities.add(identity);
         return true;
       });
     };
@@ -281,15 +406,78 @@ function createUsenetSource() {
         return [];
       }
     };
-    for (const query of buildUsenetSearchQueries(context, {
-      musicSearch: indexers.length > 0,
-      albumGrab,
-    })) {
-      if (ordered().length >= MIN_CANDIDATES) break;
+    const collect = async (query: string) => {
       const releases = await fetchQueryReleases(query);
       mergeSearchResults(found, seen, releases.filter(allowed), releaseKey);
+    };
+    async function searchCandidates(queries: string[]) {
+      const duration = completeAlbumDuration(album, track);
+      const plausibleCount = (ranked: ReturnType<typeof ordered>) =>
+        ranked.filter((candidate) => isPlausibleUsenetCandidate(candidate, duration)).length;
+      for (const query of queries) {
+        if (plausibleCount(ordered()) >= MIN_CANDIDATES) break;
+        await collect(query);
+      }
+      let ranked = ordered();
+      const retries = new Set([
+        track ? buildUsenetCoreTrackQuery(context) : null,
+        ...buildUsenetAliasQueries(context, albumGrab),
+      ]);
+      for (const query of retries) {
+        if (plausibleCount(ranked) > 0 || lastError) break;
+        if (!query || queries.includes(query)) continue;
+        await collect(query);
+        ranked = ordered();
+      }
+      return ranked;
     }
-    const candidates = selectRankedUsenetCandidates(ordered(), MAX_CANDIDATES);
+    async function searchOtherAlbums(request: ResolvedTrack, excluded: ReadonlySet<string>) {
+      const performer = trackSearchArtist(request);
+      const artist = newznabQueryText(performer);
+      if (!artist) return [];
+      const lookup = await alternateAlbumContext(request, performer);
+      if (!lookup) return [];
+      let searches = 0;
+      for await (const title of otherOfficialAlbumTitles(
+        request,
+        lookup.recordingMbid,
+        lookup.catalogueAlbum,
+      )) {
+        searches += 1;
+        await collect(`${artist} ${newznabQueryText(title)}`);
+        const matches = ordered(
+          {
+            ...context,
+            albumName: title,
+            releaseYear: null,
+            albumTrackCount: null,
+            releaseTracks: undefined,
+          },
+          excluded,
+        ).filter((entry) => entry.resolvedAlbumName);
+        if (matches.length || lastError) return matches;
+        if (searches >= MAX_ALTERNATE_ALBUM_QUERIES) break;
+      }
+      return [];
+    }
+    async function selectCandidates() {
+      const ranked = await searchCandidates(
+        buildUsenetSearchQueries(context, { musicSearch: indexers.length > 0, albumGrab }),
+      );
+      const primary = selectUsenetAlbumCandidates(
+        ranked,
+        MAX_CANDIDATES,
+        completeAlbumDuration(album, track),
+      );
+      if (!track || primary.length >= MIN_CANDIDATES || lastError) return primary;
+      const excluded = new Set(primary.map(({ raw }) => identityOf(raw.release)));
+      const alternate = await searchOtherAlbums(track, excluded);
+      const albums = selectUsenetAlbumCandidates(alternate, MAX_CANDIDATES - primary.length, 0);
+      return primary.some((entry) => entry.resolvedAlbumName)
+        ? primary.concat(albums)
+        : albums.concat(primary);
+    }
+    const candidates = await selectCandidates();
     if (candidates.length === 0 && lastError && found.length === 0)
       throw new DownloadSourceError(`Prowlarr search failed: ${lastError}`);
     return candidates.map(({ raw, score, resolvedAlbumName }) =>
