@@ -839,26 +839,27 @@ export class FlowTrackSource {
   ): Promise<TrackPick | null> {
     if (this._hasYears(filters))
       return this._pickTrackInYears(name, filters, deepDive, owned, artistMbid, heardSongKeys);
-    const trackList = await this._getFreshTopTrackList(name, artistMbid, heardSongKeys);
     const ranges = this._deepDiveRanges(deepDive);
-    if (owned) {
-      const picked = this._pickTrackFromRangesWithOwnedAlbums(
-        trackList,
-        owned.ownedTitles,
-        owned.ownedAlbums,
-        ranges,
-      );
-      return picked
-        ? {
-            trackName: picked.pick.name,
-            albumName: picked.albumName || picked.pick.albumName,
-            albumMbid: picked.pick.albumMbid,
-            trackMbid: picked.pick.mbid,
-            durationMs: picked.pick.durationMs,
-          }
-        : null;
-    }
-    const pick = this._pickTrackFromRanges(trackList, ranges);
+    const fresh = await this._getFreshTopTrackList(name, artistMbid, heardSongKeys);
+    return (
+      this._pickTopTrack(fresh, ranges, owned) ??
+      this._pickTopTrack(await this._getArtistTopTrackList(name, artistMbid), ranges, owned)
+    );
+  }
+
+  _pickTopTrack(
+    trackList: ArtistTopTrack[],
+    ranges: DeepDiveRange[],
+    owned: Ownership | null,
+  ): TrackPick | null {
+    const pick = owned
+      ? this._pickTrackFromRangesWithOwnedAlbums(
+          trackList,
+          owned.ownedTitles,
+          owned.ownedAlbums,
+          ranges,
+        )?.pick
+      : this._pickTrackFromRanges(trackList, ranges);
     return pick
       ? {
           trackName: pick.name,

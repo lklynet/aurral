@@ -833,6 +833,25 @@ test("a flow leads with an artist's best-known songs and skips the last run's", 
   assert.ok((second.get("Song 2")?.length ?? 0) >= 35);
 });
 
+test("a song heard lately is still picked when the Library owns the artist's other albums", async () => {
+  const source = new FlowTrackSource();
+  source._getArtistTopTrackList = async () => [
+    topTrack("Heard", "Missing Album"),
+    topTrack("Unheard", "Owned Album"),
+  ];
+
+  const pick = await source._pickTrack(
+    "Artist",
+    source._buildFilters({}, new Set()),
+    false,
+    { ownedTitles: new Set(), ownedAlbums: new Set(["owned album"]) },
+    null,
+    new Set([favoriteSongKey("Artist", "Heard")]),
+  );
+
+  assert.equal(pick?.trackName, "Heard");
+});
+
 test("trending puts the chart's best fits for someone first", async () => {
   const source = new FlowTrackSource();
   source._getTrendingChart = async () =>
