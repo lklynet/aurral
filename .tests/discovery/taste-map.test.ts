@@ -1,6 +1,7 @@
 import { stat, writeFile, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import assert from "node:assert/strict";
+import * as v from "valibot";
 import { afterAll, beforeEach, test } from "vite-plus/test";
 import {
   parseTasteMap,
@@ -29,6 +30,9 @@ const [
   { rankSongs },
   { buildDiscoveryPlaylists, getDiscoveryPlaylist },
   { flowTrackSource },
+  { enqueueUserDiscoveryRefreshes },
+  { discoveryUserRefreshQueue, discoveryPlaylistQueue },
+  { discoveryUserRefreshSchema },
 ] = await setupIsolatedBackend(
   "taste-map",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -40,6 +44,9 @@ const [
   () => import("../../backend/services/discovery/songPicks.ts"),
   () => import("../../backend/services/discovery/discoveryPlaylists.ts"),
   () => import("../../backend/services/flows/flowTrackSource.ts"),
+  () => import("../../backend/services/discovery/userRefreshRequests.ts"),
+  () => import("../../backend/services/jobs/queues.ts"),
+  () => import("../../backend/services/discoveryUserRefreshWorker.ts"),
 );
 
 const mbid = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
@@ -331,4 +338,59 @@ test("without any plays, the whole Library shapes the picks and stays out of the
   await discovery.updateUserDiscoveryCache(user.id);
   const picks = names(getUserDiscovery(user.id, 0).body.recommendations);
   assert.deepEqual(picks, ["Jazz Close", "Metal Played", "Metal Close"]);
+});
+
+test("an update rebuilds older picks and playlists once, then picks follow every few songs", async () => {
+  respond = published;
+  useMirror("updated");
+  const user = userOps.createUser("regular", "hash");
+  assert.ok(user);
+  const start = Date.now();
+  const play = (count: number, playedAt: number) => {
+    for (let index = 0; index < count; index += 1) {
+      playEvents.recordPlayEvent(user.id, {
+        trackId: `track:${playedAt + index}`,
+        title: `Song ${playedAt + index}`,
+        artist: "Jazz Played",
+        playedAt: playedAt + index,
+        source: "native-player",
+      });
+    }
+  };
+  play(5, start - 10_000);
+  dbOps.updateDiscoveryCache(
+    {
+      recommendations: [{ id: mbid(6), name: "Unrelated" }],
+      basedOn: [{ name: "Jazz Played", id: mbid(2), source: "local" }],
+      metadata: {
+        refreshStartedAt: start - 2000,
+        refreshFinishedAt: start - 1000,
+        lastRunStartedAt: start - 2000,
+        listeningThrough: start - 2000,
+      },
+    },
+    `user:${user.id}`,
+  );
+  const refresh = async () => {
+    enqueueUserDiscoveryRefreshes("scheduled");
+    const job = discoveryUserRefreshQueue.list()[0];
+    if (!job?.payload) return null;
+    discoveryUserRefreshQueue.cancel(job.id);
+    const { requestedAt, listeningSince } = v.parse(discoveryUserRefreshSchema, job.payload);
+    await discovery.updateUserDiscoveryCache(user.id, { requestedAt, listeningSince });
+    return listeningSince == null ? "rebuilt" : "followed listening";
+  };
+
+  assert.equal(await refresh(), "rebuilt");
+  assert.equal(names(getUserDiscovery(user.id, 0).body.recommendations)?.[0], "Jazz Close");
+  assert.ok(discoveryPlaylistQueue.list().some(({ payload }) => payload?.userId === user.id));
+  assert.equal(await refresh(), null);
+
+  const heard = Date.now() - 1000;
+  dbOps.updateDiscoveryCache({ metadata: { listeningThrough: heard } }, `user:${user.id}`);
+  play(2, heard + 1);
+  assert.equal(await refresh(), null);
+  play(1, heard + 3);
+  assert.equal(await refresh(), "followed listening");
+  assert.equal(await refresh(), null);
 });

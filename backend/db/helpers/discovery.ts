@@ -21,6 +21,7 @@ const metadataSchema = v.looseObject({
   enrichmentProgressMessage: nullableText,
   lastRunStartedAt: count,
   listeningThrough: count,
+  fromTasteMap: lenient(v.boolean()),
   refreshRequestedAt: count,
   refreshStartedAt: count,
   refreshFinishedAt: count,
