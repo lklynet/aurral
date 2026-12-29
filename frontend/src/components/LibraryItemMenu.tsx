@@ -65,6 +65,7 @@ export type LibraryMenuItem = {
   submenuContent?: (props: { closeMenu: (restoreFocus?: boolean) => void }) => ReactNode;
   to?: To;
   state?: unknown;
+  href?: string;
 };
 
 type MenuGroupInput = readonly (LibraryMenuItem | null | undefined | false)[];
@@ -241,6 +242,32 @@ function LibraryMenuLeafRow({
       {item.sectionTitle}
     </div>
   ) : null;
+
+  if (item.href && !item.disabled) {
+    return (
+      <div>
+        {separator}
+        {heading}
+        <a
+          href={item.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          role="menuitem"
+          className="artist-menu-item"
+          onPointerEnter={onPointerEnter}
+          onClick={(event) => {
+            event.stopPropagation();
+            closeMenu();
+          }}
+        >
+          <span className="artist-menu-item__main">
+            {Icon ? <Icon className="artist-icon-sm" /> : null}
+            {item.label}
+          </span>
+        </a>
+      </div>
+    );
+  }
 
   if (item.to && !item.disabled) {
     return (

@@ -58,6 +58,7 @@ import { type ReleaseGroupTrack } from "../../utils/api/endpoints/artists.ts";
 import { useReleaseGroupTracks } from "../../hooks/useReleaseGroupTracks.ts";
 import { formatArtistCredit } from "../../../../lib/artistCredit.ts";
 import { buildAlbumAddAction, countReleaseTracks } from "../../utils/albumAddAction";
+import { musicBrainzAlbumMenuItemForAlbum } from "../../utils/musicBrainzLink";
 import {
   firstAvailableFile,
   type LibraryAlbum,
@@ -470,6 +471,7 @@ function buildAlbumMenuItems(params: {
   title: string;
   artistName: string;
   releaseTracks: ReleaseGroupTrack[];
+  musicBrainzItem: LibraryMenuItem | null;
 }): LibraryMenuItem[] {
   if (params.libraryAlbum) {
     return params.actions.albumMenuItems(params.libraryAlbum, params.libraryArtist, {
@@ -486,6 +488,7 @@ function buildAlbumMenuItems(params: {
         params.loadAlbumDetail,
       ),
       monitoringItem: params.albumMonitoringMenuItem,
+      extra: params.musicBrainzItem ? [params.musicBrainzItem] : [],
     });
   }
   return [
@@ -509,6 +512,7 @@ function buildAlbumMenuItems(params: {
           params.title,
         ),
     },
+    ...(params.musicBrainzItem ? [params.musicBrainzItem] : []),
   ];
 }
 
@@ -1134,7 +1138,6 @@ function useAlbumReleaseData(params: {
     libraryTitle: params.libraryAlbum?.title,
     seedTitle: routeSeed?.title,
   });
-
   return {
     releaseGroupMbid,
     routeSeed,
@@ -1760,6 +1763,11 @@ function AlbumPage() {
               title: rel.title,
               artistName: rel.artistName,
               releaseTracks: view.releaseTracks,
+              musicBrainzItem: musicBrainzAlbumMenuItemForAlbum({
+                editions: rel.editions,
+                libraryAlbum: lib.libraryAlbum,
+                releaseGroupMbid: rel.releaseGroupMbid,
+              }),
             })}
           />
         }
