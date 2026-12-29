@@ -566,11 +566,9 @@ const v1 = new Hono<Env>()
     return saved ? c.json(saved) : c.json({ error: "not_found" }, 404);
   })
   .delete("/backups", async (c) => {
-    const storage = backupStorage(c.env);
-    if (!storage) return c.json({ error: "backups_unconfigured" }, 503);
     const link = await linkDetailsOf(c);
     if (!link) return linkRevoked(c);
-    await deleteServerBackups(storage, backupOwner(link));
+    await deleteServerBackups(c.env, backupOwner(link));
     return c.body(null, 204);
   })
   .post("/restores", json(restoreStartSchema), async (c) => {
@@ -1829,9 +1827,8 @@ const pages = new Hono<Env>()
   })
   .post("/account/backups/:instanceId/delete", async (c) => {
     const session = await sessionOf(c);
-    const storage = backupStorage(c.env);
-    if (session && storage) {
-      await deleteServerBackups(storage, {
+    if (session) {
+      await deleteServerBackups(c.env, {
         accountId: session.user.id,
         instanceId: c.req.param("instanceId"),
       });

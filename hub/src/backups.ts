@@ -91,13 +91,17 @@ export async function startBackup(storage: Storage, owner: Owner, now = Date.now
       .bind(owner.instanceId, owner.accountId)
       .first<string>("name"),
     db
-      .prepare("SELECT COALESCE(SUM(size), 0) AS size FROM connect_backups WHERE account_id = ?")
-      .bind(owner.accountId)
+      .prepare(
+        // An upload counts at full size until it finishes. This server's own is replaced below.
+        `SELECT COALESCE(SUM(CASE WHEN upload_id IS NULL THEN size WHEN instance_id = ?2 THEN 0 ELSE ?3 END), 0) AS size
+         FROM connect_backups WHERE account_id = ?1`,
+      )
+      .bind(owner.accountId, owner.instanceId, MAX_BACKUP_BYTES)
       .first<number>("size"),
   ]);
   if (!entitlement.active) return { ok: false as const, error: "subscription_required" as const };
   if (serverName === null) return { ok: false as const, error: "connect_not_enabled" as const };
-  if ((stored ?? 0) > MAX_ACCOUNT_BYTES) {
+  if ((stored ?? 0) + MAX_BACKUP_BYTES > MAX_ACCOUNT_BYTES) {
     return { ok: false as const, error: "backup_storage_full" as const };
   }
   await removeBackups(
@@ -173,8 +177,10 @@ export async function finishBackup(storage: Storage, owner: Owner, id: string, e
   return { size, createdAt: row.created_at };
 }
 
-export const deleteServerBackups = async (storage: Pick<Storage, "db" | "bucket">, owner: Owner) =>
-  removeBackups(storage, await serverBackups(storage.db, owner));
+export async function deleteServerBackups(env: Bindings, owner: Owner) {
+  if (!env.BACKUPS) return;
+  await removeBackups({ db: env.DB, bucket: env.BACKUPS }, await serverBackups(env.DB, owner));
+}
 
 export async function deleteAccountBackups(env: Bindings, accountId: string) {
   if (!env.BACKUPS) return;

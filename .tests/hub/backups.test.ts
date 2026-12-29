@@ -277,6 +277,26 @@ test("seven daily and four weekly copies are kept", async () => {
   assert.ok((ages.at(-1) ?? 0) >= 27 && (ages.at(-1) ?? 0) <= 35, `oldest is ${ages.at(-1)} days`);
 });
 
+test("uploads in progress on other servers count toward the account's storage", async () => {
+  const ada = await account("ada");
+  const server = await linkedServer(ada.accountId, "Home");
+  await server.connect();
+  const insert = (id: string, uploadId: string | null, size: number) =>
+    db
+      .prepare(
+        "INSERT INTO connect_backups (id, account_id, instance_id, server_name, upload_id, size, created_at) VALUES (?, ?, 'other', 'Cabin', ?, ?, ?)",
+      )
+      .bind(id, ada.accountId, uploadId, size, Date.now())
+      .run();
+  await insert("stored", null, 19_600 * 1024 * 1024);
+  assert.equal((await start(server)).status, 201);
+  assert.equal((await start(server)).status, 201);
+  await insert("sending", "upload", 0);
+  const refused = await start(server);
+  assert.equal(refused.status, 403);
+  assert.deepEqual(await refused.json(), { error: "backup_storage_full" });
+});
+
 test("backups stay for 30 days after a plan ends, then go", async () => {
   const ada = await account("ada");
   const server = await linkedServer(ada.accountId, "Home");
@@ -319,7 +339,7 @@ test("turning backups off, the account page and deleting the account all remove 
   );
   const path = `/account/backups/${server.instanceId}/delete`;
   assert.ok((await page.text()).includes(path));
-  await postHubForm(env, path, {}, { jar: ada.jar });
+  await postHubForm({ ...env, BACKUP_KEY: undefined }, path, {}, { jar: ada.jar });
   assert.deepEqual(await objects(), []);
 
   await upload(server, [new Uint8Array([1])]);
