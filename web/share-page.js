@@ -10,6 +10,7 @@ if (root) {
   const input = form.querySelector("input");
   const error = form.querySelector("[role=alert]");
   const submit = form.querySelector("[type=submit]");
+  const pitch = document.querySelector("[data-pitch]");
   let saved = null;
   let pending = null;
   const normalize = (value) => {
@@ -31,6 +32,7 @@ if (root) {
     actions.hidden = false;
     form.hidden = true;
     server.hidden = !saved;
+    pitch.hidden = Boolean(saved);
     if (saved) address.textContent = saved.replace(/^https?:\/\//, "");
     for (const link of links) link.href = saved ? saved + link.dataset.path : "#aurral-url";
   };

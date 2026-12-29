@@ -402,6 +402,25 @@ html:has(.has-now) {
 .unavailable {
   text-align: center;
 }
+.pitch {
+  margin-top: 28px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  text-align: center;
+}
+.pitch-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+.pitch-text {
+  max-width: 250px;
+  margin: 4px auto 14px;
+  color: var(--text-muted);
+  font-size: 13px;
+  text-wrap: balance;
+}
 .listen-section {
   margin-top: 28px;
   padding-top: 20px;

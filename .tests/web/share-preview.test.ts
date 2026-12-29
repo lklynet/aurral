@@ -40,6 +40,8 @@ test("a shared track's preview resolves through iTunes", async () => {
     new RegExp(`<audio[^>]+src="${previewUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`),
   );
   assert.ok(html.includes("https://music.apple.com/us/album/song/7"));
+  const pitch = html.indexOf('href="/get"');
+  assert.ok(pitch > html.indexOf("data-player") && pitch < html.indexOf("Find it on"));
 });
 
 test("legacy Deezer preview route maps outage to 502 and missing track to 404", async () => {
