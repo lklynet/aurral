@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { getRequestListener } from "@hono/node-server";
 import { Hono } from "hono";
-import { compress } from "hono/compress";
 import { WebSocketServer } from "ws";
 import { isRootHtmlNavigation } from "../../../lib/connectTunnel.ts";
 import { getConnectConfig } from "./connectStore.ts";
+import { httpCompress } from "../../middleware/compress.ts";
 import { authenticateConnect } from "../../middleware/guards.ts";
 import {
   accountRequestLimit,
@@ -14,10 +14,11 @@ import {
 } from "../../middleware/rateLimit.ts";
 import { createRequestFailureLogger } from "../../middleware/requestFailureLogger.ts";
 import type { AppEnv } from "../../middleware/requestUser.ts";
-import { appOrigin, corsHeaders, securityHeaders } from "../../middleware/security.ts";
+import { appOrigin, connectSecurityHeaders, corsHeaders } from "../../middleware/security.ts";
 import { api, handleError } from "../../routes/api.ts";
 import subsonic from "../../routes/subsonic.ts";
 import { withLogContext } from "../logger.ts";
+import { runInRequestContext } from "../requestContext.ts";
 import { createShareApp } from "../shareLinks/shareListener.ts";
 import { websocketService } from "../websocketService.ts";
 
@@ -34,8 +35,10 @@ function createConnectApp() {
   const shareApp = createShareApp();
 
   return new Hono<AppEnv>({ strict: false })
-    .use((c, next) => withLogContext({ req: randomUUID().slice(0, 8) }, next))
-    .use(compress())
+    .use((_c, next) =>
+      withLogContext({ req: randomUUID().slice(0, 8) }, () => runInRequestContext(next)),
+    )
+    .use(httpCompress)
     .use(async (c, next) => {
       const incoming = c.env.incoming.headers;
       if (incoming["transfer-encoding"]) {
@@ -63,7 +66,7 @@ function createConnectApp() {
     })
     .use(corsHeaders)
     .use(createRequestFailureLogger())
-    .use(securityHeaders)
+    .use(connectSecurityHeaders)
     .use(anonymousRequestLimit)
     .use(authenticateConnect)
     .use(accountRequestLimit)
@@ -100,6 +103,9 @@ export async function startConnectListener(): Promise<ConnectListenerHandle> {
   const server: Server = createServer(
     getRequestListener(connectApp.fetch, { overrideGlobalObjects: false }),
   );
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.requestTimeout = 0;
   const wss = new WebSocketServer({ server, path: "/ws" });
   wss.on("connection", (ws, req) => {
     websocketService.handleConnection(ws, req, { strictSessionOnly: true });

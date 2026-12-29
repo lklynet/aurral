@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import * as v from "valibot";
 import { UUID_REGEX } from "../../../../lib/uuid.ts";
-import { noCache } from "../../../middleware/cacheHeaders.ts";
 import type { AppEnv } from "../../../middleware/requestUser.ts";
 import { validate } from "../../../middleware/validate.ts";
 import {
@@ -338,7 +337,7 @@ export default new Hono<AppEnv>()
       );
     }
   })
-  .get("/recent", noCache, (c) => {
+  .get("/recent", (c) => {
     try {
       const artists = getRecentlyAddedLibraryArtists({ availableOnly: true, limit: 20 });
       const versions = getLibraryArtworkVersions(
@@ -364,7 +363,7 @@ export default new Hono<AppEnv>()
         userId: c.var.user?.id ?? null,
         limit: RAIL_RELEASE_LIMIT,
       });
-      c.header("Cache-Control", "private, no-store");
+      c.header("Cache-Control", "private, no-cache");
       return c.json(releases, 200);
     } catch (error) {
       return c.json(
@@ -377,7 +376,7 @@ export default new Hono<AppEnv>()
     const { when, offset = 0, limit = 24 } = c.req.valid("query");
     try {
       const feed = await getReleaseFeed({ userId: c.var.user?.id ?? null, when, offset, limit });
-      c.header("Cache-Control", "private, no-store");
+      c.header("Cache-Control", "private, no-cache");
       return c.json(feed, 200);
     } catch (error) {
       return c.json(

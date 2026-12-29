@@ -1,4 +1,4 @@
-import { GUEST } from "./utils/server.ts";
+import { GUEST, HOSTED } from "./utils/server.ts";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App.tsx";
@@ -43,7 +43,11 @@ const waitBriefly = (promises: (Promise<unknown> | null)[], maxWaitMs: number) =
   ]);
 };
 
-if (!window.location.pathname.endsWith("/oauth.html")) {
+let mounted = false;
+
+export function mountApp() {
+  if (mounted || window.location.pathname.endsWith("/oauth.html")) return;
+  mounted = true;
   window.addEventListener("vite:preloadError", () => {
     const sessionStorage = getBrowserStorage("session");
     const lastAt = Number(sessionStorage?.getItem(UPDATE_RELOAD_AT_KEY) || 0);
@@ -78,3 +82,5 @@ if (!window.location.pathname.endsWith("/oauth.html")) {
     );
   });
 }
+
+if (!HOSTED) mountApp();

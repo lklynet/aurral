@@ -1121,3 +1121,66 @@ test("desktop direct provider OAuth skips aurral.org approval page and redirects
   assert.ok(tokenBody.token);
   assert.equal(tokenBody.account.provider, "github");
 });
+
+test("ticket refresh skips connect_servers write when lanHints are unchanged and CORS caches preflights for 2h", async () => {
+  await reset();
+  const owner = await createAccount(8301, "ticket_cache");
+  const inst = makeInstance(120);
+  const linkToken = await linkServer(owner.accountId, inst.instanceId, "lee", "tkt_");
+
+  const reg = await api("/v1/connect/servers", {
+    method: "POST",
+    headers: { authorization: `Bearer ${linkToken}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      ...inst,
+      slug: "ticket-cache",
+      name: "Cache Box",
+      lanHints: ["http://192.168.1.50:2875"],
+      startTrial: true,
+    }),
+  });
+  assert.equal(reg.status, 201);
+
+  const initialUpdatedAt = await db
+    .prepare("SELECT updated_at FROM connect_servers WHERE instance_id = ?")
+    .bind(inst.instanceId)
+    .first<number>("updated_at");
+  assert.ok(initialUpdatedAt !== null);
+
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const sameHints = await api("/v1/connect/ticket", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...inst, lanHints: ["http://192.168.1.50:2875/"] }),
+  });
+  assert.equal(sameHints.status, 200);
+  const afterSameUpdatedAt = await db
+    .prepare("SELECT updated_at FROM connect_servers WHERE instance_id = ?")
+    .bind(inst.instanceId)
+    .first<number>("updated_at");
+  assert.equal(afterSameUpdatedAt, initialUpdatedAt);
+
+  const changedHints = await api("/v1/connect/ticket", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...inst, lanHints: ["http://192.168.1.51:2875"] }),
+  });
+  assert.equal(changedHints.status, 200);
+  const afterChanged = await db
+    .prepare("SELECT lan_hints, updated_at FROM connect_servers WHERE instance_id = ?")
+    .bind(inst.instanceId)
+    .first<{ lan_hints: string; updated_at: number }>();
+  assert.deepEqual(JSON.parse(afterChanged?.lan_hints ?? "[]"), ["http://192.168.1.51:2875"]);
+  assert.ok((afterChanged?.updated_at ?? 0) > initialUpdatedAt);
+
+  const preflight = await api("/v1/connect/servers", {
+    method: "OPTIONS",
+    headers: {
+      origin: APP_ORIGIN,
+      "access-control-request-method": "GET",
+      "access-control-request-headers": "authorization",
+    },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-max-age"), "7200");
+});

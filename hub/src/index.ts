@@ -31,10 +31,11 @@ import {
   disableConnectServer,
   discoverConnectServers,
   exchangeConnectAuthCode,
+  getConnectAccountIdentity,
   getConnectAccountSummary,
   getConnectBillingSummary,
+  getConnectProfileData,
   getOwnedConnectServer,
-  getOwnedConnectServers,
   hasManagedPolarSubscription,
   isAllowedPopupOrigin,
   isAllowedRedirectUri,
@@ -75,7 +76,6 @@ import {
 import { authorizeInstance, sha256Hex } from "./instances.ts";
 import {
   accountLink,
-  accountLinks,
   approveLink,
   linkStatus,
   linkedAccountId,
@@ -326,22 +326,6 @@ function formatSignedInLabel(provider: string | null, email: string | null) {
   if (provider) return `Signed in with ${PROVIDER_LABELS[provider] ?? "an unknown provider"}`;
   if (email && !isSyntheticIdentityEmail(email)) return `Signed in as ${email}`;
   return "Signed in with an unknown provider";
-}
-
-async function accountIdentityDetails(db: D1Database, accountId: string) {
-  const [provider, email] = await Promise.all([
-    db
-      .prepare("SELECT provider FROM identities WHERE account_id = ?")
-      .bind(accountId)
-      .first<string>("provider"),
-    db.prepare("SELECT email FROM accounts WHERE id = ?").bind(accountId).first<string>("email"),
-  ]);
-  const publicEmail = email && !isSyntheticIdentityEmail(email) ? email : null;
-  return {
-    provider: provider ?? (publicEmail ? "email" : null),
-    email: publicEmail,
-    signedInLabel: formatSignedInLabel(provider, email),
-  };
 }
 
 const rawBearer = (c: Context<Env>) => {
@@ -754,7 +738,7 @@ const v1 = new Hono<Env>()
       if (c.req.method === "OPTIONS") {
         c.header("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
         c.header("access-control-allow-headers", "Content-Type, Authorization");
-        c.header("access-control-max-age", "600");
+        c.header("access-control-max-age", "7200");
         return c.body(null, 204);
       }
     }
@@ -836,17 +820,18 @@ const v1 = new Hono<Env>()
     const body = c.req.valid("json");
     const exchanged = await exchangeConnectAuthCode(c.env.DB, body);
     if (!exchanged) return c.json({ error: "invalid_grant" }, 400);
-    const [handle, identity] = await Promise.all([
-      handleOf(c.env.DB, exchanged.accountId),
-      accountIdentityDetails(c.env.DB, exchanged.accountId),
-    ]);
+    const { handle, provider, email } = await getConnectAccountIdentity(
+      c.env.DB,
+      exchanged.accountId,
+    );
+    const publicEmail = email && !isSyntheticIdentityEmail(email) ? email : null;
     return c.json({
       token: exchanged.token,
       expiresAt: exchanged.expiresAt,
       account: {
         id: exchanged.accountId,
         handle,
-        provider: identity.provider ?? (identity.email ? "email" : null),
+        provider: provider ?? (publicEmail ? "email" : null),
       },
     });
   })
@@ -877,21 +862,17 @@ const v1 = new Hono<Env>()
     if (!accountId) return c.json({ error: "unauthorized" }, 401);
     const polar = polarConfig(c.env);
     const { connectDomain } = connectConfig(c.env);
-    const [handle, identity, links, entitlement, ownedServers] = await Promise.all([
-      handleOf(c.env.DB, accountId),
-      accountIdentityDetails(c.env.DB, accountId),
-      accountLinks(c.env.DB, accountId),
-      getConnectBillingSummary(c.env.DB, accountId),
-      getOwnedConnectServers(c.env.DB, accountId, connectDomain),
-    ]);
+    const { handle, provider, email, links, entitlement, ownedServers } =
+      await getConnectProfileData(c.env.DB, accountId, connectDomain);
+    const publicEmail = email && !isSyntheticIdentityEmail(email) ? email : null;
     const billingReady = isPolarBillingConfigured(polar);
     return c.json({
       account: {
         id: accountId,
         handle,
-        provider: identity.provider,
-        email: identity.email,
-        signedInLabel: identity.signedInLabel,
+        provider: provider ?? (publicEmail ? "email" : null),
+        email: publicEmail,
+        signedInLabel: formatSignedInLabel(provider, email),
       },
       entitlement,
       billing: {
@@ -1707,18 +1688,11 @@ const pages = new Hono<Env>()
     if ("page" in user) return user.page;
     const polar = polarConfig(c.env);
     const { connectDomain } = connectConfig(c.env);
-    const [provider, email, links, entitlement, servers, backups] = await Promise.all([
-      c.env.DB.prepare("SELECT provider FROM identities WHERE account_id = ?")
-        .bind(user.accountId)
-        .first<string>("provider"),
-      c.env.DB.prepare("SELECT email FROM accounts WHERE id = ?")
-        .bind(user.accountId)
-        .first<string>("email"),
-      accountLinks(c.env.DB, user.accountId),
-      getConnectBillingSummary(c.env.DB, user.accountId),
-      getOwnedConnectServers(c.env.DB, user.accountId, connectDomain),
-      backedUpServers(c.env.DB, user.accountId),
-    ]);
+    const [{ provider, email, links, entitlement, ownedServers: servers }, backups] =
+      await Promise.all([
+        getConnectProfileData(c.env.DB, user.accountId, connectDomain),
+        backedUpServers(c.env.DB, user.accountId),
+      ]);
     const signedInLabel = formatSignedInLabel(provider, email);
     const billingReady = isPolarBillingConfigured(polar);
     c.header("content-security-policy", pageCsp(POLAR_FORM_ACTION));

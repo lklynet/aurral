@@ -2,6 +2,13 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
+  API_CORS_EXPOSE_HEADERS,
+  API_CORS_PREFLIGHT_HEADERS,
+  SHARE_CORS_EXPOSE_HEADERS,
+  isAppOrigin,
+  shareCorsPreflightHeaders,
+} from "../../lib/connectCors.ts";
+import {
   CONNECT_SLUG_PATTERN,
   parseConnectJwks,
   parseTunnelTicket,
@@ -15,8 +22,10 @@ import {
   FRAME_REQ_DATA,
   FRAME_REQ_END,
   FRAME_REQ_HEAD,
+  FRAME_REQ_HEAD_END,
   FRAME_RES_DATA,
   FRAME_RES_END,
+  FRAME_RES_FULL,
   FRAME_RES_HEAD,
   FRAME_STREAM_PAUSE,
   FRAME_STREAM_RESUME,
@@ -29,12 +38,16 @@ import {
   FRAME_WS_OPEN,
   TUNNEL_CLOSE_EXPIRED,
   TUNNEL_CLOSE_REPLACED,
+  TUNNEL_PROTOCOL_HEADER,
+  TUNNEL_PROTOCOL_V2,
+  TUNNEL_WINDOW_ACK_THRESHOLD_BYTES,
   decodeFrame,
   decodeJsonPayload,
+  decodeResFullPayload,
   decodeTextPayload,
   encodeFrame,
   encodeJsonFrame,
-  encodeTextFrame,
+  encodeWindowUpdateFrame,
   filterHeaders,
   isRootHtmlNavigation,
   parseResHead,
@@ -67,6 +80,8 @@ type PendingHttpStream = {
   backpressured: boolean;
   shaped: boolean;
   ended: boolean;
+  sentBytes: number;
+  unackedBytes: number;
   pendingChunks: Uint8Array[];
   pendingBytes: number;
 };
@@ -83,6 +98,7 @@ type ActiveTunnel = {
   slug: string;
   instanceId: string;
   ws: WebSocket;
+  protocolVersion: 1 | 2;
   expiresAtMs: number;
   nextStreamId: number;
   streams: Map<number, PendingHttpStream | PendingWsStream>;
@@ -110,7 +126,30 @@ const REQUEST_HEADER_STRIP = new Set([
   "x-real-ip",
   "cf-connecting-ip",
   "forwarded",
+  "sec-ch-ua",
+  "sec-ch-ua-mobile",
+  "sec-ch-ua-platform",
+  "sec-ch-ua-full-version",
+  "sec-ch-ua-full-version-list",
+  "sec-ch-ua-arch",
+  "sec-ch-ua-model",
+  "sec-fetch-dest",
+  "sec-fetch-mode",
+  "sec-fetch-user",
+  "accept-language",
+  "priority",
+  "dnt",
+  "sec-gpc",
+  "upgrade-insecure-requests",
 ]);
+
+function requestHasBody(req: IncomingMessage): boolean {
+  if (req.headers["transfer-encoding"]) return true;
+  const rawLength = req.headers["content-length"];
+  if (rawLength === undefined) return false;
+  const length = Number(Array.isArray(rawLength) ? rawLength[0] : rawLength);
+  return Number.isFinite(length) && length > 0;
+}
 
 function toBytes(data: RawData): Uint8Array {
   if (Buffer.isBuffer(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
@@ -378,6 +417,25 @@ export function createRelayServer(options: RelayOptions = {}) {
     }
   }
 
+  function flushWindowAck(
+    tunnel: ActiveTunnel,
+    streamId: number,
+    stream: PendingHttpStream,
+    force = false,
+  ) {
+    if (tunnel.protocolVersion < 2 || stream.unackedBytes <= 0) return;
+    if (
+      !force &&
+      (stream.backpressured || stream.unackedBytes < TUNNEL_WINDOW_ACK_THRESHOLD_BYTES)
+    ) {
+      return;
+    }
+    if (tunnel.ws.readyState !== WebSocket.OPEN) return;
+    const ackBytes = stream.unackedBytes;
+    stream.unackedBytes = 0;
+    tunnel.ws.send(encodeWindowUpdateFrame(streamId, ackBytes));
+  }
+
   function writeHttpChunk(
     tunnel: ActiveTunnel,
     streamId: number,
@@ -390,6 +448,8 @@ export function createRelayServer(options: RelayOptions = {}) {
       return false;
     }
     const ok = stream.res.write(chunk);
+    stream.sentBytes += chunk.byteLength;
+    if (tunnel.protocolVersion >= 2) stream.unackedBytes += chunk.byteLength;
     if (!ok && !stream.backpressured) {
       const alreadyPaused = stream.shaped;
       stream.backpressured = true;
@@ -399,6 +459,7 @@ export function createRelayServer(options: RelayOptions = {}) {
       stream.res.once("drain", () => {
         stream.backpressured = false;
         if (tunnel.streams.get(streamId) !== stream) return;
+        flushWindowAck(tunnel, streamId, stream, true);
         if (stream.pendingChunks.length > 0) {
           flushShapedStreams(tunnel);
           return;
@@ -407,6 +468,8 @@ export function createRelayServer(options: RelayOptions = {}) {
           tunnel.ws.send(encodeFrame(FRAME_STREAM_RESUME, streamId));
         }
       });
+    } else {
+      flushWindowAck(tunnel, streamId, stream);
     }
     return true;
   }
@@ -431,14 +494,24 @@ export function createRelayServer(options: RelayOptions = {}) {
     return toWrite;
   }
 
+  function collectReadyShapedStreams(tunnel: ActiveTunnel): [number, PendingHttpStream][] {
+    const ready: [number, PendingHttpStream][] = [];
+    for (const [streamId, entry] of tunnel.streams) {
+      if (entry.kind === "http" && !entry.backpressured && entry.pendingChunks.length > 0) {
+        ready.push([streamId, entry]);
+      }
+    }
+    if (ready.length > 1) {
+      ready.sort(([, a], [, b]) => a.sentBytes - b.sentBytes);
+    }
+    return ready;
+  }
+
   function flushOneShapedPass(tunnel: ActiveTunnel): boolean {
     let progressed = false;
-    for (const [streamId, entry] of [...tunnel.streams]) {
+    for (const [streamId, entry] of collectReadyShapedStreams(tunnel)) {
       const available = Math.floor(tunnel.bucketTokens);
       if (available < 1) break;
-      if (entry.kind !== "http" || entry.backpressured || entry.pendingChunks.length === 0) {
-        continue;
-      }
       const toWrite = takePendingChunk(tunnel, entry, available);
       if (!toWrite) continue;
       progressed = true;
@@ -609,11 +682,57 @@ export function createRelayServer(options: RelayOptions = {}) {
     }
   }
 
+  function handleHttpFullFrame(
+    tunnel: ActiveTunnel,
+    stream: PendingHttpStream,
+    frame: NonNullable<ReturnType<typeof decodeFrame>>,
+  ) {
+    const decoded = decodeResFullPayload(frame.payload);
+    if (!decoded) {
+      resetHttpStream(tunnel, frame.streamId, stream);
+      return;
+    }
+    if (stream.headersSent || stream.res.writableEnded) return;
+    try {
+      applyResponseHeaders(stream.res, decoded.head.headers);
+      stream.res.writeHead(decoded.head.status);
+      stream.headersSent = true;
+    } catch {
+      resetHttpStream(tunnel, frame.streamId, stream);
+      return;
+    }
+    const { body } = decoded;
+    if (body.byteLength === 0) {
+      tunnel.streams.delete(frame.streamId);
+      stream.res.end();
+      return;
+    }
+    if (maxBytesPerSecond <= 0) {
+      tunnel.streams.delete(frame.streamId);
+      stream.res.end(body);
+      return;
+    }
+    refillBucket(tunnel, now());
+    if (Math.floor(tunnel.bucketTokens) >= body.byteLength) {
+      tunnel.bucketTokens -= body.byteLength;
+      tunnel.streams.delete(frame.streamId);
+      stream.res.end(body);
+      if (tunnel.bucketTokens < 1) scheduleShapedResume(tunnel);
+      return;
+    }
+    stream.ended = true;
+    forwardOrShapeHttpData(tunnel, frame.streamId, stream, body);
+  }
+
   function handleHttpStreamFrame(
     tunnel: ActiveTunnel,
     stream: PendingHttpStream,
     frame: NonNullable<ReturnType<typeof decodeFrame>>,
   ) {
+    if (frame.type === FRAME_RES_FULL) {
+      handleHttpFullFrame(tunnel, stream, frame);
+      return;
+    }
     if (frame.type === FRAME_RES_HEAD) {
       applyHttpHeadFrame(tunnel, stream, frame);
       return;
@@ -707,7 +826,11 @@ export function createRelayServer(options: RelayOptions = {}) {
     else handleWsStreamFrame(tunnel, ws, stream, frame);
   }
 
-  function registerTunnel(ticket: TunnelTicketPayload, ws: WebSocket): ActiveTunnel {
+  function registerTunnel(
+    ticket: TunnelTicketPayload,
+    ws: WebSocket,
+    protocolVersion: 1 | 2,
+  ): ActiveTunnel {
     const existingBySlug = tunnelsBySlug.get(ticket.slug);
     if (existingBySlug) {
       unregisterTunnel(existingBySlug, existingBySlug.instanceId !== ticket.sub);
@@ -723,6 +846,7 @@ export function createRelayServer(options: RelayOptions = {}) {
       slug: ticket.slug,
       instanceId: ticket.sub,
       ws,
+      protocolVersion,
       expiresAtMs: ticket.exp * 1000,
       nextStreamId: 1,
       streams: new Map(),
@@ -752,24 +876,70 @@ export function createRelayServer(options: RelayOptions = {}) {
     return 0;
   }
 
+  function isPublicCorsPath(pathname: string): boolean {
+    return (
+      pathname === "/rest" ||
+      pathname.startsWith("/rest/") ||
+      pathname.startsWith("/api/image-proxy/") ||
+      pathname.startsWith("/api/deezer/preview/")
+    );
+  }
+
+  function writePreflight(res: ServerResponse, headers: Record<string, string>) {
+    res.writeHead(204, headers);
+    res.end();
+  }
+
+  const appPreflightHeaders = (origin: string) => ({
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Expose-Headers": API_CORS_EXPOSE_HEADERS,
+    ...API_CORS_PREFLIGHT_HEADERS,
+    Vary: "Origin",
+  });
+
+  function handleStaticCorsPreflight(
+    req: IncomingMessage,
+    res: ServerResponse,
+    urlPath: string,
+  ): boolean {
+    const origin = req.headers.origin;
+    if (req.method !== "OPTIONS" || !origin) return false;
+    const pathname = urlPath.split("?", 1)[0] ?? "/";
+
+    if (pathname.startsWith("/share/")) {
+      writePreflight(res, {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers": SHARE_CORS_EXPOSE_HEADERS,
+        ...shareCorsPreflightHeaders(pathname),
+      });
+      return true;
+    }
+    if (isPublicCorsPath(pathname)) {
+      writePreflight(res, {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers": API_CORS_EXPOSE_HEADERS,
+        ...API_CORS_PREFLIGHT_HEADERS,
+      });
+      return true;
+    }
+    if (pathname.startsWith("/api/") && isAppOrigin(origin, appOrigin)) {
+      writePreflight(res, appPreflightHeaders(origin));
+      return true;
+    }
+    return false;
+  }
+
   function sendOfflineHttpResponse(req: IncomingMessage, res: ServerResponse) {
     const origin = req.headers.origin;
-    if (req.method === "OPTIONS" && origin === appOrigin) {
-      res.writeHead(204, {
-        "access-control-allow-origin": appOrigin,
-        "access-control-allow-methods": "GET,HEAD,PUT,PATCH,POST,DELETE",
-        "access-control-allow-headers": "Content-Type, Authorization, Range",
-        "access-control-max-age": "600",
-        vary: "Origin",
-      });
-      res.end();
+    if (req.method === "OPTIONS" && isAppOrigin(origin, appOrigin)) {
+      writePreflight(res, appPreflightHeaders(origin));
       return;
     }
     res.writeHead(503, {
       "content-type": "application/json",
       "cache-control": "no-store",
       vary: "Origin",
-      ...(origin === appOrigin && { "access-control-allow-origin": appOrigin }),
+      ...(isAppOrigin(origin, appOrigin) && { "access-control-allow-origin": origin }),
     });
     res.end(
       JSON.stringify({
@@ -788,6 +958,94 @@ export function createRelayServer(options: RelayOptions = {}) {
       req.method === "HEAD" ? undefined : JSON.stringify({ ok: true, tunnels: tunnelsBySlug.size }),
     );
     return true;
+  }
+
+  function resolveActiveTunnel(
+    req: IncomingMessage,
+    res: ServerResponse,
+    slug: string,
+  ): ActiveTunnel | null {
+    const tunnel = tunnelsBySlug.get(slug);
+    if (!tunnel || tunnel.ws.readyState !== WebSocket.OPEN) {
+      sendOfflineHttpResponse(req, res);
+      return null;
+    }
+    return tunnel;
+  }
+
+  function forwardHttpRequestBody(tunnel: ActiveTunnel, streamId: number, req: IncomingMessage) {
+    req.on("data", (chunk: Buffer) => {
+      if (tunnel.ws.readyState !== WebSocket.OPEN) return;
+      const frame = encodeFrame(
+        FRAME_REQ_DATA,
+        streamId,
+        new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
+      );
+      if (tunnel.ws.bufferedAmount + frame.byteLength > maxBufferedBytes) {
+        req.pause();
+        tunnel.ws.send(frame, () => req.resume());
+      } else {
+        tunnel.ws.send(frame);
+      }
+    });
+    req.on("end", () => {
+      if (tunnel.ws.readyState === WebSocket.OPEN && tunnel.streams.has(streamId)) {
+        tunnel.ws.send(encodeFrame(FRAME_REQ_END, streamId));
+      }
+    });
+  }
+
+  function dispatchHttpTunnelRequest(
+    tunnel: ActiveTunnel,
+    req: IncomingMessage,
+    res: ServerResponse,
+    urlPath: string,
+  ) {
+    const streamId = tunnel.streams.size < maxStreams ? nextStreamId(tunnel) : 0;
+    if (!streamId) {
+      res.writeHead(503, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "tunnel_busy" }));
+      return;
+    }
+
+    tunnel.streams.set(streamId, {
+      kind: "http",
+      res,
+      headersSent: false,
+      backpressured: false,
+      shaped: false,
+      ended: false,
+      sentBytes: 0,
+      unackedBytes: 0,
+      pendingChunks: [],
+      pendingBytes: 0,
+    });
+
+    const headPayload = {
+      method: req.method ?? "GET",
+      path: urlPath,
+      headers: filterHeaders(req.headers, REQUEST_HEADER_STRIP),
+      remoteIp: resolveClientIp(req),
+    };
+
+    if (tunnel.protocolVersion >= 2 && !requestHasBody(req)) {
+      tunnel.ws.send(encodeJsonFrame(FRAME_REQ_HEAD_END, streamId, headPayload));
+    } else {
+      tunnel.ws.send(encodeJsonFrame(FRAME_REQ_HEAD, streamId, headPayload));
+      forwardHttpRequestBody(tunnel, streamId, req);
+    }
+
+    res.on("close", () => {
+      const existing = tunnel.streams.get(streamId);
+      if (existing?.kind === "http") dropPendingShapedBytes(tunnel, existing);
+      if (
+        !res.writableEnded &&
+        tunnel.streams.delete(streamId) &&
+        tunnel.ws.readyState === WebSocket.OPEN
+      ) {
+        tunnel.ws.send(encodeFrame(FRAME_STREAM_RST, streamId));
+      }
+    });
   }
 
   function handleHttpRequest(req: IncomingMessage, res: ServerResponse) {
@@ -810,88 +1068,28 @@ export function createRelayServer(options: RelayOptions = {}) {
       return;
     }
 
-    const tunnel = tunnelsBySlug.get(slug);
-    if (!tunnel || tunnel.ws.readyState !== WebSocket.OPEN) {
-      sendOfflineHttpResponse(req, res);
-      return;
-    }
+    if (handleStaticCorsPreflight(req, res, urlPath)) return;
 
-    const streamId = tunnel.streams.size < maxStreams ? nextStreamId(tunnel) : 0;
-    if (!streamId) {
-      res.writeHead(503, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "tunnel_busy" }));
-      return;
-    }
-
-    tunnel.streams.set(streamId, {
-      kind: "http",
-      res,
-      headersSent: false,
-      backpressured: false,
-      shaped: false,
-      ended: false,
-      pendingChunks: [],
-      pendingBytes: 0,
-    });
-
-    const remoteIp = resolveClientIp(req);
-
-    tunnel.ws.send(
-      encodeJsonFrame(FRAME_REQ_HEAD, streamId, {
-        method: req.method ?? "GET",
-        path: urlPath,
-        headers: filterHeaders(req.headers, REQUEST_HEADER_STRIP),
-        remoteIp,
-      }),
-    );
-
-    const sendChunk = (chunk: Buffer) => {
-      if (tunnel.ws.readyState !== WebSocket.OPEN) return;
-      tunnel.ws.send(
-        encodeFrame(
-          FRAME_REQ_DATA,
-          streamId,
-          new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
-        ),
-      );
-      if (tunnel.ws.bufferedAmount > maxBufferedBytes) {
-        req.pause();
-        const checkDrain = setInterval(() => {
-          if (
-            tunnel.ws.readyState !== WebSocket.OPEN ||
-            tunnel.ws.bufferedAmount <= maxBufferedBytes / 2
-          ) {
-            clearInterval(checkDrain);
-            req.resume();
-          }
-        }, 10);
-        checkDrain.unref();
-      }
-    };
-
-    req.on("data", sendChunk);
-    req.on("end", () => {
-      if (tunnel.ws.readyState === WebSocket.OPEN && tunnel.streams.has(streamId)) {
-        tunnel.ws.send(encodeFrame(FRAME_REQ_END, streamId));
-      }
-    });
-    res.on("close", () => {
-      const existing = tunnel.streams.get(streamId);
-      if (existing?.kind === "http") dropPendingShapedBytes(tunnel, existing);
-      if (
-        !res.writableEnded &&
-        tunnel.streams.delete(streamId) &&
-        tunnel.ws.readyState === WebSocket.OPEN
-      ) {
-        tunnel.ws.send(encodeFrame(FRAME_STREAM_RST, streamId));
-      }
-    });
+    const tunnel = resolveActiveTunnel(req, res, slug);
+    if (tunnel) dispatchHttpTunnelRequest(tunnel, req, res, urlPath);
   }
 
-  const tunnelWss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+  const tunnelWss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 16 * 1024 * 1024,
+    perMessageDeflate: false,
+  });
+  tunnelWss.on("headers", (headers, req) => {
+    if (req.headers[TUNNEL_PROTOCOL_HEADER] === TUNNEL_PROTOCOL_V2) {
+      headers.push(`${TUNNEL_PROTOCOL_HEADER}: ${TUNNEL_PROTOCOL_V2}`);
+    }
+  });
   const clientWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
 
   const server: Server = createServer(handleHttpRequest);
+  server.keepAliveTimeout = 130_000;
+  server.headersTimeout = 131_000;
+  server.requestTimeout = 0;
 
   server.on("upgrade", (req, socket, head) => {
     const pathname = (req.url ?? "/").split("?")[0] ?? "/";
@@ -901,13 +1099,15 @@ export function createRelayServer(options: RelayOptions = {}) {
         rejectUpgrade(socket, 401, "Unauthorized");
         return;
       }
+      const protocolVersion: 1 | 2 =
+        req.headers[TUNNEL_PROTOCOL_HEADER] === TUNNEL_PROTOCOL_V2 ? 2 : 1;
       void verifyTicket(ticketToken).then((ticket) => {
         if (!ticket) {
           rejectUpgrade(socket, 401, "Unauthorized");
           return;
         }
         tunnelWss.handleUpgrade(req, socket, head, (ws) => {
-          registerTunnel(ticket, ws);
+          registerTunnel(ticket, ws, protocolVersion);
         });
       });
       return;
@@ -948,9 +1148,11 @@ export function createRelayServer(options: RelayOptions = {}) {
         clientWs.on("message", (data, isBinary) => {
           if (tunnel.ws.readyState !== WebSocket.OPEN) return;
           const bytes = toBytes(data);
-          const encoded = isBinary
-            ? encodeFrame(FRAME_WS_DATA_BIN, streamId, bytes)
-            : encodeTextFrame(FRAME_WS_DATA_TEXT, streamId, decodeTextPayload(bytes));
+          const encoded = encodeFrame(
+            isBinary ? FRAME_WS_DATA_BIN : FRAME_WS_DATA_TEXT,
+            streamId,
+            bytes,
+          );
           if (wsStream.accepted) {
             tunnel.ws.send(encoded);
           } else if (

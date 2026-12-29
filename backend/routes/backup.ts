@@ -68,7 +68,7 @@ export default new Hono<AppEnv>()
     restartAfterReply(c);
     return c.json({ restarting: true }, 202);
   })
-  .get("/connect", noCache, (c) => c.json(connectBackupStatus()))
+  .get("/connect", (c) => c.json(connectBackupStatus()))
   .post("/connect", requireUserAccount, requireRecentAuth(), (c) => {
     try {
       return c.json(enableConnectBackup(c.var.user.id), 200);

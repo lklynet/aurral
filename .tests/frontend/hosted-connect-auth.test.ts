@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { afterEach, beforeEach, test } from "vite-plus/test";
+import { afterEach, beforeEach, test, vi } from "vite-plus/test";
 import {
   approveConnectLink,
   approveConnectLinkErrorMessage,
@@ -392,6 +392,84 @@ test("LAN preference requires a matching connectInstanceId and switches between 
     { allowLan: true },
   );
   assert.equal(awayFromHome?.address, "https://home.aurral.dev");
+
+  // Off-network probes connectUrl in parallel with saved LAN address and other LAN hints
+  const probeOrder: string[] = [];
+  let releaseConnect: (() => void) | null = null;
+  const connectStarted = new Promise<void>((resolve) => {
+    releaseConnect = resolve;
+  });
+  let lanProbeSawConnect = false;
+  const parallelFallback = await resolveServerConnection(
+    {
+      address: "http://192.168.1.40:2875",
+      instanceId: "inst-home",
+      connectUrl: "https://home.aurral.dev",
+      lanHints: ["http://192.168.1.40:2875", "http://10.0.0.5:2875"],
+    },
+    async (address, timeoutMs) => {
+      probeOrder.push(address);
+      if (address === "https://home.aurral.dev") {
+        releaseConnect?.();
+        return mkProbe("inst-home");
+      }
+      assert.ok((timeoutMs ?? 0) <= 1_200, `LAN probe timeout should be bounded, got ${timeoutMs}`);
+      await connectStarted;
+      lanProbeSawConnect = true;
+      return null;
+    },
+    { allowLan: true },
+  );
+  assert.equal(parallelFallback?.address, "https://home.aurral.dev");
+  assert.equal(lanProbeSawConnect, true);
+  assert.ok(probeOrder.includes("https://home.aurral.dev"));
+  assert.ok(probeOrder.includes("http://192.168.1.40:2875"));
+  assert.ok(probeOrder.includes("http://10.0.0.5:2875"));
+});
+
+test("LAN startup waits for a slow home server unless Connect has already answered", async () => {
+  vi.useFakeTimers();
+  try {
+    const probe: ServerProbe = {
+      version: "1.0.0",
+      apiVersion: 2,
+      authRequired: true,
+      onboardingRequired: false,
+      features: [DESKTOP_API_FEATURE],
+      connectInstanceId: "inst-home",
+    };
+    const saved = {
+      address: "http://192.168.1.40:2875",
+      instanceId: "inst-home",
+      connectUrl: "https://home.aurral.dev",
+      lanHints: ["http://192.168.1.40:2875"],
+    };
+    const resolveWith = async (lanMs: number, connectMs: number) => {
+      const startedAt = Date.now();
+      const pending = resolveServerConnection(
+        saved,
+        (address, timeoutMs = 10_000) => {
+          const delayMs = address === saved.connectUrl ? connectMs : lanMs;
+          return new Promise((resolve) => {
+            setTimeout(
+              () => resolve(delayMs <= timeoutMs ? probe : null),
+              Math.min(delayMs, timeoutMs),
+            );
+          });
+        },
+        { allowLan: true },
+      ).then((result) => ({ address: result?.address, ms: Date.now() - startedAt }));
+      await vi.advanceTimersByTimeAsync(20_000);
+      return pending;
+    };
+
+    assert.deepEqual(await resolveWith(800, 900), { address: saved.address, ms: 800 });
+    assert.deepEqual(await resolveWith(60_000, 100), { address: saved.connectUrl, ms: 450 });
+    assert.deepEqual(await resolveWith(60_000, 700), { address: saved.connectUrl, ms: 700 });
+    assert.deepEqual(await resolveWith(800, 60_000), { address: saved.address, ms: 800 });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("approveConnectLink posts the link code with the client token and clears expired sessions on 401", async () => {

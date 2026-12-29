@@ -532,3 +532,138 @@ test("album art matching picks the vivid color, not the average", () => {
     null,
   );
 });
+
+test("hosted theme.js preconnects and prefetches authenticated bootstrap and route data with server isolation", async () => {
+  const source = await readFile(new URL("../../frontend/public/theme.js", import.meta.url), "utf8");
+
+  const runHostedStartup = ({
+    servers,
+    pathname = "/",
+    search = "",
+    hash = "",
+    desktop = false,
+  }: {
+    servers: { active: string | null; servers: Array<{ address: string; token: string }> } | null;
+    pathname?: string;
+    search?: string;
+    hash?: string;
+    desktop?: boolean;
+  }) => {
+    const appendedLinks: Array<{ rel: string; href: string; crossOrigin: string }> = [];
+    const fetched: Array<{ url: string; init: RequestInit | undefined }> = [];
+    const storage = new Map<string, string>();
+    if (servers) storage.set("aurral.servers", JSON.stringify(servers));
+    const windowObj: Record<string, unknown> = desktop ? { aurralDesktop: {} } : {};
+    runInNewContext(source, {
+      window: windowObj,
+      URL,
+      URLSearchParams,
+      AbortController,
+      setTimeout,
+      clearTimeout,
+      location: {
+        pathname,
+        search,
+        hash,
+        href: `https://music.aurral.org${pathname}${search}${hash}`,
+      },
+      localStorage: { getItem: (key: string) => storage.get(key) ?? null },
+      sessionStorage: { getItem: () => null },
+      matchMedia: () => ({ matches: true }),
+      fetch: (url: string, init?: RequestInit) => {
+        fetched.push({ url, init });
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: { get: () => "application/json" },
+          json: () => Promise.resolve({ status: "ok" }),
+          text: () => Promise.resolve("{}"),
+        });
+      },
+      document: {
+        currentScript: { dataset: { hosted: "1" }, src: "https://music.aurral.org/theme.js" },
+        documentElement: { dataset: {}, style: { setProperty: () => {} } },
+        head: {
+          appendChild: (node: { rel: string; href: string; crossOrigin: string }) => {
+            appendedLinks.push(node);
+          },
+        },
+        createElement: () => ({ rel: "", href: "", crossOrigin: "" }),
+      },
+    });
+    return {
+      appendedLinks,
+      fetched,
+      boot: windowObj.__AURRAL_BOOT__ as
+        | { origin?: string; responses?: Record<string, unknown> }
+        | undefined,
+    };
+  };
+
+  // Active hosted Connect server with token: preconnects + prefetches bootstrap and home route
+  const active = runHostedStartup({
+    servers: {
+      active: "https://home.aurral.dev",
+      servers: [{ address: "https://home.aurral.dev", token: "tok-123" }],
+    },
+  });
+  assert.deepEqual(active.appendedLinks, [
+    { rel: "preconnect", href: "https://home.aurral.dev", crossOrigin: "anonymous" },
+  ]);
+  assert.equal(active.boot?.origin, "https://home.aurral.dev");
+  assert.equal(active.fetched[0]?.url, "https://home.aurral.dev/api/health/bootstrap");
+  assert.equal(active.fetched[0]?.init?.credentials, "omit");
+  assert.equal(
+    (active.fetched[0]?.init?.headers as Record<string, string> | undefined)?.Authorization,
+    "Bearer tok-123",
+  );
+  assert.ok(active.boot?.responses?.["/api/discover"]);
+  assert.ok(
+    active.boot?.responses?.[
+      "/api/library?kind=albums&page=1&pageSize=20&sort=newest&source=all&compact=true"
+    ],
+  );
+
+  // Active server without token: only prefetches bootstrap, skips authenticated route calls
+  const signedOut = runHostedStartup({
+    servers: {
+      active: "https://home.aurral.dev",
+      servers: [{ address: "https://home.aurral.dev", token: "" }],
+    },
+  });
+  assert.equal(signedOut.fetched.length, 1);
+  assert.equal(signedOut.fetched[0]?.url, "https://home.aurral.dev/api/health/bootstrap");
+
+  // Skips on Desktop, /connect, guest mode, and when hash points at a different Connect server
+  assert.equal(
+    runHostedStartup({
+      servers: {
+        active: "https://home.aurral.dev",
+        servers: [{ address: "https://home.aurral.dev", token: "tok-123" }],
+      },
+      desktop: true,
+    }).fetched.length,
+    0,
+  );
+  assert.equal(
+    runHostedStartup({
+      servers: {
+        active: "https://home.aurral.dev",
+        servers: [{ address: "https://home.aurral.dev", token: "tok-123" }],
+      },
+      pathname: "/connect",
+    }).fetched.length,
+    0,
+  );
+  assert.equal(
+    runHostedStartup({
+      servers: {
+        active: "https://home.aurral.dev",
+        servers: [{ address: "https://home.aurral.dev", token: "tok-123" }],
+      },
+      hash: "#https://other.aurral.dev",
+    }).fetched.length,
+    0,
+  );
+  assert.equal(runHostedStartup({ servers: null }).fetched.length, 0);
+});

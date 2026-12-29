@@ -18,7 +18,7 @@ function supporterStatus(userId: number) {
 
 export default new Hono<AppEnv>()
   .basePath("/settings")
-  .get("/supporter", requireAuth, noCache, (c) => c.json(supporterStatus(c.var.user.id), 200))
+  .get("/supporter", requireAuth, (c) => c.json(supporterStatus(c.var.user.id), 200))
   .put(
     "/supporter/reminder",
     requireAuth,

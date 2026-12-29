@@ -226,7 +226,7 @@ export default new Hono<AppEnv>()
       return c.redirect(cover.imageUrl, 302);
     },
   )
-  .get("/release-group/:mbid/editions", noCache, async (c) => {
+  .get("/release-group/:mbid/editions", async (c) => {
     const mbid = c.req.param("mbid");
     if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
     try {
@@ -245,7 +245,7 @@ export default new Hono<AppEnv>()
       return metadataUnavailable(c, error);
     }
   })
-  .get("/release-group/:mbid/tracks", noCache, validate("query", editionQuery), async (c) => {
+  .get("/release-group/:mbid/tracks", validate("query", editionQuery), async (c) => {
     const mbid = c.req.param("mbid");
     if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
     const { release } = c.req.valid("query");
