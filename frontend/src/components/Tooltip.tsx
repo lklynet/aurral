@@ -219,14 +219,16 @@ export default function Tooltip({
     dismissTooltip();
   });
 
-  useEffect(() => {
-    if (!isTooltipVisible) return undefined;
-    return subscribeToTooltipDismiss(dismissForModal);
-  }, [isTooltipVisible]);
+  useEffect(() => subscribeToTooltipDismiss(dismissForModal), []);
+
+  const shown =
+    isTooltipVisible &&
+    isValidElement<TriggerProps>(children) &&
+    !isMenuTriggerExpanded(children.props);
 
   useLayoutEffect(() => {
-    if (isTooltipVisible) updateTooltipPosition();
-  }, [isTooltipVisible, updateTooltipPosition]);
+    if (shown) updateTooltipPosition();
+  }, [shown, updateTooltipPosition]);
 
   useEffect(() => {
     if (!isTooltipVisible || !viewport) return undefined;
@@ -247,7 +249,6 @@ export default function Tooltip({
 
   if (!isValidElement<TriggerProps>(children) || content == null || content === "") return children;
 
-  const shown = isTooltipVisible && !isMenuTriggerExpanded(children.props);
   const needsLabel = needsTooltipLabel(children);
   const tooltipProvidesLabel = needsLabel || children.props["aria-label"] === String(content);
   return (
