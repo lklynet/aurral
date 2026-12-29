@@ -84,26 +84,15 @@ const uploadOf = (db: D1Database, { accountId, instanceId }: Owner, id: string) 
 
 export async function startBackup(storage: Storage, owner: Owner, now = Date.now()) {
   const { db, bucket, secret } = storage;
-  const [entitlement, serverName, stored] = await Promise.all([
+  const [entitlement, serverName] = await Promise.all([
     getEntitlement(db, owner.accountId, now),
     db
       .prepare("SELECT name FROM connect_servers WHERE instance_id = ? AND owner_account_id = ?")
       .bind(owner.instanceId, owner.accountId)
       .first<string>("name"),
-    db
-      .prepare(
-        // An upload counts at full size until it finishes. This server's own is replaced below.
-        `SELECT COALESCE(SUM(CASE WHEN upload_id IS NULL THEN size WHEN instance_id = ?2 THEN 0 ELSE ?3 END), 0) AS size
-         FROM connect_backups WHERE account_id = ?1`,
-      )
-      .bind(owner.accountId, owner.instanceId, MAX_BACKUP_BYTES)
-      .first<number>("size"),
   ]);
   if (!entitlement.active) return { ok: false as const, error: "subscription_required" as const };
   if (serverName === null) return { ok: false as const, error: "connect_not_enabled" as const };
-  if ((stored ?? 0) + MAX_BACKUP_BYTES > MAX_ACCOUNT_BYTES) {
-    return { ok: false as const, error: "backup_storage_full" as const };
-  }
   await removeBackups(
     storage,
     (await serverBackups(db, owner)).filter((row) => row.upload_id),
@@ -117,12 +106,30 @@ export async function startBackup(storage: Storage, owner: Owner, now = Date.now
   const upload = await bucket.createMultipartUpload(objectKey(row), {
     ssecKey: await ssecKey(secret, row),
   });
-  await db
+  // One statement, so uploads starting together can't all claim the same space. An unfinished one
+  // counts at full size.
+  const reserved = await db
     .prepare(
-      "INSERT INTO connect_backups (id, account_id, instance_id, server_name, upload_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      `INSERT INTO connect_backups (id, account_id, instance_id, server_name, upload_id, created_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6
+       WHERE (SELECT COALESCE(SUM(CASE WHEN upload_id IS NULL THEN size ELSE ?7 END), 0)
+              FROM connect_backups WHERE account_id = ?2) + ?7 <= ?8`,
     )
-    .bind(row.id, owner.accountId, owner.instanceId, serverName, upload.uploadId, now)
+    .bind(
+      row.id,
+      owner.accountId,
+      owner.instanceId,
+      serverName,
+      upload.uploadId,
+      now,
+      MAX_BACKUP_BYTES,
+      MAX_ACCOUNT_BYTES,
+    )
     .run();
+  if (!reserved.meta.changes) {
+    await upload.abort();
+    return { ok: false as const, error: "backup_storage_full" as const };
+  }
   return { ok: true as const, id: row.id, partBytes: PART_BYTES };
 }
 

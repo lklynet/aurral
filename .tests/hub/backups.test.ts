@@ -295,6 +295,15 @@ test("uploads in progress on other servers count toward the account's storage", 
   const refused = await start(server);
   assert.equal(refused.status, 403);
   assert.deepEqual(await refused.json(), { error: "backup_storage_full" });
+
+  await db.prepare("DELETE FROM connect_backups WHERE upload_id IS NOT NULL").run();
+  const others = [
+    await linkedServer(ada.accountId, "Office"),
+    await linkedServer(ada.accountId, "Studio"),
+  ];
+  for (const other of others) await other.connect();
+  const together = await Promise.all([server, ...others].map(start));
+  assert.equal(together.filter(({ status }) => status === 201).length, 1);
 });
 
 test("backups stay for 30 days after a plan ends, then go", async () => {
