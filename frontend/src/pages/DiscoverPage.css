@@ -109,3 +109,78 @@
   color: var(--aurral-text);
   font-weight: 700;
 }
+
+.explore-songs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.625rem;
+}
+
+.explore-songs button {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0 0.75rem 0 0;
+  background: var(--aurral-surface-field);
+  color: var(--aurral-text);
+  border: 0;
+  border-radius: var(--aurral-radius);
+  font-family: inherit;
+  font-size: var(--aurral-font-base);
+  font-weight: 700;
+  text-decoration: none;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.explore-songs img {
+  width: 3rem;
+  height: 3rem;
+  object-fit: cover;
+  flex: none;
+}
+
+.explore-songs span {
+  min-width: 0;
+  flex: 1;
+}
+
+.explore-songs strong,
+.explore-songs small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.explore-songs small {
+  font-size: var(--aurral-font-xs);
+  font-weight: 500;
+  color: var(--aurral-text-muted);
+}
+
+.explore-songs svg {
+  width: var(--aurral-icon-sm);
+  height: var(--aurral-icon-sm);
+  flex: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .explore-songs button:hover {
+    background: var(--aurral-surface-hover);
+  }
+}
+
+@media (max-width: 1000px) {
+  .explore-songs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .explore-songs {
+    grid-template-columns: 1fr;
+    gap: 0.4375rem;
+  }
+}

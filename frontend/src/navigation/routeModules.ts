@@ -3,7 +3,7 @@ export type TrackedModule<T> = (() => Promise<T>) & {
   getResolved: () => T | null;
 };
 
-const trackLoad = <T>(load: () => Promise<T>): TrackedModule<T> => {
+export const trackLoad = <T>(load: () => Promise<T>): TrackedModule<T> => {
   let loaded = false;
   let resolved: T | null = null;
   let inflight: Promise<T> | null = null;

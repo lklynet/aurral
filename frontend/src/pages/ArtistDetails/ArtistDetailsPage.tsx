@@ -12,7 +12,7 @@ import { useAfterPaint } from "../../hooks/useAfterPaint.ts";
 import { parseResponse } from "hono/client";
 import { artistsClient } from "../../utils/api/clients/artists.ts";
 import { buildTasteArtist, getCoverImage, ownedAlbumKey } from "./utils";
-import type { ArtworkWashValue } from "../../components/ArtworkTint.tsx";
+import { useArtworkWash, type ArtworkWash } from "../../utils/imageColors.ts";
 import { useArtistTasteFeedback } from "../../hooks/useArtistTasteFeedback";
 
 import { useParams } from "react-router";
@@ -52,7 +52,6 @@ import type { ArtistFeedbackSource } from "../../utils/artistTaste.ts";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
 import { ModalBackdrop } from "../../components/ModalBackdrop";
 
-const ArtworkTint = lazy(() => import("../../components/ArtworkTint.tsx"));
 const StatePanel = lazy(() => import("../../components/StatePanel"));
 const MBID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -316,7 +315,7 @@ function ArtistAfterPaintBlocks({
 
 function buildHeroWashStyle(
   artistCoverImage: string | null | undefined,
-  heroWash: ArtworkWashValue,
+  heroWash: ArtworkWash | null,
 ) {
   if (!artistCoverImage || !heroWash) return undefined;
   return {
@@ -340,23 +339,6 @@ function buildMissingDownloadsAction(
 
 function normalizeSeedImage(artistImageFromNav: string | null | undefined) {
   return artistImageFromNav ? normalizeMediaUrl(artistImageFromNav) || null : null;
-}
-
-function ArtistHeroTint({
-  enabled,
-  src,
-  onWash,
-}: {
-  enabled: boolean;
-  src: string | null | undefined;
-  onWash: (wash: ArtworkWashValue) => void;
-}) {
-  if (!enabled || !src) return null;
-  return (
-    <Suspense fallback={null}>
-      <ArtworkTint src={src} onWash={onWash} />
-    </Suspense>
-  );
 }
 
 function ArtistDetailsPage() {
@@ -647,7 +629,7 @@ function ArtistContent({
     libraryId,
   } = artistIdentity(details, local, view.artistNameFromNav);
   const afterPaint = useAfterPaint();
-  const [heroWash, setHeroWash] = useState<ArtworkWashValue>(null);
+  const heroWash = useArtworkWash(artistCoverImage);
   const { showSuccess, showError, showInfo } = useToast();
   const { hasPermission } = useAuth();
 
@@ -710,7 +692,6 @@ function ArtistContent({
       style={buildHeroWashStyle(artistCoverImage, heroWash)}
     >
       {local?.modals}
-      <ArtistHeroTint enabled={afterPaint} src={artistCoverImage} onWash={setHeroWash} />
       <ArtistDetailsHero
         artist={artist}
         heroImage={artistCoverImage}

@@ -134,20 +134,20 @@ function PlaylistMissingState({
 export default function PlaylistDetailPage() {
   const { playlistId } = useParams();
   const location = useLocation();
-  const { status, loading, error, fetchStatus, getPlaylistStats, staticPlaylists } =
+  const { confirmedStatus, loading, error, fetchStatus, getPlaylistStats, staticPlaylists } =
     usePlaylistStatus();
   const playlist = staticPlaylists.find((entry) => entry.id === playlistId) || null;
   const playlistTracks = usePlaylistTracks(playlistId, { watchDownloads: true });
   useDocumentTitle(playlist?.name || "Playlist");
 
   if (!playlist) {
-    const waiting = (loading && !status) || Boolean(routeStateOf(location.state).created);
+    const waiting = loading || Boolean(routeStateOf(location.state).created);
     return (
       <div className="library-page native-library-page playlist-page">
         <div className="native-library-content">
           <PlaylistMissingState
             waiting={waiting}
-            status={status}
+            status={confirmedStatus}
             error={error}
             fetchStatus={fetchStatus}
           />

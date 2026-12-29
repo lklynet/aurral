@@ -117,9 +117,6 @@ export default defineConfig(({ command, mode }) => {
             "assets/shared-ui-*.{js,css}",
             "assets/discover-shared-*.js",
             "assets/StatePanel-*.js",
-            "assets/useCollectionTint-*.js",
-            "assets/imageColors-*.js",
-            "assets/images-*.js",
           ],
         },
         manifest: {
@@ -176,7 +173,7 @@ export default defineConfig(({ command, mode }) => {
               {
                 name: "shared-ui",
                 minShareCount: 2,
-                test: /src\/(?:pages\/(?:DiscoverPlaylistSection|usePlaylistShelf|playlists\/playlistPageUtils)|utils\/(?:albumStatus|artworkHoverTint|activeDownloads|normalizeMediaUrl|playlistQueryOptions)|hooks\/(?:useDocumentTitle|useActiveDownloads)|components\/(?:DiscoverRail|CatalogShelf|PlaylistCard|Skeletons|SearchLibraryCheck|AddActionButton)|navigation\/resolveLinks)|lib\/(?:uuid|numberFormat)/,
+                test: /src\/(?:pages\/(?:DiscoverPlaylistSection|usePlaylistShelf|playlists\/playlistPageUtils)|utils\/(?:albumStatus|artworkHoverTint|activeDownloads|imageColors|normalizeMediaUrl|playlistQueryOptions|api\/endpoints\/images)|hooks\/(?:useDocumentTitle|useActiveDownloads|useCollectionTint)|components\/(?:DiscoverRail|CatalogShelf|PlaylistCard|Skeletons|SearchLibraryCheck|AddActionButton)|navigation\/resolveLinks)|lib\/(?:uuid|numberFormat)/,
               },
               {
                 name: "discover-shared",

@@ -14,6 +14,14 @@ import { serverScoped } from "./server.ts";
 
 export const QUEUE_STORAGE_KEY = serverScoped("aurral.player.queue.v1");
 
+export function hasStoredQueue(): boolean {
+  try {
+    return Boolean(window.localStorage.getItem(QUEUE_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
 const VERSION = 1;
 const MAX_STORED_TRACKS = 200;
 const HISTORY_KEPT = 20;

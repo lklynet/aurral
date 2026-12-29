@@ -21,10 +21,8 @@ import { useArtistLibraryLookup } from "../hooks/useArtistLibraryLookup";
 import { useDiscoveryRecommendations } from "./useDiscoveryRecommendations";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
+import { SongPicks } from "./SongPicks";
 
-const SongPicks = lazy(() =>
-  import("./ExploreSections").then((module) => ({ default: module.SongPicks })),
-);
 const PluginContextualSections = lazy(() => import("../components/PluginContextualSections"));
 
 function RecommendationState({
@@ -227,11 +225,7 @@ function HomeSections({ afterPaint }: { afterPaint: boolean }) {
   const data = shelf.data;
   return (
     <>
-      {afterPaint && data ? (
-        <Suspense fallback={null}>
-          <SongPicks data={data} />
-        </Suspense>
-      ) : null}
+      {data ? <SongPicks data={data} /> : null}
       {!GUEST && <RecentlyAdded maxItems={afterPaint ? undefined : 8} />}
       {afterPaint ? (
         <>

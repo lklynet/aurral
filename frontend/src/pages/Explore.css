@@ -4,8 +4,7 @@
 }
 .explore-heading .section-show-all,
 .explore-search,
-.explore-letters,
-.explore-songs button {
+.explore-letters {
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -53,7 +52,6 @@
   height: var(--aurral-icon);
 }
 .explore-tiles,
-.explore-songs,
 .explore-directory {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 10.5rem), 1fr));
@@ -64,7 +62,6 @@
 }
 .explore-shortcut,
 .explore-tile,
-.explore-songs button,
 .explore-letters button {
   background: var(--aurral-surface-field);
   color: var(--aurral-text);
@@ -188,45 +185,11 @@ form + .explore-shortcuts {
   object-position: 50% 78%;
   opacity: 0.58;
 }
-.explore-songs {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-.explore-songs button,
 .explore-letters button {
   font-family: inherit;
   border: 0;
   cursor: pointer;
   text-align: left;
-}
-.explore-songs button {
-  padding: 0 0.75rem 0 0;
-}
-.explore-songs img {
-  width: 3rem;
-  height: 3rem;
-  object-fit: cover;
-  flex: none;
-}
-.explore-songs span {
-  min-width: 0;
-  flex: 1;
-}
-.explore-songs strong,
-.explore-songs small {
-  display: block;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-.explore-songs small {
-  font-size: var(--aurral-font-xs);
-  font-weight: 500;
-  color: var(--aurral-text-muted);
-}
-.explore-songs svg {
-  width: var(--aurral-icon-sm);
-  height: var(--aurral-icon-sm);
-  flex: none;
 }
 .explore-letters {
   gap: 0.375rem;
@@ -253,7 +216,6 @@ form + .explore-shortcuts {
 @media (hover: hover) and (pointer: fine) {
   .explore-shortcut:hover,
   .explore-tile:hover,
-  .explore-songs button:hover,
   .explore-letters button[aria-pressed="false"]:hover {
     background: var(--aurral-surface-hover);
   }
@@ -267,9 +229,6 @@ form + .explore-shortcuts {
 @media (max-width: 1000px) {
   .explore-shortcuts--rich {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .explore-songs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .explore-tiles {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -298,8 +257,7 @@ form + .explore-shortcuts {
     grid-column: 1 / -1;
   }
   .explore-shortcuts,
-  .explore-tiles,
-  .explore-songs {
+  .explore-tiles {
     gap: 0.4375rem;
   }
   .explore-tile {
@@ -311,9 +269,6 @@ form + .explore-shortcuts {
     height: 2.25rem;
     width: 2.25rem;
     min-width: 22%;
-  }
-  .explore-songs {
-    grid-template-columns: 1fr;
   }
   .explore-directory {
     grid-template-columns: repeat(2, minmax(0, 1fr));

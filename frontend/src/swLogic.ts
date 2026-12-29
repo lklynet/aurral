@@ -34,7 +34,7 @@ const SPA_ROOTS = new Set([
 
 const ASSET_PATH_PATTERN = /\/assets\/[^/]+\.(?:js|css|woff2)$/;
 const ARTWORK_PATH_PATTERN =
-  /^\/api\/(?:library\/(?:albums|artists)\/[^/]+\/cover|discover\/playlists\/[^/]+\/[^/]+\/cover)$/;
+  /^\/api\/(?:library\/(?:albums|artists)\/[^/]+\/cover|discover\/playlists\/[^/]+\/[^/]+\/cover|playlists\/artwork\/[^/]+)$/;
 
 const ROUTE_SHELL_PATTERNS: readonly [RegExp, string][] = [
   [/^\/$/, "/"],

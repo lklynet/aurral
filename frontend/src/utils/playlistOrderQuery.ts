@@ -10,7 +10,7 @@ export const playlistOrderQueryOptions = (userId: string | number | null | undef
     queryFn: ({ signal }) =>
       parseResponse(usersClient.me["playlist-order"].$get({}, { init: { signal } })),
     enabled: userId != null,
-    staleTime: Infinity,
+    staleTime: 60 * 60 * 1000,
   });
 
 export const playlistStatusQueryOptions = () =>

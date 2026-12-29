@@ -60,8 +60,8 @@ export function useMadeForYou({ enabled = true } = {}) {
     },
   });
   useEffect(() => {
-    if (cacheKey && query.data) writeStaleView(cacheKey, query.data);
-  }, [cacheKey, query.data]);
+    if (cacheKey && query.data && query.dataUpdatedAt > 0) writeStaleView(cacheKey, query.data);
+  }, [cacheKey, query.data, query.dataUpdatedAt]);
   return query;
 }
 
@@ -88,8 +88,10 @@ function useExploreShelfQuery(
     initialDataUpdatedAt: 0,
   });
   useEffect(() => {
-    if (exploreCacheKey && shelf.data) writeStaleView(exploreCacheKey, shelf.data);
-  }, [exploreCacheKey, shelf.data]);
+    if (exploreCacheKey && shelf.data && shelf.dataUpdatedAt > 0) {
+      writeStaleView(exploreCacheKey, shelf.data);
+    }
+  }, [exploreCacheKey, shelf.data, shelf.dataUpdatedAt]);
   return shelf;
 }
 
@@ -112,7 +114,7 @@ export function usePlaylistShelf(categoryId?: string) {
   const { user, hasFeature } = useAuth();
   const afterPaint = useAfterPaint();
   const canFetch = Boolean(categoryId) || afterPaint;
-  const shelf = useExploreShelfQuery(user?.id, categoryId, canFetch);
+  const shelf = useExploreShelfQuery(user?.id, categoryId, true);
   const featured = !categoryId || categoryId === "for-you";
   const madeForYou = useMadeForYou({
     enabled: (featured || categoryId === "made-for-you") && canFetch,

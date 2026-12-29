@@ -33,7 +33,10 @@ function usePlaybackProgress() {
     subscribeSeek,
   } = useAudioQueue();
   const trackKey = currentTrack?.entryId ?? currentTrack?.id ?? null;
-  const [progress, setProgress] = useState({ position: 0, buffered: 0 });
+  const [progress, setProgress] = useState(() => ({
+    position: isActive ? getPosition() : 0,
+    buffered: isActive ? getBufferedEnd() : 0,
+  }));
   const [prevActive, setPrevActive] = useState(isActive);
   if (prevActive !== isActive) {
     setPrevActive(isActive);

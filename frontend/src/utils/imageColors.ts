@@ -3,20 +3,106 @@ import { queryClient } from "../queryClient.ts";
 import { guestArtworkQuery, isGuestArtwork } from "./guestArtwork.ts";
 import { useEffect, useState } from "react";
 import { isDeezerHost } from "../../../lib/deezer.ts";
+import { isRecord } from "../../../lib/isRecord.ts";
 import { useThemeDocument } from "../hooks/useThemeDocument.ts";
 import { cacheImageLocally } from "./api/endpoints/images.ts";
 import { normalizeMediaUrl } from "./normalizeMediaUrl.ts";
+import { getStaleViewGeneration, readStaleView, writeStaleView } from "./staleViewCache.ts";
 import { getThemeDocument } from "./theme.ts";
 import { hexToOklch, oklchToHex, pickVividColor, type HexColor } from "./themeColor.ts";
 
-type ArtworkWash = NonNullable<ReturnType<typeof pickArtworkWash>>;
+export type ArtworkWash = NonNullable<ReturnType<typeof pickArtworkWash>>;
+type ExtractedArtworkColors = {
+  wash: ArtworkWash | null;
+  accent: HexColor | null;
+};
+type StoredArtworkColorEntry = {
+  light: HexColor;
+  dark: HexColor;
+  accent: HexColor | null;
+};
 
 const N = 64;
-const washCache = new Map<string, Promise<ArtworkWash | null>>();
-const accentCache = new Map<string, Promise<HexColor | null>>();
+const ARTWORK_COLORS_CACHE_KEY = "artwork:colors";
+const MAX_STORED_ARTWORK_COLORS = 120;
+const HEX_COLOR_RE = /^#[\da-f]{6}$/i;
+const colorsCache = new Map<string, Promise<ExtractedArtworkColors | null>>();
 const localCopyCache = new Map<string, Promise<string>>();
 const WASH_LIGHTNESS = { dark: [0.3, 0.52], light: [0.78, 0.9] } as const;
 const NEUTRAL_CHROMA = 0.012;
+
+let storedColorsMap: Map<string, StoredArtworkColorEntry> | null = null;
+let storedColorsGeneration = -1;
+
+const isHexColor = (value: unknown): value is HexColor =>
+  typeof value === "string" && HEX_COLOR_RE.test(value);
+
+const isStoredArtworkColorEntry = (value: unknown): value is StoredArtworkColorEntry =>
+  isRecord(value) &&
+  isHexColor(value.light) &&
+  isHexColor(value.dark) &&
+  (value.accent === null || isHexColor(value.accent));
+
+const isStoredArtworkColorsRecord = (
+  value: unknown,
+): value is Record<string, StoredArtworkColorEntry> =>
+  isRecord(value) && Object.values(value).every(isStoredArtworkColorEntry);
+
+function artworkColorCacheKey(src: string | null | undefined): string {
+  const normalized = normalizeMediaUrl(src);
+  if (!normalized) return "";
+  try {
+    const base = typeof window !== "undefined" ? window.location.href : "http://aurral.local";
+    const origin = typeof window !== "undefined" ? window.location.origin : "http://aurral.local";
+    const url = new URL(normalized, base);
+    url.searchParams.delete("token");
+    return url.origin === origin ? url.pathname + url.search : url.href;
+  } catch {
+    return normalized;
+  }
+}
+
+// Aurral's own artwork can change behind a URL without a version, so its saved color is only a
+// first guess. Read those covers again once per visit.
+const hasStableArtwork = (key: string) =>
+  Boolean(key) && (!key.includes("/api/") || /[?&]v=/.test(key));
+
+function getStoredColors(): Map<string, StoredArtworkColorEntry> {
+  const generation = getStaleViewGeneration();
+  if (storedColorsMap !== null && storedColorsGeneration === generation) {
+    return storedColorsMap;
+  }
+  storedColorsGeneration = generation;
+  const loaded = readStaleView(ARTWORK_COLORS_CACHE_KEY, isStoredArtworkColorsRecord);
+  storedColorsMap = new Map(loaded ? Object.entries(loaded) : []);
+  return storedColorsMap;
+}
+
+function writeStoredArtworkColor(key: string, entry: StoredArtworkColorEntry) {
+  if (!key) return;
+  const map = getStoredColors();
+  if (map.has(key)) map.delete(key);
+  map.set(key, entry);
+  while (map.size > MAX_STORED_ARTWORK_COLORS) {
+    const oldest = map.keys().next();
+    if (oldest.done) break;
+    map.delete(oldest.value);
+  }
+  writeStaleView(ARTWORK_COLORS_CACHE_KEY, Object.fromEntries(map));
+}
+
+export function peekArtworkWash(src: string | null | undefined): ArtworkWash | null {
+  const key = artworkColorCacheKey(src);
+  if (!key) return null;
+  const entry = getStoredColors().get(key);
+  return entry ? { light: entry.light, dark: entry.dark } : null;
+}
+
+export function peekArtworkAccent(src: string | null | undefined): HexColor | null {
+  const key = artworkColorCacheKey(src);
+  if (!key) return null;
+  return getStoredColors().get(key)?.accent ?? null;
+}
 
 function averageHex(data: Uint8ClampedArray) {
   let r = 0,
@@ -38,8 +124,7 @@ function averageHex(data: Uint8ClampedArray) {
   return `#${h(r)}${h(g)}${h(b)}`;
 }
 
-function pickArtworkWash(data: Uint8ClampedArray) {
-  const vivid = pickVividColor(data);
+function pickArtworkWash(data: Uint8ClampedArray, vivid = pickVividColor(data)) {
   const base = hexToOklch(vivid || averageHex(data));
   if (!base) return null;
   const chroma = vivid ? base.c : Math.min(base.c, NEUTRAL_CHROMA);
@@ -108,46 +193,69 @@ function readImagePixels(src: string) {
   });
 }
 
+function extractArtworkColors(src: string): Promise<ExtractedArtworkColors | null> {
+  const key = artworkColorCacheKey(src);
+  const stored = getStoredColors().get(key);
+  const saved = stored
+    ? { wash: { light: stored.light, dark: stored.dark }, accent: stored.accent }
+    : null;
+  if (saved && hasStableArtwork(key)) return Promise.resolve(saved);
+  const cacheKey = key || src;
+  const cached = colorsCache.get(cacheKey);
+  if (cached) return cached;
+  evictOldestEntry(colorsCache);
+  const request = readImagePixels(src)
+    .then((data): ExtractedArtworkColors | null => {
+      if (!data) return saved;
+      const accent = pickVividColor(data);
+      const wash = pickArtworkWash(data, accent);
+      if (wash && key) {
+        writeStoredArtworkColor(key, { light: wash.light, dark: wash.dark, accent });
+      }
+      return wash || accent ? { wash, accent } : null;
+    })
+    .catch(() => saved);
+  colorsCache.set(cacheKey, request);
+  void request.then((result) => {
+    if (!result && colorsCache.get(cacheKey) === request) colorsCache.delete(cacheKey);
+  });
+  return request;
+}
+
 export function extractArtworkAccent(src: string | null | undefined) {
   if (!src) return Promise.resolve(null);
-  const cached = accentCache.get(src);
-  if (cached) return cached;
-  evictOldestEntry(accentCache);
-  const request = readImagePixels(src)
-    .then((data) => (data ? pickVividColor(data) : null))
-    .catch(() => null);
-  accentCache.set(src, request);
-  return request;
+  return extractArtworkColors(src).then((colors) => colors?.accent ?? null);
 }
 
 export async function extractArtworkWash(src: string | null | undefined) {
   if (!src) return null;
-  const cached = washCache.get(src);
-  if (cached) return cached;
-  evictOldestEntry(washCache);
-  const request = readImagePixels(src)
-    .then((data) => (data ? pickArtworkWash(data) : null))
-    .catch(() => null);
-  washCache.set(src, request);
-  const result = await request;
-  if (!result) washCache.delete(src);
-  return result;
+  return (await extractArtworkColors(src))?.wash ?? null;
 }
 
 export function useArtworkWash(src: string | null | undefined) {
   const { matchArtwork: immersiveMode } = useThemeDocument();
-  const artwork = immersiveMode ? src : null;
-  const [wash, setWash] = useState<ArtworkWash | null>(null);
-  if (!artwork && wash) setWash(null);
+  const artwork = immersiveMode && src ? src : null;
+  const [shown, setShown] = useState(() => ({ artwork, wash: peekArtworkWash(artwork) }));
+  if (shown.artwork !== artwork) {
+    // Hold the last wash until the next one is ready so the color doesn't blink between songs.
+    setShown({ artwork, wash: artwork ? (peekArtworkWash(artwork) ?? shown.wash) : null });
+  }
   useEffect(() => {
     if (!artwork) return undefined;
     let dead = false;
-    extractArtworkWash(artwork).then((value) => !dead && setWash(value));
+    void extractArtworkWash(artwork).then((wash) => {
+      if (dead) return;
+      setShown((current) =>
+        current.wash?.light === wash?.light && current.wash?.dark === wash?.dark
+          ? current
+          : { artwork, wash },
+      );
+    });
     return () => {
       dead = true;
     };
   }, [artwork]);
-  return wash;
+  return shown.wash;
 }
 
 export function tintCardElement(card: HTMLElement) {

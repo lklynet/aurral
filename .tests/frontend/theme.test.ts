@@ -553,6 +553,7 @@ test("hosted theme.js preconnects and prefetches authenticated bootstrap and rou
     const fetched: Array<{ url: string; init: RequestInit | undefined }> = [];
     const storage = new Map<string, string>();
     if (servers) storage.set("aurral.servers", JSON.stringify(servers));
+    storage.set("aurral:tz", "America/New_York");
     const windowObj: Record<string, unknown> = desktop ? { aurralDesktop: {} } : {};
     runInNewContext(source, {
       window: windowObj,
@@ -622,6 +623,14 @@ test("hosted theme.js preconnects and prefetches authenticated bootstrap and rou
     active.boot?.responses?.[
       "/api/library?kind=albums&page=1&pageSize=20&sort=newest&source=all&compact=true"
     ],
+  );
+  assert.ok(
+    active.boot?.responses?.[
+      "/api/discover/playlists/explore?category=home&timeZone=America%2FNew_York"
+    ],
+  );
+  assert.ok(
+    active.boot?.responses?.["/api/discover/playlists/made-for-you?timeZone=America%2FNew_York"],
   );
 
   // Active server without token: only prefetches bootstrap, skips authenticated route calls

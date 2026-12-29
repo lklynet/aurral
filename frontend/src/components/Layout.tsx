@@ -61,6 +61,8 @@ import { isRecord } from "../../../lib/isRecord.ts";
 import { serverMenuItems } from "./serverMenuItems";
 import { HOSTED } from "../utils/server.ts";
 import { MainScrollContext } from "../contexts/mainScrollContext.ts";
+import { chromeModules } from "../navigation/chromeModules.ts";
+import { eagerLazy } from "../navigation/eagerLazy.tsx";
 
 const SIDEBAR_THRESHOLD = 100;
 const SIDEBAR_MIN = 56;
@@ -71,7 +73,7 @@ const PLAYER_MINIMIZED_KEY = "playerMinimized";
 
 const SettingsModal = lazy(() => import("../pages/Settings/SettingsModal"));
 const TrayPlayer = lazy(() => import("./TrayPlayer"));
-const GlobalPlayerBar = lazy(() => import("./GlobalPlayerBar"));
+const GlobalPlayerBar = eagerLazy(chromeModules.globalPlayerBar);
 const GlobalSearch = lazy(() => import("./GlobalSearch"));
 
 const GlobalSearchPlaceholder = () => (

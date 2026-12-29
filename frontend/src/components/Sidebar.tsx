@@ -1,7 +1,7 @@
 import { GUEST } from "../utils/server.ts";
 import { useLocation } from "react-router";
 import RouteLink from "./RouteLink";
-import { lazy, Suspense, useCallback, useMemo, type SyntheticEvent } from "react";
+import { Suspense, useCallback, useMemo, type SyntheticEvent } from "react";
 import {
   AudioWaveform,
   ChevronRight,
@@ -28,8 +28,10 @@ import { SupporterPrompt } from "./SidebarSupporter";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useSectionNav } from "../navigation/useSectionNav.ts";
+import { chromeModules } from "../navigation/chromeModules.ts";
+import { eagerLazy } from "../navigation/eagerLazy.tsx";
 
-const SidebarPlaylists = lazy(() => import("./SidebarPlaylists"));
+const SidebarPlaylists = eagerLazy(chromeModules.sidebarPlaylists);
 
 type SidebarProps = {
   mode: "hidden" | "icons" | "full";
@@ -172,13 +174,11 @@ function useSidebarSupporter(isDesktop: boolean) {
 }
 
 function SidebarPlaylistsSection({
-  afterPaint,
   pathname,
   iconsOnly,
   tooltipHandler,
   playlistStatus,
 }: {
-  afterPaint: boolean;
   pathname: string;
   iconsOnly: boolean;
   tooltipHandler: ((event: SyntheticEvent<HTMLElement>) => void) | undefined;
@@ -191,7 +191,6 @@ function SidebarPlaylistsSection({
       onTooltip={tooltipHandler}
     />
   );
-  if (!afterPaint) return placeholder;
   return (
     <Suspense fallback={placeholder}>
       <SidebarPlaylists status={playlistStatus} iconsOnly={iconsOnly} onTooltip={tooltipHandler} />
@@ -211,10 +210,9 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
     [hasFeature, placements.homes],
   );
   const sectionId = useSectionNav()?.id;
-  const afterPaint = useAfterPaint();
   const hasPlaylistAccess = hasPermission("accessPlaylists");
   const { data: playlistStatus } = usePlaylistStatusQuery({
-    enabled: hasPlaylistAccess && afterPaint,
+    enabled: hasPlaylistAccess,
   });
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const { supporter, showPrompt, trial } = useSidebarSupporter(isDesktop);
@@ -268,7 +266,6 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
           )}
           {hasPlaylistAccess ? (
             <SidebarPlaylistsSection
-              afterPaint={afterPaint}
               pathname={location.pathname}
               iconsOnly={isIcons}
               tooltipHandler={tooltipHandler}
