@@ -11,7 +11,7 @@ export const normalizeCode = (input: string | undefined) => {
 
 export const formatCode = (code: string) => `${code.slice(0, 4)}-${code.slice(4)}`;
 
-const newCode = () =>
+export const newCode = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => CODE_ALPHABET[byte % 32]).join(
     "",
   );

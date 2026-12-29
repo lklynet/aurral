@@ -22,6 +22,8 @@ Offer **Aurral Connect**, an optional paid relay service ($5/month or $50/year a
 - **Broader `aurral.org` sign-in.** Add email magic link (and Apple/Google sign-in as needed for mobile app review and non-technical `Aurral.dmg` users) alongside Discord and GitHub in `hub/`.
 - **LAN-first routing for native clients.** Servers can publish local LAN address hints alongside their Connect URL. Desktop (frontend-only) and mobile apps probe LAN first with a short timeout and stream directly on Wi-Fi without touching the relay, falling back to `https://<slug>.aurral.dev` off-network. `music.aurral.org` stays HTTPS-only because of browser mixed-content rules.
 - **Listen links on Connect.** When Connect is active, listen links advertise `https://<slug>.aurral.dev` instead of starting `cloudflared` quick tunnels. The share lookup in `aurral.org` accepts verified `*.aurral.dev` origins alongside `*.trycloudflare.com` (see [0005](./0005-listen-links.md)).
+- **Nightly backups open with a sign-in.** A Connect server can store its backup in a private R2 bucket every night (`hub/src/backups.ts`). Losing a recovery key would lose the backups, so there isn't one, and that means aurral.org can technically open them. Each file has its own encryption key, derived from the `BACKUP_KEY` Worker secret and never stored in R2 or D1. The Hub keeps 7 daily and 4 weekly copies, and deletes them 30 days after a plan ends.
+- **A server link can't read backups.** Anyone can link their account on someone else's server, and that server's admin holds the link. A link can only write or delete its own server's backups. Restoring needs its own request, approved on aurral.org within 10 minutes of signing in, and that access lasts 30 minutes.
 - **Every way in has a way out.** Disabling Connect, revoking a link, or letting a subscription lapse stops new tunnel tickets and remote sign-in while leaving local accounts, sessions on LAN, and self-hosted remote access intact.
 
 ## Traps
@@ -32,10 +34,13 @@ Offer **Aurral Connect**, an optional paid relay service ($5/month or $50/year a
 - **Root redirect scope.** Redirecting `https://<slug>.aurral.dev/` to `https://music.aurral.org` must only match browser HTML navigations to the root, never `/api/*`, `/ws`, `/rest/*`, `/share/*`, or CORS preflights.
 - **Cloudflare DNS proxy flag.** All `*.aurral.dev` and relay DNS records must remain DNS-only (grey-clouded) so media streams never pass through Cloudflare.
 - **Laptop sleep (`Aurral.dmg` Full Mode).** Closing a laptop drops the tunnel. The relay reports live online/offline status to `hub/` so clients show a clear "server is offline or asleep" state instead of a generic connection failure, and desktop Full Mode should stay alive in the menu bar when the window closes.
+- **`BACKUP_KEY` can't change.** Every stored backup becomes unreadable if it's lost or replaced. It lives in the Worker secrets and in Fleet.
+- **Local R2 ignores encryption keys.** Wrangler's stand-in opens a file with the wrong key or none. Check encryption changes against the `aurral-backups-preview` bucket with a `remote` binding.
 - **Restored backup duplicate connections.** Two instances restored from the same backup share an `instanceId` and link credentials. The relay should accept the latest connection and close the older one cleanly (with a warning surfaced to the admin) instead of allowing reconnect loops.
 
 ## Alternatives
 
+- **Backups only the user can open.** Safer if aurral.org is breached, but people would find out they lost the key on the day they need it. Downloading a backup by hand stays free for anyone who would rather keep it to themselves.
 - **End-to-end SNI passthrough from day one.** Strongest privacy story, but adds ACME client logic in Aurral, DNS-01 plumbing, 30-90s activation latency, renewal failure modes on user machines, and Let's Encrypt's 50 certs/week cap. Worth revisiting only after Connect has revenue and a rate-limit exemption.
 - **Cloudflare Tunnel or Enterprise.** Non-Enterprise plans forbid audio streaming; Enterprise quotes start around $5,000/month.
 - **Shared `music.aurral.org` Subsonic endpoint.** Local usernames collide across servers (`admin`), routing requires decrypting every request at a central proxy, and it would pull `music.aurral.org` off Cloudflare's static edge.

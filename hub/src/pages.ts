@@ -274,9 +274,12 @@ type LinkRow = { id: string; user_name: string; linked_at: number; public_count:
 
 export type AccountBillingError = "unconfigured" | "checkout" | "portal";
 
+type BackedUpServer = { instance_id: string; server_name: string; created_at: number };
+
 type AccountConnectView = {
   entitlement: ConnectBillingSummary;
   servers: OwnedConnectServer[];
+  backups: BackedUpServer[];
   connectDomain: string;
   hasMonthlyPlan: boolean;
   hasYearlyPlan: boolean;
@@ -489,6 +492,26 @@ export const accountPage = (
             )
           : ""
       }
+      ${
+        connect.backups.length
+          ? html`<h2>Backups</h2>
+              ${connect.backups.map(
+                (server) =>
+                  html`<div class="row">
+                    <p>
+                      ${server.server_name}<br /><span class="muted"
+                        >Last backup ${shortDate(server.created_at)}</span
+                      >
+                    </p>
+                    <a
+                      class="danger"
+                      href="/account/backups/${encodeURIComponent(server.instance_id)}/delete"
+                      >Delete</a
+                    >
+                  </div>`,
+              )}`
+          : ""
+      }
       <h2>Linked local accounts</h2>
       ${
         links.length
@@ -526,6 +549,46 @@ export const disableConnectServerPage = (server: OwnedConnectServer, connectDoma
         <button class="button danger">Turn off</button>
       </form>
       <a class="button" href="/account">Cancel</a>`,
+  );
+
+export const deleteBackupsPage = (server: BackedUpServer) =>
+  layout(
+    "Delete backups",
+    html`<h1>Delete every backup of ${server.server_name}?</h1>
+      <p class="muted">
+        You can't undo this. If nightly backups are still on, the server saves a new one tonight.
+      </p>
+      <form
+        method="post"
+        action="/account/backups/${encodeURIComponent(server.instance_id)}/delete"
+      >
+        <button class="button danger">Delete backups</button>
+      </form>
+      <a class="button" href="/account">Cancel</a>`,
+  );
+
+export const restoreConfirmPage = (handle: string, serverName: string, code: string) =>
+  layout(
+    "Restore a backup",
+    html`<h1>Let ${serverName} restore your backups?</h1>
+      <p class="muted">Code ${formatCode(code)}</p>
+      <p>
+        Only continue if you just started this on your own server and it shows the same code. Your
+        backups include saved passwords and API keys.
+      </p>
+      <form method="post" action="/link/restore">
+        ${codeField(code)}
+        <button class="button primary">Continue as @${handle}</button>
+      </form>
+      <a class="button" href="/account">Cancel</a>
+      ${signOut(null, `Not @${handle}? Sign out`, `/link/restore?code=${code}`)}`,
+  );
+
+export const restoreApprovedPage = () =>
+  layout(
+    "Restore a backup",
+    html`<h1>Go back to Aurral</h1>
+      <p class="muted">Choose which backup to restore there.</p>`,
   );
 
 export const unlinkPage = (link: LinkRow) =>
@@ -606,7 +669,7 @@ export const deletePage = (handle: string | null, hasActiveSubscription = false)
     "Delete account",
     html`<h1>Delete ${handle ? `@${handle}` : "your account"}?</h1>
       <p class="muted">
-        This deletes your aurral.org account and unlinks every server.
+        This deletes your aurral.org account and backups, and unlinks every server.
         ${handle ? `@${handle} can't be claimed by anyone for 90 days.` : ""}
       </p>
       <p class="warn">
