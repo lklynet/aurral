@@ -1,6 +1,6 @@
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { parseResponse, type InferResponseType } from "hono/client";
+import { parseResponse } from "hono/client";
 import { ConfirmModal } from "../../../components/ConfirmModal";
 import { DotLoader } from "../../../components/DotLoader";
 import PillToggle from "../../../components/PillToggle";
@@ -10,12 +10,11 @@ import { queryKeys } from "../../../queryClient.ts";
 import { connectBackupQueryOptions } from "../../../queryOptions.ts";
 import { backupClient } from "../../../utils/api/clients/backup.ts";
 import { getApiErrorMessage } from "../../../utils/api/errors.ts";
-import { formatBackupDate } from "../../../utils/backupDate.ts";
 import { isReauthRequiredError, promptReauth } from "../../../utils/reauth.ts";
 import { reloadAfterRestart } from "../../../utils/restart.ts";
 import { useServerSettings } from "../SettingsProviders";
 import { SettingsGroup, SettingsRow } from "../SettingsLayout";
-import { formatBytes } from "../utils/formatBytes";
+import { nightlyBackupHelp, type ConnectBackup } from "../utils/nightlyBackupHelp";
 
 type Restore =
   | { step: "idle"; error?: string }
@@ -33,18 +32,6 @@ async function withReauth<T>(request: () => Promise<T>) {
   }
 }
 
-type ConnectBackup = InferResponseType<typeof backupClient.connect.$get, 200>;
-
-function nightlyHelp({ enabled, lastAt, lastSize, error, restoredAt }: ConnectBackup) {
-  if (!enabled) {
-    return "Aurral Connect saves an encrypted copy every night. Music files are not included.";
-  }
-  const last = lastAt ? `Last backup: ${formatBackupDate(lastAt)}` : null;
-  if (error) return `${error} ${last ? `${last}.` : "Nothing is backed up yet."}`;
-  if (!last) return restoredAt ? "The next backup runs tonight." : "Making the first backup.";
-  return `${last} (${formatBytes(lastSize ?? 0)}). Keeps 7 nights and 4 weekly copies.`;
-}
-
 function NightlyBackupRow() {
   const { showError } = useServerSettings();
   const queryClient = useQueryClient();
@@ -52,7 +39,11 @@ function NightlyBackupRow() {
   const { data } = useQuery({
     ...connectBackupQueryOptions,
     refetchInterval: ({ state }) =>
-      state.data?.enabled && !state.data.lastAt && !state.data.error && !state.data.restoredAt
+      state.data?.enabled &&
+      state.data.available &&
+      !state.data.lastAt &&
+      !state.data.error &&
+      !state.data.restoredAt
         ? 3000
         : false,
   });
@@ -103,8 +94,8 @@ function NightlyBackupRow() {
     <>
       <SettingsRow
         label="Nightly backups"
-        help={nightlyHelp(data)}
-        tone={data.enabled && data.error ? "error" : "default"}
+        help={nightlyBackupHelp(data)}
+        tone={data.enabled && (data.error || !data.available) ? "error" : "default"}
       >
         {control}
       </SettingsRow>
