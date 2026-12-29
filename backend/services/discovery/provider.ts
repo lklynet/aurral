@@ -610,10 +610,11 @@ const recommendFromSimilarArtists = async (context: RefreshContext) => {
 
 const buildUserRecommendations = async (context: RefreshContext) => {
   const tasteMap = await getTasteMap();
-  return (
-    (tasteMap && (await recommendFromMap(tasteMap, context))) ??
-    (await recommendFromSimilarArtists(context))
-  );
+  const mapped = tasteMap && (await recommendFromMap(tasteMap, context));
+  return {
+    result: mapped ?? (await recommendFromSimilarArtists(context)),
+    fromTasteMap: mapped != null,
+  };
 };
 
 type RefreshResult =
@@ -646,7 +647,7 @@ const refreshFromListening = async (
 
   const startedAt = Date.now();
   const existing = dbOps.getDiscoveryCache(namespace);
-  const result = await buildUserRecommendations({
+  const { result, fromTasteMap } = await buildUserRecommendations({
     user,
     existing,
     startedAt,
@@ -660,7 +661,7 @@ const refreshFromListening = async (
     {
       ...result,
       discoveryRunId: randomUUID(),
-      metadata: { listeningThrough: startedAt },
+      metadata: { listeningThrough: startedAt, fromTasteMap },
     },
     namespace,
   );
@@ -682,16 +683,19 @@ const refreshPersonalProfile = async (
   }
   const startedAt = Date.now();
   markDiscoveryRefreshStarted(namespace, startedAt);
+  // Set before the work, so a refresh that fails isn't started again on every check.
+  const { fromTasteMap: previously = false } = existing.metadata;
+  dbOps.updateDiscoveryCache({ metadata: { fromTasteMap: previously } }, namespace);
   logger.info("discovery", `[Discovery] Building personal recommendations for user ${userId}...`);
   try {
-    const result = await buildUserRecommendations({ user, existing, startedAt });
+    const { result, fromTasteMap } = await buildUserRecommendations({ user, existing, startedAt });
     const { recommendations, basedOn } = result;
     dbOps.updateDiscoveryCache(
       {
         ...result,
         recommendationQuality: DISCOVERY_QUALITY_ENRICHED,
         discoveryRunId: randomUUID(),
-        metadata: { listeningThrough: startedAt, lastRunStartedAt: startedAt },
+        metadata: { listeningThrough: startedAt, lastRunStartedAt: startedAt, fromTasteMap },
       },
       namespace,
     );
