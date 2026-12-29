@@ -83,7 +83,7 @@ export default new Hono<AppEnv>()
   })
   .get("/playlists", requireAuth, validate("query", shelfQuery), async (c) => {
     try {
-      c.header("Cache-Control", "no-store");
+      c.header("Cache-Control", "private, no-cache");
       const { scope, catalog, category } = c.req.valid("query");
       return c.json(
         catalog === "aurral"
@@ -108,7 +108,7 @@ export default new Hono<AppEnv>()
     ),
     async (c) => {
       try {
-        c.header("Cache-Control", "no-store");
+        c.header("Cache-Control", "private, no-cache");
         const { category, section, timeZone: tz } = c.req.valid("query");
         return c.json(await getExplorePage(c.var.user.id, category, section, tz), 200);
       } catch (error) {
@@ -118,7 +118,7 @@ export default new Hono<AppEnv>()
   )
   .get("/playlists/directory", requireAuth, async (c) => {
     try {
-      c.header("Cache-Control", "no-store");
+      c.header("Cache-Control", "private, no-cache");
       return c.json(await getPlaylistDirectory(c.var.user.id), 200);
     } catch (error) {
       return sendPlaylistError(c, error, "Failed to load genres");
@@ -130,7 +130,7 @@ export default new Hono<AppEnv>()
     validate("query", v.object({ timeZone: v.optional(timeZone) })),
     async (c) => {
       try {
-        c.header("Cache-Control", "no-store");
+        c.header("Cache-Control", "private, no-cache");
         return c.json(await getMadeForYou(c.var.user, c.req.valid("query").timeZone), 200);
       } catch (error) {
         return sendPlaylistError(c, error, "Failed to load your playlists");
@@ -142,7 +142,7 @@ export default new Hono<AppEnv>()
     requireAuth,
     validate("query", v.object({ catalog: v.optional(v.literal("aurral")) })),
     async (c) => {
-      c.header("Cache-Control", "no-store");
+      c.header("Cache-Control", "private, no-cache");
       return c.json(
         await getCommunityPlaylists(c.req.valid("query").catalog ? c.var.user.id : undefined),
         200,
@@ -172,7 +172,7 @@ export default new Hono<AppEnv>()
     async (c) => {
       const { provider, playlistId } = c.req.valid("param");
       try {
-        c.header("Cache-Control", "no-store");
+        c.header("Cache-Control", "private, no-cache");
         return c.json(await getBrowsePlaylist(c.var.user, provider, playlistId), 200);
       } catch (error) {
         return sendPlaylistError(c, error, "Failed to load playlist");

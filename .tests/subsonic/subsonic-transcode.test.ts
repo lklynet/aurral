@@ -8,6 +8,10 @@ import { afterAll, test } from "vite-plus/test";
 import { flacCopy } from "../../backend/services/flacCache.ts";
 import { playbackSignal } from "../../backend/services/playbackActivity.ts";
 import { streamSubsonicAudio } from "../../backend/services/subsonicTranscodeService.ts";
+import {
+  findCachedTranscode,
+  openTranscodeCacheWriter,
+} from "../../backend/services/transcodeCache.ts";
 import { createMockHttpServer } from "../helpers/backendTestHarness.ts";
 import { writeFlacFixture } from "../helpers/flacFixture.ts";
 
@@ -146,4 +150,49 @@ test("the FLAC cache drops the least recently used copies past its limit", async
   const newer = await flacCopy(await alacFile("newer.m4a"), "flac", 1);
   await assert.rejects(fs.stat(older));
   assert.ok((await fs.stat(newer)).isFile());
+});
+
+test("lossy transcodes cache to disk and serve byte ranges on subsequent requests", async () => {
+  const filePath = await writeFlacFixture(path.join(dir, "cached-mp3.flac"), {}, { seconds: 2 });
+  const cacheDir = path.join(dir, "transcode-data");
+  const prevDataDir = process.env.AURRAL_DATA_DIR;
+  process.env.AURRAL_DATA_DIR = cacheDir;
+  const server = await createMockHttpServer((req, res) =>
+    streamSubsonicAudio(req, res, filePath, { format: "mp3", maxBitRate: 128 }),
+  );
+  try {
+    const first = await fetch(server.url);
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get("content-type"), "audio/mpeg");
+    const bytes = Buffer.from(await first.arrayBuffer());
+    assert.ok(bytes.length > 512);
+
+    const entry = await findCachedTranscode(filePath, "mp3", 128);
+    assert.equal(entry?.hit, true);
+
+    const range = await fetch(server.url, { headers: { Range: "bytes=100-299" } });
+    assert.equal(range.status, 206);
+    assert.equal(range.headers.get("accept-ranges"), "bytes");
+    assert.equal(range.headers.get("content-range"), `bytes 100-299/${bytes.length}`);
+    assert.ok(Buffer.from(await range.arrayBuffer()).equals(bytes.subarray(100, 300)));
+  } finally {
+    await server.close();
+    if (prevDataDir === undefined) delete process.env.AURRAL_DATA_DIR;
+    else process.env.AURRAL_DATA_DIR = prevDataDir;
+  }
+});
+
+test("aborted transcode cache writes clean up partial files without committing", async () => {
+  const filePath = await writeFlacFixture(path.join(dir, "aborted.flac"), {}, { seconds: 1 });
+  const cacheDir = path.join(dir, "transcode-abort");
+  const entry = await findCachedTranscode(filePath, "opus", 128, { cacheDir });
+  assert.ok(entry && !entry.hit);
+  const writer = await openTranscodeCacheWriter(entry.target);
+  assert.ok(writer);
+  writer.write(Buffer.from("partial-data"));
+  await writer.abort();
+  const after = await findCachedTranscode(filePath, "opus", 128, { cacheDir });
+  assert.equal(after?.hit, false);
+  const files = await fs.readdir(cacheDir);
+  assert.deepEqual(files, []);
 });

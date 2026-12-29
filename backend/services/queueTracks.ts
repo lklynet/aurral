@@ -32,6 +32,7 @@ type QueueTrackRecord = {
   streamFormat?: string | null;
   quality?: { quality?: { name?: string | null } | null; audioFormat?: string | null } | null;
   durationMs?: number | null;
+  lufs?: number | null;
   trackArtworkUrl: string | null;
   albumCoverUrl: string | null;
 };
@@ -73,6 +74,9 @@ const firstTruthy = (...values: (string | null | undefined)[]) =>
 
 const orNull = <T>(value: T | null | undefined) => value ?? null;
 
+const finiteNumber = (value: number | null | undefined) =>
+  typeof value === "number" && Number.isFinite(value) ? { lufs: value } : undefined;
+
 export function buildQueueTrack(record: QueueTrackRecord) {
   const performer = resolveQueuePerformer(record);
   const artistMbids = record.trackArtistMbids?.length ? record.trackArtistMbids : undefined;
@@ -85,6 +89,7 @@ export function buildQueueTrack(record: QueueTrackRecord) {
     streamFormat: firstTruthy(record.streamFormat),
     quality: firstTruthy(record.quality?.quality?.name, record.quality?.audioFormat),
     durationMs: orNull(record.durationMs),
+    ...finiteNumber(record.lufs),
     artistMbid: performer.mbid,
     ...(artistMbids && { artistMbids }),
     albumMbid: firstTruthy(record.albumReleaseGroupMbid, record.albumMbid),
@@ -145,6 +150,7 @@ function buildQueueTrackFromLibraryEntry(
     streamFormat: firstTruthy(file.format),
     quality: orNull(file.quality),
     durationMs: orNull(file.durationMs),
+    lufs: orNull(file.lufs),
     trackArtworkUrl: "artworkUrl" in track ? track.artworkUrl : null,
     albumCoverUrl: album.coverUrl,
   });
@@ -275,6 +281,7 @@ export function getArtistAppearsOnTracks({
           streamFormat: firstTruthy(file.format),
           quality: orNull(file.quality),
           durationMs: orNull(file.durationMs),
+          lufs: orNull(file.lufs),
           trackArtworkUrl: customTrack
             ? buildCustomArtworkUrl("track", track.id, customTrack)
             : null,
@@ -381,6 +388,7 @@ function ownedQueueTrack(
     streamFormat: file.format,
     quality: file.quality,
     durationMs: file.durationMs,
+    lufs: file.lufs,
     trackArtworkUrl: trackArtworkFor(library, track.id),
     albumCoverUrl: albumCoverFor(library, album.id, albumVersion),
   });

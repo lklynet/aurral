@@ -15,7 +15,7 @@ function addAlbum(
   artistId: number,
   title: string,
   releaseDate: string,
-  tracks: { title: string; disc: number; number: number; hasFile?: boolean }[],
+  tracks: { title: string; disc: number; number: number; hasFile?: boolean; lufs?: number }[],
 ) {
   const album = store.upsertLibraryAlbum({
     identityKey: `album:${title}`,
@@ -35,13 +35,19 @@ function addAlbum(
       trackNumber: entry.number,
     });
     if (entry.hasFile === false) continue;
+    const filePath = `/music/${title}/${entry.title}.flac`;
     store.upsertLibraryMediaFile({
       trackId: track.id,
       albumId: album.id,
       source: "aurral",
-      path: `/music/${title}/${entry.title}.flac`,
+      path: filePath,
       format: "flac",
     });
+    if (entry.lufs !== undefined) {
+      db.prepare(
+        "INSERT INTO audio_loudness (path, size, mtime_ms, lufs, measured_at) VALUES (?, 0, 0, ?, ?)",
+      ).run(filePath, entry.lufs, Date.now());
+    }
   }
 }
 
@@ -54,19 +60,24 @@ test("an artist queue plays only that artist's playable tracks in release and tr
     mbid: MBID,
   });
   addAlbum(artist.id, "Californication", "1999-06-08", [
-    { title: "Around the World", disc: 1, number: 1 },
+    { title: "Around the World", disc: 1, number: 1, lufs: -8.4 },
     { title: "Parallel Universe", disc: 1, number: 2, hasFile: false },
   ]);
   addAlbum(artist.id, "Blood Sugar Sex Magik", "1991-09-24", [
     { title: "Sir Psycho Sexy", disc: 2, number: 1 },
     { title: "Give It Away", disc: 1, number: 9 },
-    { title: "The Power of Equality", disc: 1, number: 1 },
+    { title: "The Power of Equality", disc: 1, number: 1, lufs: -11.2 },
   ]);
   const other = store.upsertLibraryArtist({ identityKey: "artist:other", name: "Other" });
   addAlbum(other.id, "Elsewhere", "1995-01-01", [{ title: "Not This", disc: 1, number: 1 }]);
 
+  const queued = artistQueueTracks(MBID);
   assert.deepEqual(
-    artistQueueTracks(MBID).map((track) => track.title),
+    queued.map((track) => track.title),
     ["The Power of Equality", "Give It Away", "Sir Psycho Sexy", "Around the World"],
+  );
+  assert.deepEqual(
+    queued.map((track) => track.lufs),
+    [-11.2, undefined, undefined, -8.4],
   );
 });

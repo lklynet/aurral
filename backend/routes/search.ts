@@ -38,7 +38,7 @@ const catalogQuery = v.object({
 
 export default new Hono<AppEnv>()
   .basePath("/search")
-  .get("/", noCache, validate("query", catalogQuery), async (c) => {
+  .get("/", validate("query", catalogQuery), async (c) => {
     try {
       const {
         q = "",
@@ -66,7 +66,7 @@ export default new Hono<AppEnv>()
       return c.json({ error: "Failed to search", message: asAppError(error)?.message }, 500);
     }
   })
-  .get("/library", noCache, validate("query", v.object({ q: text, limit: text })), (c) => {
+  .get("/library", validate("query", v.object({ q: text, limit: text })), (c) => {
     try {
       const { q = "", limit } = c.req.valid("query");
       if (!q.trim()) return c.json(missingQuery, 400);
@@ -80,7 +80,6 @@ export default new Hono<AppEnv>()
   })
   .get(
     "/playlists",
-    noCache,
     validate("query", v.object({ q: text, catalog: v.optional(v.literal("aurral")) })),
     async (c) => {
       const { q = "", catalog } = c.req.valid("query");
@@ -134,7 +133,6 @@ export default new Hono<AppEnv>()
   })
   .get(
     "/unified",
-    noCache,
     validate("query", v.object({ q: text, limit: text, musicbrainz: musicbrainzUnifiedParam })),
     async (c) => {
       try {

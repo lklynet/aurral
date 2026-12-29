@@ -11,7 +11,7 @@ import { validate } from "../../../middleware/validate.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 import { sendFile } from "../../../services/fileResponses.ts";
 import { sendViaNode } from "../../shared/sendViaNode.ts";
-import { imageSizes } from "../../../../lib/imageSizes.ts";
+import { imageSizes, preferredImage } from "../../../../lib/imageSizes.ts";
 import { queryText } from "../utils.ts";
 
 const NEGATIVE_COVER_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -31,7 +31,7 @@ const resolveArtistImage = async (mbid: string, refresh = false) => {
 };
 
 const sizedImageUrl = (url: string, width: number) =>
-  (width > 0 && imageSizes(url).find((size) => size.width >= width)?.url) || url;
+  (width > 0 && imageSizes(url).find((size) => size.width >= width)?.url) || preferredImage(url);
 
 const coverQuery = v.object({ refresh: v.optional(v.string()), artistName: queryText });
 const imageQuery = v.object({ w: queryText });

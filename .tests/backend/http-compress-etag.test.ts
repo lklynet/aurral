@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { gunzipSync, inflateSync, zstdDecompressSync } from "node:zlib";
+import { brotliDecompressSync, gunzipSync, inflateSync, zstdDecompressSync } from "node:zlib";
 import { Hono } from "hono";
 import { describe, test } from "vite-plus/test";
 import { apiEtag } from "../../backend/middleware/apiEtag.ts";
@@ -53,6 +53,15 @@ describe("httpCompress", () => {
     assert.match(zstdRes.headers.get("Vary") ?? "", /Accept-Encoding/i);
     const zstdBody = Buffer.from(await zstdRes.arrayBuffer());
     assert.deepEqual(JSON.parse(zstdDecompressSync(zstdBody).toString("utf8")), largePayload);
+
+    const brRes = await app.request("/api/large", {
+      headers: { "Accept-Encoding": "gzip, deflate, br" },
+    });
+    assert.equal(brRes.headers.get("Content-Encoding"), "br");
+    assert.deepEqual(
+      JSON.parse(brotliDecompressSync(Buffer.from(await brRes.arrayBuffer())).toString("utf8")),
+      largePayload,
+    );
 
     const gzipRes = await app.request("/api/large", {
       headers: { "Accept-Encoding": "zstd;q=0, gzip;q=0.8, deflate;q=0.5" },

@@ -8,7 +8,6 @@ import {
 } from "../services/activityPanel.ts";
 import { Hono } from "hono";
 import * as v from "valibot";
-import { noCache } from "../middleware/cacheHeaders.ts";
 import { requireAuth } from "../middleware/guards.ts";
 import { validate } from "../middleware/validate.ts";
 import type { AppEnv, RequestUser } from "../middleware/requestUser.ts";
@@ -111,27 +110,26 @@ const pageQuery = v.object({
 
 export default new Hono<AppEnv>()
   .basePath("/requests")
-  .get("/overview", requireAuth, noCache, (c) => c.json(activityOverview(c.var.user), 200))
+  .get("/overview", requireAuth, (c) => c.json(activityOverview(c.var.user), 200))
   .get(
     "/snapshot",
     requireAuth,
-    noCache,
     validate("query", v.object({ counts: v.optional(v.literal("1")) })),
     (c) => c.json(activitySnapshot(c.var.user, c.req.valid("query").counts === "1"), 200),
   )
-  .get("/controls", requireAuth, noCache, (c) => c.json(downloadControls(c.var.user), 200))
-  .get("/groups", requireAuth, noCache, validate("query", v.object(paging)), (c) =>
+  .get("/controls", requireAuth, (c) => c.json(downloadControls(c.var.user), 200))
+  .get("/groups", requireAuth, validate("query", v.object(paging)), (c) =>
     c.json(activityGroups(c.var.user, c.req.valid("query")), 200),
   )
-  .get("/items", requireAuth, noCache, validate("query", itemsQuery), (c) =>
+  .get("/items", requireAuth, validate("query", itemsQuery), (c) =>
     c.json(activityItems(c.var.user, c.req.valid("query")), 200),
   )
-  .get("/", requireAuth, noCache, validate("query", listQuery), async (c) => {
+  .get("/", requireAuth, validate("query", listQuery), async (c) => {
     const { refresh } = c.req.valid("query");
     const requests = await loadRequests(c.var.user, isRefresh(refresh));
     return requests ? c.json(requests, 200) : c.json({ error: "Failed to fetch requests" }, 500);
   })
-  .get("/page", requireAuth, noCache, validate("query", pageQuery), async (c) => {
+  .get("/page", requireAuth, validate("query", pageQuery), async (c) => {
     const user = c.var.user;
     const { view, status, cause, offset, limit, refresh } = c.req.valid("query");
     const requests: ActivityRequest[] | null = await loadRequests(user, isRefresh(refresh));

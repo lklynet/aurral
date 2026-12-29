@@ -1,18 +1,25 @@
 import { promisify } from "node:util";
-import { constants, deflate, gzip, zstdCompress } from "node:zlib";
+import { brotliCompress, constants, deflate, gzip, zstdCompress } from "node:zlib";
 import { createMiddleware } from "hono/factory";
 import { takeBufferedResponseBody } from "./apiEtag.ts";
 import { asBodyView } from "./bodyView.ts";
 
 const compressZstd = promisify(zstdCompress);
+const compressBrotli = promisify(brotliCompress);
 const compressGzip = promisify(gzip);
 const compressDeflate = promisify(deflate);
 
 const MIN_COMPRESS_BYTES = 1024;
 const ZSTD_OPTIONS = { params: { [constants.ZSTD_c_compressionLevel]: 3 } };
+const BROTLI_OPTIONS = {
+  params: {
+    [constants.BROTLI_PARAM_QUALITY]: 4,
+    [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
+  },
+};
 
-type SupportedEncoding = "zstd" | "gzip" | "deflate";
-const PREFERRED_ENCODINGS: readonly SupportedEncoding[] = ["zstd", "gzip", "deflate"];
+type SupportedEncoding = "zstd" | "br" | "gzip" | "deflate";
+const PREFERRED_ENCODINGS: readonly SupportedEncoding[] = ["zstd", "br", "gzip", "deflate"];
 
 const COMPRESSIBLE_TYPES = new Set([
   "application/json",
@@ -103,6 +110,7 @@ function shouldAttemptCompression(method: string, res: Response): boolean {
 
 async function encodeBody(encoding: SupportedEncoding, input: Buffer): Promise<Buffer> {
   if (encoding === "zstd") return compressZstd(input, ZSTD_OPTIONS);
+  if (encoding === "br") return compressBrotli(input, BROTLI_OPTIONS);
   if (encoding === "gzip") return compressGzip(input);
   return compressDeflate(input);
 }
