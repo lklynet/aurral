@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../contexts/AuthContext";
+import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { useArtistTasteFeedback } from "../hooks/useArtistTasteFeedback";
 import { useDiscoveryStatus } from "../hooks/useDiscoveryStatus";
 import { queryClient } from "../queryClient.ts";
@@ -12,6 +13,7 @@ import { getApiErrorText } from "../utils/api/errors.ts";
 
 export function useDiscoveryRecommendations() {
   const { user } = useAuth();
+  const afterPaint = useAfterPaint();
   const options = discoveryQueryOptions(user?.id);
   const initialData = useMemo(() => readStoredDiscoveryData(user?.id) || undefined, [user?.id]);
   const discoveryQuery = useQuery({ ...options, initialData, initialDataUpdatedAt: 0 });
@@ -21,9 +23,9 @@ export function useDiscoveryRecommendations() {
     lookup: artistFeedbackLookup,
     submitFeedback: handleDiscoveryFeedback,
     feedbackList,
-  } = useArtistTasteFeedback();
+  } = useArtistTasteFeedback({ enabled: afterPaint });
   const hidden = useMemo(() => hiddenArtistKeys(feedbackList), [feedbackList]);
-  const { status: discoveryStatus } = useDiscoveryStatus();
+  const { status: discoveryStatus } = useDiscoveryStatus({ enabled: afterPaint });
   const previousDiscoveryStatusRef = useRef<typeof discoveryStatus>(null);
 
   useEffect(() => {

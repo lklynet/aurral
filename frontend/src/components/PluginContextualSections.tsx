@@ -1,11 +1,19 @@
+import { lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { useAuth } from "../contexts/AuthContext";
+import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { usePluginPlacements } from "../hooks/usePluginActions.ts";
 import { queryKeys } from "../queryClient.ts";
 import { pluginsClient } from "../utils/api/clients/plugins.ts";
-import PluginSectionList from "./PluginSectionList.tsx";
-import "./PluginSectionList.css";
+
+const PluginSectionList = lazy(async () => {
+  const [module] = await Promise.all([
+    import("./PluginSectionList.tsx"),
+    import("./PluginSectionList.css"),
+  ]);
+  return module;
+});
 
 type Placement = "artist" | "album" | "playlist" | "discover";
 
@@ -42,11 +50,16 @@ export default function PluginContextualSections({
   target?: Target;
 }) {
   const { user, hasFeature } = useAuth();
+  const afterPaint = useAfterPaint();
   const placements = usePluginPlacements();
   const queryParams = buildSectionQueryParams(target);
   const hasTarget = placement === "discover" || Object.keys(queryParams).length > 0;
   const enabled = Boolean(
-    user && hasFeature("pluginSections") && placements.sections[placement] && hasTarget,
+    afterPaint &&
+    user &&
+    hasFeature("pluginSections") &&
+    placements.sections[placement] &&
+    hasTarget,
   );
 
   const { data } = useQuery({
@@ -73,16 +86,18 @@ export default function PluginContextualSections({
 
   return (
     <div className="plugin-contextual">
-      {groups.map((group) => (
-        <PluginSectionList
-          key={group.pluginId}
-          pluginId={group.pluginId}
-          pluginName={group.pluginName}
-          origin={{ placement }}
-          sections={group.sections}
-          showSourceLabel={showSourceLabel}
-        />
-      ))}
+      <Suspense fallback={null}>
+        {groups.map((group) => (
+          <PluginSectionList
+            key={group.pluginId}
+            pluginId={group.pluginId}
+            pluginName={group.pluginName}
+            origin={{ placement }}
+            sections={group.sections}
+            showSourceLabel={showSourceLabel}
+          />
+        ))}
+      </Suspense>
     </div>
   );
 }

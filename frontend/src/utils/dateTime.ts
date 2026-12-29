@@ -23,9 +23,31 @@ export const parseCalendarDate = (value: string | null | undefined) => {
   return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
 };
 
+const dateFormatterCache = new Map<string, Intl.DateTimeFormat>();
+let defaultDateFormatter: Intl.DateTimeFormat | null = null;
+let defaultTimeFormatter: Intl.DateTimeFormat | null = null;
+let defaultDateTimeFormatter: Intl.DateTimeFormat | null = null;
+
+function cachedDateTimeFormat(
+  kind: "date" | "time" | "datetime",
+  options: Intl.DateTimeFormatOptions,
+) {
+  const key = `${kind}:${JSON.stringify(options)}`;
+  let formatter = dateFormatterCache.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(undefined, options);
+    if (dateFormatterCache.size >= 32) dateFormatterCache.clear();
+    dateFormatterCache.set(key, formatter);
+  }
+  return formatter;
+}
+
 export const formatDate = (date: Date, options?: Intl.DateTimeFormatOptions) => {
-  if (currentFormat === "browser" || Number.isNaN(date.getTime())) {
-    return date.toLocaleDateString(undefined, options);
+  if (Number.isNaN(date.getTime())) return date.toLocaleDateString(undefined, options);
+  if (currentFormat === "browser") {
+    if (options) return cachedDateTimeFormat("date", options).format(date);
+    defaultDateFormatter ??= new Intl.DateTimeFormat(undefined);
+    return defaultDateFormatter.format(date);
   }
   const utc = options?.timeZone === "UTC";
   const year = utc ? date.getUTCFullYear() : date.getFullYear();
@@ -40,8 +62,15 @@ export const formatCalendarDate = (value: string | null | undefined) => {
 };
 
 export const formatTime = (date: Date, options?: Intl.DateTimeFormatOptions) => {
-  if (currentFormat === "browser" || Number.isNaN(date.getTime())) {
-    return date.toLocaleTimeString(undefined, options);
+  if (Number.isNaN(date.getTime())) return date.toLocaleTimeString(undefined, options);
+  if (currentFormat === "browser") {
+    if (options) return cachedDateTimeFormat("time", options).format(date);
+    defaultTimeFormatter ??= new Intl.DateTimeFormat(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    return defaultTimeFormatter.format(date);
   }
   const utc = options?.timeZone === "UTC";
   return `${pad(utc ? date.getUTCHours() : date.getHours())}:${pad(
@@ -50,8 +79,18 @@ export const formatTime = (date: Date, options?: Intl.DateTimeFormatOptions) => 
 };
 
 export const formatDateTime = (date: Date, options?: Intl.DateTimeFormatOptions) => {
-  if (currentFormat === "browser" || Number.isNaN(date.getTime())) {
-    return date.toLocaleString(undefined, options);
+  if (Number.isNaN(date.getTime())) return date.toLocaleString(undefined, options);
+  if (currentFormat === "browser") {
+    if (options) return cachedDateTimeFormat("datetime", options).format(date);
+    defaultDateTimeFormatter ??= new Intl.DateTimeFormat(undefined, {
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    return defaultDateTimeFormatter.format(date);
   }
   const datePart = formatDate(date, options);
   const timePart = formatTime(date, options);
@@ -61,7 +100,9 @@ export const formatDateTime = (date: Date, options?: Intl.DateTimeFormatOptions)
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
-const relativeFormatter = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+let relativeFormatter: Intl.RelativeTimeFormat | null = null;
+const getRelativeFormatter = () =>
+  (relativeFormatter ??= new Intl.RelativeTimeFormat("en", { numeric: "auto" }));
 
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
 
@@ -72,9 +113,9 @@ type RelativeTimeOptions = { now?: Date; unit?: "day" };
 
 const formatRelativeSubDay = (diff: number) => {
   const distance = Math.abs(diff);
-  if (distance < 45_000) return relativeFormatter.format(0, "second");
-  if (distance < HOUR) return relativeFormatter.format(Math.round(diff / MINUTE), "minute");
-  if (distance < DAY) return relativeFormatter.format(Math.round(diff / HOUR), "hour");
+  if (distance < 45_000) return getRelativeFormatter().format(0, "second");
+  if (distance < HOUR) return getRelativeFormatter().format(Math.round(diff / MINUTE), "minute");
+  if (distance < DAY) return getRelativeFormatter().format(Math.round(diff / HOUR), "hour");
   return null;
 };
 
@@ -89,10 +130,10 @@ export const formatRelativeTime = (
     if (subDay !== null) return subDay;
   }
   const days = unit === "day" ? calendarDaysBetween(date, now) : Math.round(diff / DAY);
-  if (Math.abs(days) < 7) return relativeFormatter.format(days, "day");
-  if (Math.abs(days) < 30) return relativeFormatter.format(Math.round(days / 7), "week");
-  if (Math.abs(days) < 365) return relativeFormatter.format(Math.round(days / 30), "month");
-  return relativeFormatter.format(Math.round(days / 365), "year");
+  if (Math.abs(days) < 7) return getRelativeFormatter().format(days, "day");
+  if (Math.abs(days) < 30) return getRelativeFormatter().format(Math.round(days / 7), "week");
+  if (Math.abs(days) < 365) return getRelativeFormatter().format(Math.round(days / 30), "month");
+  return getRelativeFormatter().format(Math.round(days / 365), "year");
 };
 
 export const nextRelativeTimeChange = (

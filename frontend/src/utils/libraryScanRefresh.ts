@@ -2,7 +2,7 @@ import type { InfiniteData } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import type { staticPlaylistsClient } from "./api/clients/staticPlaylists.ts";
 import { queryClient, queryKeys } from "../queryClient.ts";
-import { invalidateLibraryViews } from "./api/endpoints/library.ts";
+import { invalidateLibraryViews } from "./libraryInvalidation.ts";
 import type { ReadyQueueTrack } from "../../../backend/services/queueTracks.ts";
 import type { WebSocketChannelMessage } from "../../../backend/services/websocketService.ts";
 

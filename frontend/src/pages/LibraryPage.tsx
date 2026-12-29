@@ -50,6 +50,8 @@ import { useAuth, useOptionalAuth } from "../contexts/AuthContext";
 import { SettingsLink } from "../navigation/settingsRoute";
 import { useToast } from "../contexts/ToastContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { useAfterPaint } from "../hooks/useAfterPaint.ts";
+import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { resolveEntityFriend, useConnectedFriendLibraries } from "../hooks/useFriendLibraries.ts";
 import { libraryClient } from "../utils/api/clients/library.ts";
 import { clearLibraryPageCache } from "../utils/api/endpoints/library.ts";
@@ -80,8 +82,9 @@ import {
 import { pageSizeParams } from "../utils/pagination.ts";
 
 import { DiscoverRail } from "../components/DiscoverRail";
-import LibraryPluginHomes from "../components/LibraryPluginHomes";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
+
+const LibraryPluginHomes = lazy(() => import("../components/LibraryPluginHomes"));
 
 import type { LibraryQueueSpec } from "../utils/audioQueue.ts";
 import { useLibraryActions } from "./library/useLibraryActions.tsx";
@@ -255,35 +258,45 @@ function overviewShelves(albums: LibraryAlbum[], home: LibraryViewData["homeData
   );
 }
 
+const INITIAL_MOBILE_GRID_CARDS = 8;
+const INITIAL_DESKTOP_GRID_CARDS = 12;
+
 function LibraryOverview({
   route,
   albums,
   home,
+  afterPaint,
   renderAlbumCard,
 }: {
   route: LibraryRouteState;
   albums: LibraryAlbum[];
   home: LibraryViewData["homeData"];
+  afterPaint: boolean;
   renderAlbumCard: ReturnType<typeof useLibraryCards>["renderAlbumCard"];
 }) {
   const shelves = overviewShelves(albums, home);
+  const visibleShelves = afterPaint ? shelves : shelves.slice(0, 1);
   const tint = useCollectionTint(shelves[0]?.albums[0]?.coverUrl);
   return (
     <div className="native-library-home" style={tint ? { "--collection-tint": tint } : undefined}>
-      {shelves.map((rail) => (
+      {visibleShelves.map((rail) => (
         <DiscoverRail
           key={rail.sort}
           title={rail.title}
           viewAllTo={libraryAlbumsPath(rail.sort, route)}
         >
-          {rail.albums.map((album) => (
+          {(afterPaint ? rail.albums : rail.albums.slice(0, 8)).map((album) => (
             <div className="artist-discover-shelf-card" key={album.id}>
               {renderAlbumCard(album)}
             </div>
           ))}
         </DiscoverRail>
       ))}
-      <LibraryPluginHomes />
+      {afterPaint ? (
+        <Suspense fallback={null}>
+          <LibraryPluginHomes />
+        </Suspense>
+      ) : null}
     </div>
   );
 }
@@ -1022,9 +1035,11 @@ function useLibraryRouteParams(routeSection: string | undefined) {
 type LibraryRouteState = ReturnType<typeof useLibraryRouteParams>;
 
 function useLibraryQueryState(route: LibraryRouteState) {
+  const userId = useOptionalAuth()?.user?.id;
   const libraryQueryOptions = useMemo(
     () =>
       libraryViewQueryOptions({
+        userId,
         preview: route.forcePreview,
         section: route.section,
         pageIndex: route.pageIndex,
@@ -1051,6 +1066,7 @@ function useLibraryQueryState(route: LibraryRouteState) {
       route.selectedStatus,
       route.sortDirection,
       route.sortMode,
+      userId,
     ],
   );
   const libraryQuery = useQuery({
@@ -1352,6 +1368,10 @@ function LibraryPage() {
     />
   );
 
+  const afterPaint = useAfterPaint();
+  const isMobile = useMediaQuery("(max-width: 767px)");
+  const initialGridCards = isMobile ? INITIAL_MOBILE_GRID_CARDS : INITIAL_DESKTOP_GRID_CARDS;
+
   const renderSectionContent = () => {
     if (route.section === "home")
       return (
@@ -1359,10 +1379,14 @@ function LibraryPage() {
           route={route}
           albums={library.albums}
           home={queryData?.homeData}
+          afterPaint={afterPaint}
           renderAlbumCard={renderAlbumCard}
         />
       );
     if (route.section === "artists") {
+      const artists = afterPaint
+        ? collections.filteredArtists
+        : collections.filteredArtists.slice(0, initialGridCards);
       return (
         <div
           className={
@@ -1370,14 +1394,17 @@ function LibraryPage() {
             (route.viewMode === "list" ? " is-list" : "")
           }
         >
-          {collections.filteredArtists.map(renderArtistCard)}
+          {artists.map(renderArtistCard)}
         </div>
       );
     }
     if (route.section === "albums") {
+      const albums = afterPaint
+        ? collections.filteredAlbums
+        : collections.filteredAlbums.slice(0, initialGridCards);
       return (
         <div className={"native-library-grid" + (route.viewMode === "list" ? " is-list" : "")}>
-          {collections.filteredAlbums.map((album) => renderAlbumCard(album))}
+          {albums.map((album) => renderAlbumCard(album))}
         </div>
       );
     }

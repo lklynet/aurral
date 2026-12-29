@@ -1,35 +1,70 @@
-import NearbyLocationControl from "../components/NearbyLocationControl";
+import { lazy, Suspense, useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { parseResponse } from "hono/client";
+import { parseResponse, type InferResponseType } from "hono/client";
 import { libraryAlbumPath } from "../../../lib/albumPath.ts";
 import { DiscoverRail } from "../components/DiscoverRail";
 import { ShowFeedTile } from "../components/DiscoverFeed";
 import { AlbumCard } from "../components/AlbumCard";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 import { useAuth } from "../contexts/AuthContext";
+import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { useNearbyShows } from "../hooks/useNearbyShows";
 import { useWebSocketChannel } from "../hooks/useWebSocket";
 import { queryClient, queryKeys } from "../queryClient";
 import { libraryMiscClient } from "../utils/api/clients/libraryMisc.ts";
-import { fetchLibraryPage, libraryPageParams } from "../utils/api/endpoints/library.ts";
+import {
+  fetchLibraryPage,
+  libraryPageParams,
+  type LibraryPageResponse,
+} from "../utils/api/endpoints/library.ts";
+import { readStaleView, writeStaleView } from "../utils/staleViewCache.ts";
+import { isRecord } from "../../../lib/isRecord.ts";
 import { ReleaseCard } from "./DiscoverCards";
 import { DiscoverPlaylistSection, type BrowseShelfPlaylist } from "./DiscoverPlaylistSection";
 import { playlistCategoryPath } from "./usePlaylistShelf";
 import { useReleaseAlbumAction } from "./useReleaseAlbumAction";
 
+const NearbyLocationControl = lazy(() => import("../components/NearbyLocationControl"));
+
 const recentAlbums = { kind: "albums", page: 1, pageSize: 20, sort: "newest" } as const;
 
-export function RecentlyAdded() {
+type RecentReleasesResponse = InferResponseType<
+  (typeof libraryMiscClient)["recent-releases"]["$get"],
+  200
+>;
+
+const isLibraryPageResponse = (value: unknown): value is LibraryPageResponse =>
+  isRecord(value) &&
+  Array.isArray(value.albums) &&
+  Array.isArray(value.artists) &&
+  typeof value.total === "number";
+
+const isRecentReleasesResponse = (value: unknown): value is RecentReleasesResponse =>
+  Array.isArray(value);
+
+export function RecentlyAdded({ maxItems }: { maxItems?: number } = {}) {
   const playbackFor = useCatalogPlayback();
+  const { user } = useAuth();
+  const cacheKey = user?.id != null ? `discover:recent-albums:${user.id}` : null;
+  const initialData = useMemo(
+    () => (cacheKey ? (readStaleView(cacheKey, isLibraryPageResponse) ?? undefined) : undefined),
+    [cacheKey],
+  );
   const { data } = useQuery({
     queryKey: queryKeys.libraryPage(libraryPageParams(recentAlbums)),
     queryFn: ({ signal }) => fetchLibraryPage(recentAlbums, { signal }),
+    initialData,
+    initialDataUpdatedAt: 0,
     staleTime: 15_000,
   });
+  useEffect(() => {
+    if (cacheKey && data) writeStaleView(cacheKey, data);
+  }, [cacheKey, data]);
   if (!data?.albums.length) return null;
+  const albums = maxItems !== undefined ? data.albums.slice(0, maxItems) : data.albums;
   return (
     <DiscoverRail title="Recently added" viewAllTo="/library/albums?sort=newest">
-      {data.albums.map((album) => (
+      {albums.map((album) => (
         <AlbumCard
           key={album.id}
           name={album.title}
@@ -59,17 +94,33 @@ export function PlaylistsForYou({ forYou }: { forYou: BrowseShelfPlaylist[] }) {
 export function NewReleases() {
   const playbackFor = useCatalogPlayback();
   const { user } = useAuth();
+  const afterPaint = useAfterPaint();
   const action = useReleaseAlbumAction();
+  const cacheKey = user?.id != null ? `discover:recent-releases:${user.id}` : null;
+  const initialData = useMemo(
+    () => (cacheKey ? (readStaleView(cacheKey, isRecentReleasesResponse) ?? undefined) : undefined),
+    [cacheKey],
+  );
   const { data } = useQuery({
     queryKey: [...queryKeys.releases(), "rail", user?.id],
     queryFn: ({ signal }) =>
       parseResponse(libraryMiscClient["recent-releases"].$get(undefined, { init: { signal } })),
+    enabled: afterPaint,
+    initialData,
+    initialDataUpdatedAt: 0,
     staleTime: 5 * 60 * 1000,
   });
-  useWebSocketChannel("library", (msg) => {
-    if (msg.type === "release_metadata_refreshed")
-      queryClient.invalidateQueries({ queryKey: queryKeys.releases() });
-  });
+  useEffect(() => {
+    if (cacheKey && data) writeStaleView(cacheKey, data);
+  }, [cacheKey, data]);
+  useWebSocketChannel(
+    "library",
+    (msg) => {
+      if (msg.type === "release_metadata_refreshed")
+        queryClient.invalidateQueries({ queryKey: queryKeys.releases() });
+    },
+    { enabled: afterPaint },
+  );
   if (!data?.length) return null;
   return (
     <DiscoverRail title="New releases from your artists" viewAllTo="/discover/releases">
@@ -86,8 +137,9 @@ export function NewReleases() {
 }
 
 export function ShowsNearYou() {
-  const { data, loading, error, control } = useNearbyShows();
-  if (loading) return null;
+  const afterPaint = useAfterPaint();
+  const { data, loading, error, control } = useNearbyShows({ enabled: afterPaint });
+  if (!afterPaint || loading) return null;
   if (!data?.location || error) {
     return (
       <section className="artist-discover-rail shows-location-prompt">
@@ -97,7 +149,9 @@ export function ShowsNearYou() {
             {error || "Find concerts by artists you listen to."}
           </p>
         </div>
-        <NearbyLocationControl {...control} />
+        <Suspense fallback={null}>
+          <NearbyLocationControl {...control} />
+        </Suspense>
       </section>
     );
   }

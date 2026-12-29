@@ -8,12 +8,13 @@ import { getApiErrorMessage } from "../utils/api/errors.ts";
 const nearby = discoveryClient["nearby-shows"];
 type LocationChoice = Parameters<typeof nearby.location.$put>[0]["json"];
 
-export function useNearbyShows() {
+export function useNearbyShows({ enabled = true }: { enabled?: boolean } = {}) {
   const { user } = useAuth();
   const queryKey = queryKeys.nearbyShows(user?.id);
   const query = useQuery({
     queryKey,
     queryFn: ({ signal }) => parseResponse(nearby.$get({ query: {} }, { init: { signal } })),
+    enabled,
     staleTime: 5 * 60 * 1000,
   });
   const change = useMutation({

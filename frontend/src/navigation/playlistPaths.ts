@@ -1,4 +1,4 @@
-import { catalogIdentity } from "../../../lib/catalogFavorite.ts";
+import { catalogIdentity } from "../../../lib/catalogIdentity.ts";
 import type { StaticPlaylist } from "../utils/playlistStats";
 import { browsePlaylistSource, type BrowseProvider } from "../../../lib/browsePlaylists.ts";
 

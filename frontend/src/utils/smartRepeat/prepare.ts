@@ -1,4 +1,3 @@
-import { parseSmartRepeat } from "../../../../lib/smartRepeat.ts";
 import { InfiniteBeats } from "./plan.ts";
 
 declare const navigator: Navigator & { audioSession?: { type: string } };
@@ -18,7 +17,11 @@ async function loadGraph(src: URL, signal: AbortSignal) {
     await response.body?.cancel();
     return null;
   }
-  const plan = parseSmartRepeat(await response.json());
+  const [{ parseSmartRepeat }, json] = await Promise.all([
+    import("../../../../lib/smartRepeat.ts"),
+    response.json().then((body: unknown) => body),
+  ]);
+  const plan = parseSmartRepeat(json);
   return plan?.jumps.length ? new InfiniteBeats(plan) : null;
 }
 

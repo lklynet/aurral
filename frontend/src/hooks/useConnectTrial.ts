@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../contexts/AuthContext";
-import { connectAccountQueryOptions, connectStatusQueryOptions } from "../queryOptions.ts";
+import {
+  connectAccountQueryOptions,
+  connectStatusQueryOptions,
+} from "../utils/connectQueryOptions.ts";
 import { connectTrialNotice, isConnectOn } from "../utils/connectTrial.ts";
 
 const wasDismissed = (key: string) => {

@@ -27,6 +27,8 @@ import {
 } from "../../../lib/libraryStatus.ts";
 import type { SelectOption } from "../components/Select.tsx";
 import { serverScoped } from "./server.ts";
+import { readStaleView, writeStaleView } from "./staleViewCache.ts";
+import { isRecord } from "../../../lib/isRecord.ts";
 
 export const LIBRARY_PAGE_SIZE = 100;
 // Page sizes a Library list offers; the server serves at most 100 a page.
@@ -319,6 +321,7 @@ const finishLibraryHomeView = (home: LibraryHomeResponse): LibraryViewData => {
 };
 
 type LibraryViewQueryInput = LibraryViewRequest & { preview?: boolean };
+type LibraryViewOptionsInput = LibraryViewQueryInput & { userId?: number | null };
 
 const DEFAULT_LIBRARY_LIST_VIEW = {
   section: DEFAULT_LIBRARY_VIEW as LibraryViewId,
@@ -353,17 +356,79 @@ function buildLibraryViewSpec(
   };
 }
 
-export function libraryViewQueryOptions(input: LibraryViewQueryInput = {}) {
+type CachedLibrarySnapshot =
+  | { kind: "home"; home: LibraryHomeResponse }
+  | { kind: "list"; page: LibraryPageResponse; genres?: LibraryPageResponse | null };
+
+const isLibraryHomeResponse = (value: unknown): value is LibraryHomeResponse =>
+  isRecord(value) && Array.isArray(value.artists) && Array.isArray(value.albums);
+
+const isLibraryPageResponse = (value: unknown): value is LibraryPageResponse =>
+  isRecord(value) && typeof value.total === "number";
+
+const isCachedLibrarySnapshot = (value: unknown): value is CachedLibrarySnapshot => {
+  if (!isRecord(value)) return false;
+  if (value.kind === "home") return isLibraryHomeResponse(value.home);
+  if (value.kind === "list") return isLibraryPageResponse(value.page);
+  return false;
+};
+
+function isUnfilteredFirstPage(view: LibraryViewRequest): boolean {
+  return (
+    view.pageIndex === 1 &&
+    !view.query &&
+    !view.genre &&
+    !view.status &&
+    !view.artist &&
+    !view.albumArtists
+  );
+}
+
+function librarySnapshotKey(
+  view: LibraryViewRequest & { preview: boolean },
+  userId: number | null | undefined,
+): string | null {
+  if (userId == null || view.preview || view.albumId || view.artistId) return null;
+  if (view.section === "home") return `library:${userId}:home:${view.source || "all"}`;
+  if (!isUnfilteredFirstPage(view)) return null;
+  return `library:${userId}:${view.section}:${view.sort}:${view.direction}:${view.pageSize}:${view.source || "all"}`;
+}
+
+function hydrateLibrarySnapshot(snapshot: CachedLibrarySnapshot): LibraryViewData {
+  if (snapshot.kind === "home") return finishLibraryHomeView(snapshot.home);
+  return {
+    page: snapshot.page,
+    library: normalizeLibraryPages(
+      snapshot.genres ? [snapshot.page, snapshot.genres] : [snapshot.page],
+    ),
+    favoriteIds: favoriteIdsFromPages([snapshot.page]),
+  };
+}
+
+function resolveInitialLibraryData(
+  initialHome: LibraryHomeResponse | null,
+  cachedSnapshot: CachedLibrarySnapshot | null,
+): LibraryViewData | undefined {
+  if (initialHome) return finishLibraryHomeView(initialHome);
+  if (cachedSnapshot) return hydrateLibrarySnapshot(cachedSnapshot);
+  return undefined;
+}
+
+export function libraryViewQueryOptions({ userId, ...input }: LibraryViewOptionsInput = {}) {
   const view = buildLibraryViewSpec(input);
   const isHome = !view.albumId && !view.artistId && view.section === "home";
   const initialHome = !view.preview && isHome ? peekPreloadedLibraryHome(view.source) : null;
+  const snapshotKey = librarySnapshotKey(view, userId);
+  const cachedSnapshot =
+    !initialHome && snapshotKey ? readStaleView(snapshotKey, isCachedLibrarySnapshot) : null;
+  const initialData = resolveInitialLibraryData(initialHome, cachedSnapshot);
   return queryOptions({
     queryKey: queryKeys.libraryView(view),
     enabled: !view.preview,
     staleTime: 15_000,
-    ...(initialHome && {
-      initialData: finishLibraryHomeView(initialHome),
-      initialDataUpdatedAt: Date.now(),
+    ...(initialData && {
+      initialData,
+      initialDataUpdatedAt: initialHome ? Date.now() : 0,
     }),
     queryFn: async ({ signal }): Promise<LibraryViewData> => {
       if (isHome) {
@@ -371,6 +436,7 @@ export function libraryViewQueryOptions(input: LibraryViewQueryInput = {}) {
           { source: view.source || undefined, limit: HOME_RAIL_SIZE },
           { signal },
         );
+        if (snapshotKey) writeStaleView(snapshotKey, { kind: "home", home });
         return finishLibraryHomeView(home);
       }
       if (view.artistId) return fetchLibraryArtistView(view.artistId, signal);
@@ -386,6 +452,7 @@ export function libraryViewQueryOptions(input: LibraryViewQueryInput = {}) {
             })
           : Promise.resolve(null),
       ]);
+      if (snapshotKey) writeStaleView(snapshotKey, { kind: "list", page, genres });
       return {
         page,
         library: normalizeLibraryPages(genres ? [page, genres] : [page]),

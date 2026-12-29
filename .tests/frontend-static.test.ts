@@ -153,3 +153,31 @@ test("injects route modulepreload links from the Vite manifest", async () => {
     await fs.rm(manifestDist, { recursive: true, force: true });
   }
 });
+
+test("emits shell-cache opt-in header by default and disables shell caching when proxy auth is active", async () => {
+  const fetchHeaders = (baseUrl: string, pathname: string) =>
+    new Promise<http.IncomingHttpHeaders>((resolve, reject) => {
+      http
+        .get(`${baseUrl}${pathname}`, (res) => {
+          res.resume();
+          res.on("end", () => resolve(res.headers));
+        })
+        .on("error", reject);
+    });
+
+  const normalHeaders = await fetchHeaders(server.url, "/");
+  assert.equal(normalHeaders["x-aurral-shell-cache"], "1");
+  assert.equal(normalHeaders["x-aurral-proxy-auth"], undefined);
+
+  const proxyServer = await createMockHttpServer(
+    getRequestListener(serveFrontend(dist, { isProxyAuthEnabled: () => true }).fetch),
+  );
+  try {
+    const proxyHeaders = await fetchHeaders(proxyServer.url, "/library/albums");
+    assert.equal(proxyHeaders["x-aurral-proxy-auth"], "1");
+    assert.equal(proxyHeaders["x-aurral-shell-cache"], undefined);
+    assert.equal(proxyHeaders["cache-control"], "no-store");
+  } finally {
+    await proxyServer.close();
+  }
+});

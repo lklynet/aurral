@@ -1,11 +1,13 @@
 import { GUEST } from "../utils/server.ts";
 import { useLocation } from "react-router";
 import RouteLink from "./RouteLink";
-import { useCallback, useMemo, type SyntheticEvent } from "react";
+import { lazy, Suspense, useCallback, useMemo, type SyntheticEvent } from "react";
 import {
   AudioWaveform,
+  ChevronRight,
   Heart,
   Library,
+  ListMusic,
   Menu,
   Puzzle,
   Sparkles,
@@ -21,12 +23,13 @@ import { useSupporter } from "../hooks/useSupporter";
 import { useThemeDocument } from "../hooks/useThemeDocument";
 import { SidebarLogo } from "./SidebarLogo";
 import TooltipButton from "./TooltipButton";
-import SidebarPlaylists from "./SidebarPlaylists";
 import { ConnectTrialNotice } from "./ConnectTrialNotice";
 import { SupporterPrompt } from "./SidebarSupporter";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useSectionNav } from "../navigation/useSectionNav.ts";
+
+const SidebarPlaylists = lazy(() => import("./SidebarPlaylists"));
 
 type SidebarProps = {
   mode: "hidden" | "icons" | "full";
@@ -168,6 +171,34 @@ function useSidebarSupporter(isDesktop: boolean) {
   };
 }
 
+function SidebarPlaylistsSection({
+  afterPaint,
+  pathname,
+  iconsOnly,
+  tooltipHandler,
+  playlistStatus,
+}: {
+  afterPaint: boolean;
+  pathname: string;
+  iconsOnly: boolean;
+  tooltipHandler: ((event: SyntheticEvent<HTMLElement>) => void) | undefined;
+  playlistStatus: ReturnType<typeof usePlaylistStatusQuery>["data"];
+}) {
+  const placeholder = (
+    <SidebarPlaylistsPlaceholder
+      active={pathname === "/library/playlists"}
+      iconsOnly={iconsOnly}
+      onTooltip={tooltipHandler}
+    />
+  );
+  if (!afterPaint) return placeholder;
+  return (
+    <Suspense fallback={placeholder}>
+      <SidebarPlaylists status={playlistStatus} iconsOnly={iconsOnly} onTooltip={tooltipHandler} />
+    </Suspense>
+  );
+}
+
 function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
   const location = useLocation();
   const { hasPermission, hasFeature } = useAuth();
@@ -180,9 +211,10 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
     [hasFeature, placements.homes],
   );
   const sectionId = useSectionNav()?.id;
+  const afterPaint = useAfterPaint();
   const hasPlaylistAccess = hasPermission("accessPlaylists");
   const { data: playlistStatus } = usePlaylistStatusQuery({
-    enabled: hasPlaylistAccess,
+    enabled: hasPlaylistAccess && afterPaint,
   });
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const { supporter, showPrompt, trial } = useSidebarSupporter(isDesktop);
@@ -234,16 +266,56 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
           ) : (
             showPrompt && <SupporterPrompt compact={compact} />
           )}
-          {hasPlaylistAccess && (
-            <SidebarPlaylists
-              status={playlistStatus}
+          {hasPlaylistAccess ? (
+            <SidebarPlaylistsSection
+              afterPaint={afterPaint}
+              pathname={location.pathname}
               iconsOnly={isIcons}
-              onTooltip={tooltipHandler}
+              tooltipHandler={tooltipHandler}
+              playlistStatus={playlistStatus}
             />
-          )}
+          ) : null}
         </div>
       </aside>
     </>
+  );
+}
+
+function SidebarPlaylistsPlaceholder({
+  active,
+  iconsOnly,
+  onTooltip,
+}: {
+  active: boolean;
+  iconsOnly: boolean;
+  onTooltip?: (event: SyntheticEvent<HTMLElement>) => void;
+}) {
+  return (
+    <nav className="sidebar-playlists" aria-label="Your playlists">
+      {iconsOnly ? (
+        <RouteLink
+          to="/library/playlists"
+          className={`sidebar-link sidebar-link--icons${active ? " is-active" : ""}`}
+          aria-current={active ? "page" : undefined}
+          aria-label="Playlists"
+          onMouseEnter={onTooltip}
+          onFocus={onTooltip}
+        >
+          <ListMusic className="sidebar-link__icon" aria-hidden="true" />
+          <span className="sidebar-tooltip">Playlists</span>
+        </RouteLink>
+      ) : (
+        <div className="sidebar-playlists__head-row">
+          <RouteLink
+            to="/library/playlists"
+            className="sidebar-playlists__head"
+            aria-current={active ? "page" : undefined}
+          >
+            Playlists <ChevronRight aria-hidden="true" />
+          </RouteLink>
+        </div>
+      )}
+    </nav>
   );
 }
 

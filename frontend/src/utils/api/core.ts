@@ -7,6 +7,8 @@ import {
   clearBootResponses,
   consumeBootResponse,
 } from "../bootPrefetch.ts";
+import { clearCachedBootstrap } from "../authBootstrapCache.ts";
+import { clearStaleViews } from "../staleViewCache.ts";
 
 const getDefaultApiBaseUrl = () => {
   if (HOSTED) return `${activeServer?.address ?? ""}/api`;
@@ -199,6 +201,8 @@ export const getStoredAuth = () => {
 export const getRequestToken = () => getStoredAuth().token;
 
 export const setStoredAuth = ({ token = "" }: { token?: string } = {}) => {
+  const previous = getStoredAuth().token;
+  if (previous !== token) clearCachedBootstrap();
   if (HOSTED) return updateActiveServer({ token });
   const sessionStorage = getBrowserStorage("session");
   const localStorage = getBrowserStorage("local");
@@ -211,10 +215,30 @@ export const setStoredAuth = ({ token = "" }: { token?: string } = {}) => {
   localStorage?.setItem(AUTH_TOKEN_KEY, token);
 };
 
+export const clearNavShellCaches = () => {
+  const cachesApi = getBrowserCaches();
+  if (cachesApi) {
+    void cachesApi
+      .keys()
+      .then((keys) =>
+        Promise.allSettled(
+          keys
+            .filter((key) => key.startsWith("aurral-nav-") || key === "aurral-artwork")
+            .map((key) => cachesApi.delete(key)),
+        ),
+      )
+      .catch(() => {});
+  }
+  getServiceWorker()?.controller?.postMessage({ type: "CLEAR_NAV_CACHE" });
+};
+
 export const clearAuthStorage = () => {
   clearBootBootstrap();
   clearBootLibraryHome();
   clearBootResponses();
+  clearCachedBootstrap();
+  clearStaleViews();
+  clearNavShellCaches();
   if (HOSTED) return updateActiveServer({ token: "" });
   getBrowserStorage("session")?.removeItem(AUTH_TOKEN_KEY);
   getBrowserStorage("local")?.removeItem(AUTH_TOKEN_KEY);

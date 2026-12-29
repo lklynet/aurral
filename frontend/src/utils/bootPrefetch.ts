@@ -64,15 +64,6 @@ export function peekBootLibraryHome(source: string): BootLibraryHomePayload | nu
   return bag.libraryHomeValue;
 }
 
-export function getBootLibraryHomePromise(
-  source: string,
-): Promise<BootLibraryHomePayload | null> | null {
-  const bag = getBootBag();
-  if (!bag?.libraryHome || bag.libraryHomeInvalidated) return null;
-  if ((bag.libraryHomeSource || "") !== (source || "")) return null;
-  return bag.libraryHome;
-}
-
 export function clearBootBootstrap() {
   const bag = getBootBag();
   if (!bag) return;
@@ -114,12 +105,6 @@ const normalizeBootKey = (url: string) => {
     return null;
   }
 };
-
-export function getBootResponsePromises(): Promise<unknown>[] {
-  const bag = getBootBag();
-  if (!bag?.responses || bag.responsesInvalidated) return [];
-  return Object.values(bag.responses);
-}
 
 export function consumeBootResponse(url: string): Promise<Response | null> | null {
   const bag = getBootBag();
