@@ -21,6 +21,7 @@ const DOWNLOAD_MS = 2 * HOUR;
 
 const configSchema = v.object({
   userId: v.nullable(v.number()),
+  enabledAt: v.optional(v.number(), 0),
   lastAt: v.nullable(v.number()),
   lastSize: v.nullable(v.number()),
   error: v.nullable(v.string()),
@@ -29,6 +30,7 @@ const configSchema = v.object({
 type BackupConfig = v.InferOutput<typeof configSchema>;
 const OFF: BackupConfig = {
   userId: null,
+  enabledAt: 0,
   lastAt: null,
   lastSize: null,
   error: null,
@@ -108,7 +110,7 @@ async function* pieces(source: AsyncIterable<Buffer>, size: number) {
   if (length > 0) yield Buffer.concat(chunks);
 }
 
-async function upload(userId: number) {
+async function upload(userId: number, stillWanted: () => boolean) {
   const link = linkedLink(userId);
   if (!link) throw new ConnectServiceError(403, "link_required", "Link your Aurral account again.");
   const { id: instanceId, secret } = getShareInstance();
@@ -140,6 +142,8 @@ async function upload(userId: number) {
       etags.push(etag);
     }
     await zipping;
+    // Unfinished uploads aren't kept, so a run that outlives "turn off" leaves nothing behind.
+    if (!stillWanted()) return null;
     return await hubJson(
       finishedSchema,
       `${backups}/${started.id}/finish`,
@@ -172,24 +176,28 @@ function failureMessage(error: unknown) {
 let running: Promise<void> | null = null;
 
 export async function runConnectBackup() {
-  const { userId, lastAt, restoredAt } = readConfig();
+  while (running) await running;
+  const { userId, enabledAt, lastAt, restoredAt } = readConfig();
   if (userId === null || !connectBackupStatus().available) return;
   if (!isBackupDue(Math.max(lastAt ?? 0, restoredAt ?? 0))) return;
-  running ??= saveBackup(userId).finally(() => {
+  running = saveBackup(userId, enabledAt).finally(() => {
     running = null;
   });
   await running;
 }
 
-async function saveBackup(userId: number) {
+async function saveBackup(userId: number, enabledAt: number) {
+  const stillWanted = () => {
+    const current = readConfig();
+    return current.userId === userId && current.enabledAt === enabledAt;
+  };
   try {
-    const { size } = await upload(userId);
-    if (readConfig().userId === null) return;
-    writeConfig({ ...OFF, userId, lastAt: Date.now(), lastSize: size });
+    const saved = await upload(userId, stillWanted);
+    if (saved && stillWanted())
+      writeConfig({ ...OFF, userId, enabledAt, lastAt: Date.now(), lastSize: saved.size });
   } catch (error) {
     logger.warn("connect", "Nightly backup failed:", { message: asAppError(error)?.message });
-    const current = readConfig();
-    if (current.userId !== null) writeConfig({ ...current, error: failureMessage(error) });
+    if (stillWanted()) writeConfig({ ...readConfig(), error: failureMessage(error) });
   }
 }
 
@@ -200,17 +208,23 @@ export function enableConnectBackup(userId: number) {
   if (!linkedLink(userId)) {
     throw new ConnectServiceError(403, "link_required", "Link your Aurral account first.");
   }
-  writeConfig({ ...OFF, userId });
+  writeConfig({ ...OFF, userId, enabledAt: Date.now() });
   enqueueSystemTask({ kind: "connect-backup" }, { dedupeKey: "connect-backup" });
   return connectBackupStatus();
 }
 
 export async function disableConnectBackup() {
-  const { userId } = readConfig();
-  const link = userId === null ? null : linkedLink(userId);
-  // An unlinked account can still delete its backups on aurral.org.
-  if (link) await hubFetch(`${link.origin}/v1/backups`, authorized(link, "DELETE"));
+  const previous = readConfig();
+  const link = previous.userId === null ? null : linkedLink(previous.userId);
+  // Off comes first, so a run in progress can't finish a backup after the others are deleted.
   writeConfig(OFF);
+  try {
+    // An unlinked account can still delete its backups on aurral.org.
+    if (link) await hubFetch(`${link.origin}/v1/backups`, authorized(link, "DELETE"));
+  } catch (error) {
+    writeConfig(previous);
+    throw error;
+  }
   return connectBackupStatus();
 }
 

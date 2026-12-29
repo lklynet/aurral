@@ -48,13 +48,20 @@ const admin = userOps.createUser("admin", "hash", "admin");
 assert.ok(admin);
 const link = "l".repeat(43);
 let reachable = true;
+let beforePart: (() => Promise<unknown>) | null = null;
 
 beforeEach(async () => {
   reachable = true;
+  beforePart = null;
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     if (!url.startsWith(HUB)) throw new Error(`unexpected fetch ${url}`);
     if (!reachable) throw new TypeError("fetch failed");
+    if (url.includes("/parts/") && beforePart) {
+      const run = beforePart;
+      beforePart = null;
+      await run();
+    }
     const headers = new Headers(init?.headers);
     if (init?.body instanceof Uint8Array)
       headers.set("content-length", String(init.body.byteLength));
@@ -194,6 +201,50 @@ test("turning backups off deletes them, and stays on when aurral.org can't be re
   reachable = true;
   assert.equal((await backups.disableConnectBackup()).enabled, false);
   assert.equal(await stored(), 0);
+});
+
+test("a backup in progress leaves nothing behind when backups are turned off or handed over", async () => {
+  await turnOnBackups();
+  const makeDue = () =>
+    dbOps.setJSONSetting("connectBackup", {
+      ...backups.connectBackupStatus(),
+      userId: admin.id,
+      enabledAt: 1,
+      lastAt: 1,
+    });
+
+  makeDue();
+  // Deleting before the part arrives also drops the upload, so skip that to test the app's own check.
+  beforePart = async () => dbOps.setJSONSetting("connectBackup", null);
+  await backups.runConnectBackup();
+  assert.equal(await stored(), 1);
+  assert.equal(backups.connectBackupStatus().enabled, false);
+
+  makeDue();
+  const handedOver = { ...backups.connectBackupStatus(), userId: admin.id + 1, enabledAt: 2 };
+  beforePart = async () => dbOps.setJSONSetting("connectBackup", handedOver);
+  await backups.runConnectBackup();
+  const owner = db
+    .prepare("SELECT value ->> 'userId' FROM settings WHERE key = 'connectBackup'")
+    .pluck()
+    .get();
+  assert.equal(owner, admin.id + 1);
+
+  makeDue();
+  beforePart = () => backups.disableConnectBackup();
+  await backups.runConnectBackup();
+  assert.equal(await stored(), 0);
+  assert.equal(backups.connectBackupStatus().enabled, false);
+
+  makeDue();
+  beforePart = async () => {
+    await backups.disableConnectBackup();
+    backups.enableConnectBackup(admin.id);
+  };
+  await backups.runConnectBackup();
+  await backups.runConnectBackup();
+  assert.equal(await stored(), 1);
+  assert.equal(backups.connectBackupStatus().error, null);
 });
 
 test("backups are for admins with Connect on, and turning them on needs a recent sign-in", async () => {
