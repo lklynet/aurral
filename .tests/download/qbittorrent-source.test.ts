@@ -82,6 +82,8 @@ async function startFake() {
     deletedTags: [] as string[],
     failTagDeletion: false,
     onAdd: (_tag: string) => {},
+    onList: () => {},
+    onStart: (_torrent: Torrent) => {},
   };
   const rememberTags = (value: string) => {
     for (const tag of value.split(",").map((entry) => entry.trim()))
@@ -106,7 +108,10 @@ async function startFake() {
         response.writeHead(403);
         return response.end("Forbidden");
       }
-      if (url.pathname === "/api/v2/torrents/info") return json(response, fake.torrents);
+      if (url.pathname === "/api/v2/torrents/info") {
+        fake.onList();
+        return json(response, fake.torrents);
+      }
       if (url.pathname === "/api/v2/app/version") return response.end("v5.0.0");
       if (url.pathname === "/api/v2/torrents/files") {
         const torrent = byHash(url.searchParams.get("hash"));
@@ -129,7 +134,10 @@ async function startFake() {
         const hash = String(new URLSearchParams(payload.toString()).get("hashes") ?? "");
         fake.started.push(hash);
         const torrent = byHash(hash);
-        if (torrent) Object.assign(torrent, { state: "stalledUP", progress: 1 });
+        if (torrent) {
+          fake.onStart(torrent);
+          Object.assign(torrent, { state: "stalledUP", progress: 1 });
+        }
         return response.end();
       }
       if (url.pathname === "/api/v2/torrents/add") {
@@ -1141,6 +1149,23 @@ test("a finished torrent waits for a file that was just turned back on", async (
   assert.deepEqual(await qbittorrentSource.status({ id: "aurral-1", directory: folder }), {
     done: false,
   });
+});
+
+test("a finished torrent starts only once qBittorrent sees the file turned back on, so its seeding limit can't stop it", async () => {
+  const torrent = existingTorrent("aurral-1, aurral-imported");
+  fake.torrents = [torrent];
+  torrent.files = [
+    { name: "Tide.flac", size: 10, priority: 0, progress: 0 },
+    { name: "Night Drive.flac", size: 10, priority: 1, progress: 1 },
+  ];
+  let reads = 0;
+  fake.onList = () => {
+    if (torrent.files[0]?.priority === 1 && ++reads === 3) torrent.progress = 0.5;
+  };
+  const progressAtStart: number[] = [];
+  fake.onStart = ({ progress }) => progressAtStart.push(progress);
+  await qbittorrentSource.albums.files.keep({ id: "aurral-1", paths: ["Tide.flac"] });
+  assert.deepEqual(progressAtStart, [0.5]);
 });
 
 test("dropping a job on a torrent Aurral imported from keeps it seeding", async () => {
