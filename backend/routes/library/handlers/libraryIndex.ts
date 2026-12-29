@@ -138,7 +138,7 @@ function buildLibraryHomePayload(
   return toPublicLibraryHome(home, getLibraryPageStars(user, home));
 }
 
-const libraryHome = factory.createHandlers(noCache, validate("query", homeQuery), (c) => {
+const libraryHome = factory.createHandlers(validate("query", homeQuery), (c) => {
   const query = c.req.valid("query");
   try {
     const parsedLimit = query.limit === undefined ? undefined : Number(query.limit);
@@ -204,7 +204,7 @@ const fetchPublicLibraryPage = (
   return toPublicLibraryPage(page, user && stars ? stars.keys : getLibraryPageStars(user, page));
 };
 
-const libraryPage = factory.createHandlers(noCache, validate("query", pageQuery), (c) => {
+const libraryPage = factory.createHandlers(validate("query", pageQuery), (c) => {
   try {
     const query = c.req.valid("query");
     const parsed = parseLibraryPageQuery(query);
@@ -284,7 +284,6 @@ export default new Hono<AppEnv>()
     "/favorites/page",
     requireAuth,
     requireUserAccount,
-    noCache,
     validate(
       "query",
       v.object({
@@ -300,11 +299,10 @@ export default new Hono<AppEnv>()
     "/favorites/tracks",
     requireAuth,
     requireUserAccount,
-    noCache,
     validate("query", trackFavoritesQuery),
     (c) => c.json(getTrackFavorites(c.var.user, c.req.valid("query").ids), 200),
   )
-  .get("/favorites", requireAuth, noCache, (c) => {
+  .get("/favorites", requireAuth, (c) => {
     const { library, ...favorites } = getLibraryFavorites(c.var.user);
     return c.json({ ...favorites, library: toPublicLibrary(library) }, 200);
   })

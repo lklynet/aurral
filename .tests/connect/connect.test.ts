@@ -3,20 +3,30 @@ import { createHash } from "node:crypto";
 import http from "node:http";
 import * as v from "valibot";
 import { afterAll, afterEach, beforeAll, beforeEach, test, vi } from "vite-plus/test";
-import { WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { generateEd25519KeyPair, signConnectToken } from "../../lib/connectTokens.ts";
 import {
+  FRAME_REQ_END,
   FRAME_REQ_HEAD,
+  FRAME_REQ_HEAD_END,
   FRAME_RES_DATA,
   FRAME_RES_END,
+  FRAME_RES_FULL,
   FRAME_RES_HEAD,
   FRAME_STREAM_PAUSE,
   FRAME_STREAM_RESUME,
+  FRAME_WINDOW_UPDATE,
+  TUNNEL_STREAM_WINDOW_BYTES,
   TUNNEL_CLOSE_REPLACED,
   decodeFrame,
+  decodeJsonPayload,
+  decodeWindowUpdatePayload,
   encodeFrame,
   encodeJsonFrame,
+  encodeResFullFrame,
+  encodeWindowUpdateFrame,
 } from "../../lib/connectTunnel.ts";
+import { isRecord } from "../../lib/isRecord.ts";
 import { createRelayServer } from "../../relay/src/relay.ts";
 import {
   applyIsolatedBackendEnv,
@@ -33,9 +43,11 @@ const { getShareInstance, SHARE_ORIGIN } =
   await import("../../backend/services/shareLinks/store.ts");
 const { resetConnectAuthCache } = await import("../../backend/services/connect/connectAuth.ts");
 const { startConnectListener } = await import("../../backend/services/connect/connectListener.ts");
-const { openTunnelSession } = await import("../../backend/services/connect/connectClient.ts");
+const { getConnectAccount, openTunnelSession } =
+  await import("../../backend/services/connect/connectClient.ts");
 const { setConnectConfig } = await import("../../backend/services/connect/connectStore.ts");
 const { hashPassword } = await import("../../backend/services/passwordHash.ts");
+const libraryStore = await import("../../backend/services/libraryMediaStore.ts");
 
 const keyPair = await generateEd25519KeyPair();
 const relay = createRelayServer({
@@ -743,5 +755,392 @@ test("relay shapes per-tunnel bandwidth via pause/resume without dropping bytes 
     await shapedRelay.close();
     await zeroBurstRelay.close();
     await unshapedRelay.close();
+  }
+});
+
+test("relay answers known CORS preflights at the edge, negotiates tunnel v2 framing, strips unused headers, and keeps v1 compatibility", async () => {
+  const tunnel = await openConnectedTunnel("lee-home");
+  const r2cTypes: number[] = [];
+  const c2rTypes: number[] = [];
+  let lastReqHeaders: [string, string][] = [];
+  const origSend = tunnel.ws.send.bind(tunnel.ws);
+  (tunnel.ws as unknown as { send: (...args: unknown[]) => void }).send = (...args: unknown[]) => {
+    const data = args[0];
+    if (data instanceof Uint8Array || Buffer.isBuffer(data)) {
+      const frame = decodeFrame(
+        Buffer.isBuffer(data)
+          ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+          : data,
+      );
+      if (frame) c2rTypes.push(frame.type);
+    }
+    return (origSend as (...a: unknown[]) => void)(...args);
+  };
+  tunnel.ws.on("message", (raw, isBinary) => {
+    if (!isBinary) return;
+    const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
+    const frame = decodeFrame(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+    if (!frame) return;
+    r2cTypes.push(frame.type);
+    if (frame.type === FRAME_REQ_HEAD || frame.type === FRAME_REQ_HEAD_END) {
+      const head = decodeJsonPayload(frame.payload, (value) => (isRecord(value) ? value : null));
+      if (Array.isArray(head?.headers)) {
+        lastReqHeaders = head.headers.filter(
+          (pair): pair is [string, string] =>
+            Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "string",
+        );
+      }
+    }
+  });
+
+  try {
+    // 1. Edge CORS preflight fast-path for hosted app, desktop app, and public Subsonic route
+    for (const [origin, path, expectedOrigin] of [
+      ["https://music.aurral.org", "/api/discover", "https://music.aurral.org"],
+      ["aurral://app", "/api/library/home", "aurral://app"],
+      ["https://client.example", "/rest/ping.view", "*"],
+    ] as const) {
+      r2cTypes.length = 0;
+      c2rTypes.length = 0;
+      const pre = await rawHttp(relayPort, {
+        method: "OPTIONS",
+        path,
+        host: "lee-home.aurral.dev",
+        headers: {
+          origin,
+          "access-control-request-method": "GET",
+          "access-control-request-headers": "authorization",
+        },
+      });
+      assert.equal(pre.status, 204);
+      assert.equal(pre.headers["access-control-allow-origin"], expectedOrigin);
+      assert.equal(pre.headers["access-control-max-age"], "7200");
+      assert.deepEqual(r2cTypes, [], `edge preflight for ${path} should send 0 tunnel frames`);
+      assert.deepEqual(c2rTypes, []);
+    }
+
+    // Unknown origin on /api/* is NOT short-circuited at the edge (forwarded to backend)
+    r2cTypes.length = 0;
+    const unknownPre = await rawHttp(relayPort, {
+      method: "OPTIONS",
+      path: "/api/discover",
+      host: "lee-home.aurral.dev",
+      headers: {
+        origin: "https://custom-allowed.example",
+        "access-control-request-method": "GET",
+      },
+    });
+    assert.ok(r2cTypes.length > 0);
+    assert.equal(unknownPre.headers["access-control-allow-origin"], undefined);
+
+    // 2. Single-frame v2 GET + header stripping + Connect security headers + zstd + ETag 304
+    const iat = Math.floor(Date.now() / 1000);
+    const assertion = await signConnectToken(keyPair.privateJwk, {
+      typ: "aurral-connect-auth",
+      iss: SHARE_ORIGIN,
+      aud: instanceId,
+      sub: "acct_lee_1",
+      handle: "lee_k",
+      jti: "jti-v2-perf-1",
+      iat,
+      exp: iat + 60,
+    });
+    const exchanged = await rawHttp(relayPort, {
+      method: "POST",
+      path: "/api/auth/connect-exchange",
+      host: "lee-home.aurral.dev",
+      headers: { "content-type": "application/json", origin: "https://music.aurral.org" },
+      body: JSON.stringify({ assertion }),
+    });
+    const { token } = v.parse(v.object({ token: v.string() }), JSON.parse(exchanged.body));
+
+    r2cTypes.length = 0;
+    c2rTypes.length = 0;
+    const me = await rawHttp(relayPort, {
+      path: "/api/auth/me",
+      host: "lee-home.aurral.dev",
+      headers: {
+        origin: "https://music.aurral.org",
+        authorization: `Bearer ${token}`,
+        "sec-ch-ua": '"Chromium";v="131"',
+        "sec-fetch-mode": "cors",
+        priority: "u=1, i",
+        dnt: "1",
+      },
+    });
+    assert.equal(me.status, 200);
+    assert.deepEqual(r2cTypes, [FRAME_REQ_HEAD_END]);
+    assert.deepEqual(c2rTypes, [FRAME_RES_FULL]);
+    const forwardedNames = new Set(lastReqHeaders.map(([k]) => k.toLowerCase()));
+    assert.equal(forwardedNames.has("sec-ch-ua"), false);
+    assert.equal(forwardedNames.has("sec-fetch-mode"), false);
+    assert.equal(forwardedNames.has("priority"), false);
+    assert.equal(forwardedNames.has("dnt"), false);
+    // The image proxy serves remote SVGs from this origin, so scripts must stay blocked.
+    assert.match(String(me.headers["content-security-policy"]), /script-src 'none'/);
+    assert.match(String(me.headers["content-security-policy"]), /frame-ancestors 'none'/);
+    assert.equal(me.headers["x-content-type-options"], "nosniff");
+    assert.ok(me.headers.etag);
+
+    // Repeat with If-None-Match returns 304 with CORS preserved and 1 frame each way
+    r2cTypes.length = 0;
+    c2rTypes.length = 0;
+    const me304 = await rawHttp(relayPort, {
+      path: "/api/auth/me",
+      host: "lee-home.aurral.dev",
+      headers: {
+        origin: "https://music.aurral.org",
+        authorization: `Bearer ${token}`,
+        "if-none-match": String(me.headers.etag),
+      },
+    });
+    assert.equal(me304.status, 304);
+    assert.equal(me304.headers["access-control-allow-origin"], "https://music.aurral.org");
+    assert.equal(me304.body, "");
+    assert.deepEqual(r2cTypes, [FRAME_REQ_HEAD_END]);
+    assert.deepEqual(c2rTypes, [FRAME_RES_FULL]);
+
+    // 3. Subsonic over Connect builds artistImageUrl from Connect origin, not 127.0.0.1
+    const subArtistRow = libraryStore.upsertLibraryArtist({
+      identityKey: "connect-sub-artist",
+      mbid: "99999999-0000-4000-8000-000000000001",
+      name: "Connect Sub Artist",
+    });
+    const subAlbumRow = libraryStore.upsertLibraryAlbum({
+      identityKey: "connect-sub-album",
+      mbid: "99999999-0000-4000-8000-000000000002",
+      artistId: subArtistRow.id,
+      title: "Connect Sub Album",
+    });
+    const subTrackRow = libraryStore.upsertLibraryTrack({
+      identityKey: "connect-sub-track",
+      title: "Connect Sub Track",
+    });
+    libraryStore.linkLibraryAlbumTrack({
+      albumId: subAlbumRow.id,
+      trackId: subTrackRow.id,
+      trackNumber: 1,
+    });
+    libraryStore.upsertLibraryMediaFile({
+      trackId: subTrackRow.id,
+      albumId: subAlbumRow.id,
+      source: "aurral",
+      path: "/tmp/connect-sub-track.flac",
+      available: true,
+      size: 1024,
+      mtimeMs: Date.now(),
+    });
+    const subArtist = await rawHttp(relayPort, {
+      path: "/rest/getArtist?v=1.16.1&c=test&f=json&u=lee&p=password123&id=artist:connect-sub-artist",
+      host: "lee-home.aurral.dev",
+    });
+    assert.equal(subArtist.status, 200);
+    assert.equal(subArtist.body.includes("127.0.0.1"), false);
+    assert.ok(subArtist.body.includes("https://lee-home.aurral.dev/rest/artistImage"));
+
+    // 4. Streaming response > 256 KB uses v2 FRAME_WINDOW_UPDATE credits cleanly
+    const mockRelay = createRelayServer({
+      connectDomain: "aurral.dev",
+      appOrigin: "https://music.aurral.org",
+      hubOrigin: SHARE_ORIGIN,
+      publicKeys: [keyPair.publicJwk],
+      maxBytesPerSecondPerTunnel: 0,
+    });
+    const mockPort = await mockRelay.listen(0, "127.0.0.1");
+    const v1Ticket = await signTicket("v1-compat");
+    const v1Ws = new WebSocket(`ws://127.0.0.1:${mockPort}/tunnel`, {
+      headers: { authorization: `Bearer ${v1Ticket}` },
+    });
+    await new Promise<void>((resolve, reject) => {
+      v1Ws.once("open", () => resolve());
+      v1Ws.once("error", reject);
+    });
+    try {
+      const v1Seen: number[] = [];
+      v1Ws.on("message", (raw, isBinary) => {
+        if (!isBinary) return;
+        const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
+        const frame = decodeFrame(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+        if (!frame) return;
+        v1Seen.push(frame.type);
+        if (frame.type === FRAME_REQ_END) {
+          v1Ws.send(encodeJsonFrame(FRAME_RES_HEAD, frame.streamId, { status: 200, headers: [] }));
+          v1Ws.send(encodeFrame(FRAME_RES_DATA, frame.streamId, new TextEncoder().encode("v1-ok")));
+          v1Ws.send(encodeFrame(FRAME_RES_END, frame.streamId));
+        }
+      });
+      const v1Res = await rawHttp(mockPort, {
+        path: "/api/v1-test",
+        host: "v1-compat.aurral.dev",
+      });
+      assert.equal(v1Res.status, 200);
+      assert.equal(v1Res.body, "v1-ok");
+      assert.deepEqual(v1Seen, [FRAME_REQ_HEAD, FRAME_REQ_END]);
+
+      // v2 client receives FRAME_WINDOW_UPDATE credits on large stream
+      const v2Ticket = await signTicket("v2-window");
+      const v2Ws = new WebSocket(`ws://127.0.0.1:${mockPort}/tunnel`, {
+        headers: {
+          authorization: `Bearer ${v2Ticket}`,
+          "x-aurral-tunnel-protocol": "2",
+        },
+      });
+      await new Promise<void>((resolve, reject) => {
+        v2Ws.once("open", () => resolve());
+        v2Ws.once("error", reject);
+      });
+      try {
+        let totalWindowCredits = 0;
+        const payloadChunk = new Uint8Array(64 * 1024).fill(88);
+        v2Ws.on("message", (raw, isBinary) => {
+          if (!isBinary) return;
+          const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
+          const frame = decodeFrame(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+          if (!frame) return;
+          if (frame.type === FRAME_REQ_HEAD_END) {
+            v2Ws.send(
+              encodeJsonFrame(FRAME_RES_HEAD, frame.streamId, { status: 200, headers: [] }),
+            );
+            for (let i = 0; i < 6; i += 1) {
+              v2Ws.send(encodeFrame(FRAME_RES_DATA, frame.streamId, payloadChunk));
+            }
+            v2Ws.send(encodeFrame(FRAME_RES_END, frame.streamId));
+          } else if (frame.type === FRAME_WINDOW_UPDATE) {
+            totalWindowCredits += decodeWindowUpdatePayload(frame.payload) ?? 0;
+          }
+        });
+        const v2Res = await rawHttp(mockPort, {
+          path: "/api/v2-stream",
+          host: "v2-window.aurral.dev",
+        });
+        assert.equal(v2Res.status, 200);
+        assert.equal(v2Res.body.length, 6 * 64 * 1024);
+        assert.ok(totalWindowCredits >= 64 * 1024);
+      } finally {
+        v2Ws.close();
+      }
+    } finally {
+      v1Ws.close();
+      await mockRelay.close();
+    }
+
+    // 5. Settings polls this after checkout, so a new subscription must show on the next call
+    let subscribed = false;
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.pathname === "/v1/connect/account") {
+        return Response.json({
+          entitlement: {
+            status: subscribed ? "active" : "none",
+            active: subscribed,
+            maxServers: 3,
+            currentPeriodEnd: Date.now() + 86_400_000,
+            trialAvailable: false,
+          },
+          serverCount: 1,
+          suggestedSlug: "lee-home",
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+    const first = await getConnectAccount(adminId);
+    subscribed = true;
+    const second = await getConnectAccount(adminId);
+    assert.equal(first?.entitlement.active, false);
+    assert.equal(second?.entitlement.active, true);
+  } finally {
+    tunnel.close();
+  }
+});
+
+test("a v2 stream stops at its window, then sends a bigger one once the relay acknowledges it", async () => {
+  const origin = http.createServer((_req, res) => res.end(Buffer.alloc(8 * 1024 * 1024)));
+  await new Promise<void>((resolve) => origin.listen(0, "127.0.0.1", resolve));
+  const relayStub = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  relayStub.on("headers", (headers) => headers.push("x-aurral-tunnel-protocol: 2"));
+  await new Promise<void>((resolve) => relayStub.once("listening", resolve));
+  const originAddress = origin.address();
+  const relayAddress = relayStub.address();
+  assert.ok(originAddress && typeof originAddress === "object");
+  assert.ok(relayAddress && typeof relayAddress === "object");
+
+  const windows: number[] = [];
+  const twoWindows = new Promise<void>((resolve) => {
+    relayStub.on("connection", (ws) => {
+      let unacked = 0;
+      ws.on("message", (raw) => {
+        assert.ok(Buffer.isBuffer(raw));
+        const frame = decodeFrame(new Uint8Array(raw));
+        if (frame?.type !== FRAME_RES_DATA) return;
+        unacked += frame.payload.byteLength;
+        if (unacked < TUNNEL_STREAM_WINDOW_BYTES * (windows.length + 1)) return;
+        windows.push(unacked);
+        if (windows.length === 2) resolve();
+        else ws.send(encodeWindowUpdateFrame(1, unacked));
+        unacked = 0;
+      });
+      ws.send(
+        encodeJsonFrame(FRAME_REQ_HEAD_END, 1, { method: "GET", path: "/song", headers: [] }),
+      );
+    });
+  });
+  const tunnel = openTunnelSession({
+    relayUrl: `ws://127.0.0.1:${relayAddress.port}`,
+    ticket: "ticket",
+    expiresAt: Date.now() + 900_000,
+    connectPort: originAddress.port,
+  });
+  try {
+    await twoWindows;
+    const [first = 0, second = 0] = windows;
+    assert.ok(first < TUNNEL_STREAM_WINDOW_BYTES * 1.5, `first window sent ${first} bytes`);
+    assert.ok(second >= TUNNEL_STREAM_WINDOW_BYTES * 2, `second window sent ${second} bytes`);
+  } finally {
+    tunnel.close();
+    relayStub.close();
+    origin.closeAllConnections();
+    origin.close();
+  }
+});
+
+test("a shaped single-frame response finishes when bandwidth frees up while it is being sent", async () => {
+  let clockMs = Date.now();
+  let stepMs = 0;
+  const shapedRelay = createRelayServer({
+    connectDomain: "aurral.dev",
+    hubOrigin: SHARE_ORIGIN,
+    publicKeys: [keyPair.publicJwk],
+    maxBytesPerSecondPerTunnel: 100_000,
+    burstBytesPerTunnel: 1_000,
+    now: () => (clockMs += stepMs),
+  });
+  const port = await shapedRelay.listen(0, "127.0.0.1");
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/tunnel`, {
+    headers: {
+      authorization: `Bearer ${await signTicket("full-box")}`,
+      "x-aurral-tunnel-protocol": "2",
+    },
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+    });
+    const bodies = [900, 500];
+    ws.on("message", (raw) => {
+      assert.ok(Buffer.isBuffer(raw));
+      const frame = decodeFrame(new Uint8Array(raw));
+      if (frame?.type !== FRAME_REQ_HEAD_END) return;
+      const body = new Uint8Array(bodies.shift() ?? 0).fill(65);
+      ws.send(encodeResFullFrame(frame.streamId, { status: 200, headers: [] }, body));
+    });
+    const request = { path: "/api/x", host: "full-box.aurral.dev" };
+    assert.equal((await rawHttp(port, request)).body.length, 900);
+    // 100 bytes are left. Each clock read now frees 300 more, so 500 fits only on the second read.
+    stepMs = 3;
+    assert.equal((await rawHttp(port, request)).body.length, 500);
+  } finally {
+    ws.terminate();
+    await shapedRelay.close();
   }
 });

@@ -5,6 +5,7 @@ import { Hono, type Context } from "hono";
 import * as v from "valibot";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
+import { SHARE_CORS_EXPOSE_HEADERS, shareCorsPreflightHeaders } from "../../../lib/connectCors.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { userOps } from "../../db/helpers/index.ts";
@@ -187,21 +188,15 @@ export function createShareApp() {
     .use(async (c, next) => {
       const isLounge = c.req.path.startsWith("/share/lounge/");
       c.header("Access-Control-Allow-Origin", "*");
-      c.header(
-        "Access-Control-Expose-Headers",
-        "Content-Length, Content-Range, Content-Disposition",
-      );
+      c.header("Access-Control-Expose-Headers", SHARE_CORS_EXPOSE_HEADERS);
       c.header("Cache-Control", "no-store");
       c.header("Cross-Origin-Resource-Policy", "cross-origin");
       c.header("Referrer-Policy", "no-referrer");
       c.header("X-Content-Type-Options", "nosniff");
       if (c.req.method === "OPTIONS") {
-        c.header("Access-Control-Allow-Methods", isLounge ? "GET, HEAD, POST" : "GET, HEAD");
-        c.header(
-          "Access-Control-Allow-Headers",
-          isLounge ? "Range, Authorization, Content-Type" : "Range, Authorization",
-        );
-        c.header("Access-Control-Max-Age", "86400");
+        for (const [name, value] of Object.entries(shareCorsPreflightHeaders(c.req.path))) {
+          c.header(name, value);
+        }
         return c.body(null, 204);
       }
       if (

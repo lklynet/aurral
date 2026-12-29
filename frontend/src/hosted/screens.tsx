@@ -1406,6 +1406,32 @@ function ConnectPicker({
   }, [autoConnectSingle, loadServers]);
 
   useEffect(() => {
+    if (servers.length === 0) return;
+    const links: HTMLLinkElement[] = [];
+    const seen = new Set<string>();
+    for (const server of servers) {
+      if (!server.online || links.length >= 4) continue;
+      let origin: string;
+      try {
+        origin = new URL(server.connectUrl).origin;
+      } catch {
+        continue;
+      }
+      if (seen.has(origin)) continue;
+      seen.add(origin);
+      const link = document.createElement("link");
+      link.rel = "preconnect";
+      link.href = origin;
+      link.crossOrigin = "anonymous";
+      document.head.appendChild(link);
+      links.push(link);
+    }
+    return () => {
+      for (const link of links) link.remove();
+    };
+  }, [servers]);
+
+  useEffect(() => {
     if (!desktop || servers.length === 0) return;
     let active = true;
     for (const server of servers) {

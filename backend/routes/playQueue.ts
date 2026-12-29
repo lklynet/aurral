@@ -34,7 +34,7 @@ const resolveQueueInput = v.object({
 
 export default new Hono<AppEnv>()
   .basePath("/play-queue")
-  .use(requireAuth, requireUserAccount, noCache)
+  .use(requireAuth, requireUserAccount)
   .get("/", (c) => {
     const saved = getPlayerQueue(c.var.user);
     if (!saved) return c.json({ queue: null }, 200);
@@ -69,11 +69,11 @@ export default new Hono<AppEnv>()
       200,
     );
   })
-  .post("/resolve", validate("json", resolveQueueInput), (c) => {
+  .post("/resolve", noCache, validate("json", resolveQueueInput), (c) => {
     const { refs } = c.req.valid("json");
     return c.json({ tracks: resolveQueueTracks(c.var.user, refs) }, 200);
   })
-  .put("/", validate("json", playQueueInput), (c) => {
+  .put("/", noCache, validate("json", playQueueInput), (c) => {
     const { streamPaths, ...queue } = c.req.valid("json");
     const changed = savePlayerQueue(c.var.user, {
       ...queue,
@@ -83,6 +83,7 @@ export default new Hono<AppEnv>()
   })
   .delete(
     "/",
+    noCache,
     validate(
       "json",
       v.object({ device, changed: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0)), 0) }),
