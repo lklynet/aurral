@@ -2,7 +2,7 @@ import { queryOptions, useQuery } from "@tanstack/react-query";
 import { Navigate, useSearchParams } from "react-router";
 import { Fragment, type ReactNode } from "react";
 import { favoriteFilter } from "../../../lib/favoriteFilter.ts";
-import { catalogIdentity } from "../../../lib/catalogFavorite.ts";
+import { catalogIdentity } from "../../../lib/catalogIdentity.ts";
 import { groupMenuItems, LibraryItemMenu } from "../components/LibraryItemMenu";
 import { ChevronDown, Grid3X3, List, Play } from "../components/icons";
 import StatePanel from "../components/StatePanel";

@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { UUID_REGEX } from "./uuid.ts";
-import { BROWSE_PROVIDERS, type BrowseProvider } from "./browsePlaylists.ts";
+import { BROWSE_PROVIDERS } from "./browsePlaylists.ts";
 
 const name = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(500));
 const mbid = v.pipe(v.string(), v.regex(UUID_REGEX), v.toLowerCase());
@@ -32,18 +32,4 @@ export const catalogFavorite = v.variant("kind", [
   }),
 ]);
 export type CatalogFavorite = v.InferOutput<typeof catalogFavorite>;
-
-export function catalogIdentity(
-  item:
-    | { kind: "artist" | "album"; id: string }
-    | { kind: "playlist"; provider: BrowseProvider; id: string },
-) {
-  switch (item.kind) {
-    case "artist":
-      return "mbid:" + item.id.toLowerCase();
-    case "album":
-      return "release-group:" + item.id.toLowerCase();
-    case "playlist":
-      return item.provider + ":" + item.id;
-  }
-}
+export { catalogIdentity } from "./catalogIdentity.ts";

@@ -70,8 +70,8 @@ import { useWebSocketChannel } from "../hooks/useWebSocket";
 import { playEventsClient } from "../utils/api/clients/playEvents.ts";
 import { libraryRadioClient } from "../utils/api/clients/libraryRadio.ts";
 import { libraryTracksClient } from "../utils/api/clients/libraryTracks.ts";
-import { findGuestClip } from "../utils/guestClip.ts";
 import { fullPreviewUrl, preparePreview, previewClips } from "../utils/previewPlayback.ts";
+import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { createAudioEngine, flacFallback } from "../utils/audioEngine";
 import {
   MEDIA_SESSION_SEEK_SECONDS,
@@ -547,6 +547,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const [engine] = useState(createAudioEngine);
   const playback = useSyncExternalStore(engine.subscribe, engine.getSnapshot, engine.getSnapshot);
   const { user, hasFeature } = useAuth();
+  const afterPaint = useAfterPaint();
   const fullPreviews = hasFeature("fullPreviews");
   const { showInfo, showError } = useToast();
   const outputValue = useAudioOutputController(engine, showError);
@@ -747,7 +748,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       if (!duration || duration - engine.getPosition() > PRELOAD_LEAD_SECONDS) return;
       window.clearInterval(interval);
       engine.preload(src);
-      if (GUEST) void findGuestClip(src);
+      if (GUEST)
+        void import("../utils/guestClip.ts").then(({ findGuestClip }) => findGuestClip(src));
     };
     const interval = window.setInterval(preloadUpcoming, 1000);
     preloadUpcoming();
@@ -1289,6 +1291,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
 
   const canResolveQueue = hasFeature("queueResolution");
   useEffect(() => {
+    if (!afterPaint) return undefined;
     const previousOwner = restoredOwnerRef.current;
     restoredOwnerRef.current = owner;
     let cur = stateRef.current;
@@ -1334,17 +1337,17 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       if (!controller.signal.aborted) setHydratedOwner(owner);
     });
     return () => controller.abort();
-  }, [canResolveQueue, engine, owner, showInfo]);
+  }, [afterPaint, canResolveQueue, engine, owner, showInfo]);
 
   useEffect(() => {
-    if (!owner) return undefined;
+    if (!owner || !afterPaint) return undefined;
     void pullRemote();
     const handleVisible = () => {
       if (document.visibilityState === "visible") void pullRemote();
     };
     document.addEventListener("visibilitychange", handleVisible);
     return () => document.removeEventListener("visibilitychange", handleVisible);
-  }, [owner, pullRemote]);
+  }, [afterPaint, owner, pullRemote]);
 
   useWebSocketChannel(
     "play-queue",
@@ -1353,7 +1356,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       if (message.changedBy === device) markSaved(message.changed);
       else void pullRemote();
     },
-    { enabled: Boolean(owner) },
+    { enabled: afterPaint && Boolean(owner) },
   );
 
   useEffect(() => {
@@ -1810,7 +1813,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const localOutputLabel = resolveOutputLabel(outputValue);
 
   const connect = usePlaybackConnect({
-    owner,
+    owner: afterPaint ? owner : null,
     identity,
     engine,
     outputLabel: localOutputLabel,

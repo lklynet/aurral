@@ -123,8 +123,19 @@ function isEditableKeyboardTarget(target: EventTarget | null) {
 
 const ActivityPanel = lazy(() => import("../pages/activity/ActivityPanel"));
 
-function ActivityToggle() {
+function useActivityNeedsReview() {
   const { hasPermission } = useAuth();
+  const afterPaint = useAfterPaint();
+  const canReview = hasPermission("accessPlaylists") || hasPermission("accessFlows");
+  const { data } = useQuery({
+    ...playlistStatusQueryOptions(),
+    enabled: afterPaint && canReview,
+    select: hasReviewActivity,
+  });
+  return Boolean(data);
+}
+
+function ActivityToggle() {
   const location = useLocation();
   const { pathname, search, hash } = location;
   const raw: unknown = location.state;
@@ -146,11 +157,7 @@ function ActivityToggle() {
     onClose: toggle,
     include: ".global-player",
   });
-  const { data: needsReview } = useQuery({
-    ...playlistStatusQueryOptions(),
-    enabled: hasPermission("accessPlaylists") || hasPermission("accessFlows"),
-    select: hasReviewActivity,
-  });
+  const needsReview = useActivityNeedsReview();
   if (legacy) return <Navigate replace to={activityPath(legacy)} state={state} />;
   return (
     <div
@@ -173,7 +180,7 @@ function ActivityToggle() {
       </TooltipButton>
       {desktop && (
         <Suspense fallback={null}>
-          <TrayPlayer bridge={desktop} needsReview={Boolean(needsReview)} />
+          <TrayPlayer bridge={desktop} needsReview={needsReview} />
         </Suspense>
       )}
       {view && (
@@ -737,7 +744,11 @@ function useSidebarState() {
   };
 }
 
-function useMainScrollbar(mainScrollRef: RefObject<HTMLElement | null>, contentDep: ReactNode) {
+function useMainScrollbar(
+  mainScrollRef: RefObject<HTMLElement | null>,
+  contentDep: ReactNode,
+  enabled: boolean,
+) {
   const [scrollbar, setScrollbar] = useState({
     visible: false,
     active: false,
@@ -831,6 +842,7 @@ function useMainScrollbar(mainScrollRef: RefObject<HTMLElement | null>, contentD
   );
 
   useEffect(() => {
+    if (!enabled) return undefined;
     const update = () => updateMainScrollbar();
     update();
     window.addEventListener("resize", update);
@@ -846,7 +858,7 @@ function useMainScrollbar(mainScrollRef: RefObject<HTMLElement | null>, contentD
       window.removeEventListener("resize", update);
       observer?.disconnect();
     };
-  }, [contentDep, mainScrollRef, updateMainScrollbar]);
+  }, [contentDep, enabled, mainScrollRef, updateMainScrollbar]);
 
   useEffect(
     () => () => {
@@ -919,9 +931,10 @@ function useMainScrollRestoration({
       if (node) scrollPositionsRef.current.set(location.key, node.scrollTop);
       return undefined;
     }
-    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
     const savedTop =
       navigationType === "POP" ? scrollPositionsRef.current.get(location.key) || 0 : 0;
+    if (!previous && savedTop === 0) return undefined;
+    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
     let frameId: number | undefined;
     const startedAt = performance.now();
     const restore = () => {
@@ -1026,6 +1039,76 @@ function buildLayoutClassNames(
   };
 }
 
+function LayoutDesktopSidebar({ sidebar }: { sidebar: ReturnType<typeof useSidebarState> }) {
+  return (
+    <>
+      <Sidebar
+        mode={sidebar.sidebarMode}
+        width={sidebar.sidebarWidth}
+        onToggle={sidebar.toggleSidebarPin}
+      />
+
+      <LayoutSidebarResizeHandle
+        sidebarWidth={sidebar.sidebarWidth}
+        isResizing={sidebar.isResizing}
+        onPointerDown={sidebar.handleResizeStart}
+        onPointerMove={sidebar.handleResizeMove}
+        onPointerEnd={sidebar.handleResizeEnd}
+        onDoubleClick={sidebar.handleResizeReset}
+        onKeyDown={sidebar.handleResizeKeyDown}
+      />
+    </>
+  );
+}
+
+function LayoutBody({
+  hasRail,
+  mainWrapRef,
+  mainScrollRef,
+  isMainScrolled,
+  mainClass,
+  rail,
+  mainScrollbar,
+  onScroll,
+  children,
+}: {
+  hasRail: boolean;
+  mainWrapRef: RefObject<HTMLDivElement | null>;
+  mainScrollRef: RefObject<HTMLElement | null>;
+  isMainScrolled: boolean;
+  mainClass: string;
+  rail: ReturnType<typeof usePlayerRail>;
+  mainScrollbar: ReturnType<typeof useMainScrollbar>;
+  onScroll: (scrollTop: number) => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="app-body">
+      <div ref={mainWrapRef} className="app-main-wrap" data-scrolled={boolDataAttr(isMainScrolled)}>
+        <main
+          className={mainClass}
+          ref={mainScrollRef}
+          onScroll={(event) => onScroll(event.currentTarget.scrollTop)}
+        >
+          <div className="app-main__content">
+            <MainScrollContext value={mainScrollRef}>{children}</MainScrollContext>
+          </div>
+        </main>
+        {hasRail ? (
+          <LayoutMainScrollbar
+            scrollbarTrackRef={mainScrollbar.scrollbarTrackRef}
+            scrollbar={mainScrollbar.scrollbar}
+            onPointerDown={mainScrollbar.handleScrollbarPointerDown}
+            onPointerMove={mainScrollbar.handleScrollbarPointerMove}
+            onPointerEnd={mainScrollbar.handleScrollbarPointerEnd}
+          />
+        ) : null}
+      </div>
+      {hasRail ? <PlayerRail rail={rail} /> : null}
+    </div>
+  );
+}
+
 function Layout({ children, headerActions }: LayoutProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const mainScrollRef = useRef<HTMLElement>(null);
@@ -1036,8 +1119,8 @@ function Layout({ children, headerActions }: LayoutProps) {
   const sidebar = useSidebarState();
   const hasRail = useMediaQuery("(min-width: 768px)");
   const player = usePlayerLayout(hasRail);
-  const mainScrollbar = useMainScrollbar(mainScrollRef, children);
   const afterPaint = useAfterPaint();
+  const mainScrollbar = useMainScrollbar(mainScrollRef, children, hasRail && afterPaint);
   const rail = usePlayerRail();
   const location = useLocation();
   const navigate = useNavigate();
@@ -1116,9 +1199,10 @@ function Layout({ children, headerActions }: LayoutProps) {
   useSectionBracketShortcuts(sectionRoot, navigate);
 
   useEffect(() => {
+    if (!afterPaint) return;
     const activeChip = sectionBarRef.current?.querySelector('[aria-current="page"]');
     activeChip?.scrollIntoView({ block: "nearest", inline: "center" });
-  }, [location.pathname, location.search, sectionRoot?.id]);
+  }, [afterPaint, location.pathname, location.search, sectionRoot?.id]);
 
   const { contentClass, mainClass } = buildLayoutClassNames(
     sidebar.sidebarMode,
@@ -1134,21 +1218,7 @@ function Layout({ children, headerActions }: LayoutProps) {
       data-player={player.active ? player.mode : undefined}
       style={{ "--sidebar-width": `${sidebar.sidebarWidth}px` }}
     >
-      <Sidebar
-        mode={sidebar.sidebarMode}
-        width={sidebar.sidebarWidth}
-        onToggle={sidebar.toggleSidebarPin}
-      />
-
-      <LayoutSidebarResizeHandle
-        sidebarWidth={sidebar.sidebarWidth}
-        isResizing={sidebar.isResizing}
-        onPointerDown={sidebar.handleResizeStart}
-        onPointerMove={sidebar.handleResizeMove}
-        onPointerEnd={sidebar.handleResizeEnd}
-        onDoubleClick={sidebar.handleResizeReset}
-        onKeyDown={sidebar.handleResizeKeyDown}
-      />
+      {hasRail ? <LayoutDesktopSidebar sidebar={sidebar} /> : null}
 
       <div className={contentClass}>
         <LayoutTopbar
@@ -1165,36 +1235,25 @@ function Layout({ children, headerActions }: LayoutProps) {
 
         <LayoutSectionBar sectionRoot={sectionRoot} sectionBarRef={sectionBarRef} />
 
-        <div className="app-body">
-          <div
-            ref={mainWrapRef}
-            className="app-main-wrap"
-            data-scrolled={boolDataAttr(isMainScrolled)}
-          >
-            <main
-              className={mainClass}
-              ref={mainScrollRef}
-              onScroll={(event) => {
-                scrollPositionsRef.current.set(location.key, event.currentTarget.scrollTop);
-                setIsMainScrolled(event.currentTarget.scrollTop > 0);
-                mainScrollbar.updateMainScrollbar();
-                mainScrollbar.showScrollbarTemporarily();
-              }}
-            >
-              <div className="app-main__content">
-                <MainScrollContext value={mainScrollRef}>{children}</MainScrollContext>
-              </div>
-            </main>
-            <LayoutMainScrollbar
-              scrollbarTrackRef={mainScrollbar.scrollbarTrackRef}
-              scrollbar={mainScrollbar.scrollbar}
-              onPointerDown={mainScrollbar.handleScrollbarPointerDown}
-              onPointerMove={mainScrollbar.handleScrollbarPointerMove}
-              onPointerEnd={mainScrollbar.handleScrollbarPointerEnd}
-            />
-          </div>
-          {hasRail ? <PlayerRail rail={rail} /> : null}
-        </div>
+        <LayoutBody
+          hasRail={hasRail}
+          mainWrapRef={mainWrapRef}
+          mainScrollRef={mainScrollRef}
+          isMainScrolled={isMainScrolled}
+          mainClass={mainClass}
+          rail={rail}
+          mainScrollbar={mainScrollbar}
+          onScroll={(scrollTop) => {
+            scrollPositionsRef.current.set(location.key, scrollTop);
+            setIsMainScrolled(scrollTop > 0);
+            if (hasRail) {
+              mainScrollbar.updateMainScrollbar();
+              mainScrollbar.showScrollbarTemporarily();
+            }
+          }}
+        >
+          {children}
+        </LayoutBody>
 
         {player.active && (
           <Suspense fallback={null}>

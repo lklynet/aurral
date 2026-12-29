@@ -26,7 +26,7 @@ import type { CatalogFavorite } from "./useCatalogFavorites";
 import { queryClient } from "../queryClient";
 import { browsePlaylistQueryOptions } from "../queryOptions";
 import { useAuth } from "../contexts/AuthContext";
-import { catalogIdentity } from "../../../lib/catalogFavorite.ts";
+import { catalogIdentity } from "../../../lib/catalogIdentity.ts";
 import { albumPath } from "../../../lib/albumPath.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { flowPath } from "../navigation/playlistPaths";

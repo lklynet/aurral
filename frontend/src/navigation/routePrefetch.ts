@@ -39,6 +39,7 @@ const libraryView = async (
   return [
     prefetchable(
       libraryViewQueryOptions({
+        userId,
         section,
         ...params,
         query: (search.get("q") || "").trim().toLocaleLowerCase(),

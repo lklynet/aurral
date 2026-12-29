@@ -10,15 +10,14 @@ import { getBootstrapStatus } from "./utils/appHealth.ts";
 import { getAppRoutePath } from "./utils/basePath.ts";
 import { getBrowserStorage } from "./utils/browserCapabilities.ts";
 import { prefetchRoute, prefetchRouteModule } from "./navigation/routePrefetch.ts";
-import {
-  getBootBootstrapPromise,
-  getBootLibraryHomePromise,
-  getBootResponsePromises,
-} from "./utils/bootPrefetch.ts";
+import { getBootBootstrapPromise, peekBootBootstrap } from "./utils/bootPrefetch.ts";
+import { readCachedBootstrap } from "./utils/authBootstrapCache.ts";
+import { getStoredAuth } from "./utils/api/core.ts";
 
 const UPDATE_RELOAD_AT_KEY = "aurral:update-reload-at";
 const UPDATE_RELOAD_COOLDOWN_MS = 30000;
-const PRELOAD_WAIT_MS = 80;
+const CACHED_ROUTE_WAIT_MS = 80;
+const COLD_BOOT_WAIT_MS = 40;
 
 const prefetchCurrentRoute = async () => {
   const routePath = getAppRoutePath();
@@ -33,13 +32,13 @@ const prefetchCurrentRoute = async () => {
   });
 };
 
-const waitBriefly = (promises: (Promise<unknown> | null)[]) => {
+const waitBriefly = (promises: (Promise<unknown> | null)[], maxWaitMs: number) => {
   const active = promises.filter((entry): entry is Promise<unknown> => entry !== null);
   if (!active.length) return Promise.resolve();
   return Promise.race([
     Promise.all(active),
     new Promise<void>((resolve) => {
-      window.setTimeout(resolve, PRELOAD_WAIT_MS);
+      window.setTimeout(resolve, maxWaitMs);
     }),
   ]);
 };
@@ -54,18 +53,16 @@ if (!window.location.pathname.endsWith("/oauth.html")) {
   });
   if (!GUEST) startErrorReporting();
   const routePath = getAppRoutePath();
-  const rawSource = (new URLSearchParams(window.location.search).get("source") || "").trim();
-  const bootSource = rawSource === "local" || rawSource.startsWith("friend:") ? rawSource : "";
   const routeModuleReady = prefetchRouteModule(routePath);
-  const bootstrapReady = getBootBootstrapPromise();
-  const libraryHomeReady = getBootLibraryHomePromise(bootSource);
-  const routeResponsesReady = getBootResponsePromises();
-  void waitBriefly([
-    routeModuleReady,
-    bootstrapReady,
-    libraryHomeReady,
-    ...routeResponsesReady,
-  ]).then(() => {
+  const hasInstantAuth =
+    GUEST ||
+    Boolean(peekBootBootstrap()) ||
+    Boolean(readCachedBootstrap(Boolean(getStoredAuth().token)));
+  const bootstrapReady = hasInstantAuth ? null : getBootBootstrapPromise();
+  const mountWait = hasInstantAuth
+    ? waitBriefly([routeModuleReady], CACHED_ROUTE_WAIT_MS)
+    : waitBriefly([routeModuleReady, bootstrapReady], COLD_BOOT_WAIT_MS);
+  void mountWait.then(() => {
     prefetchCurrentRoute().catch(() => {});
     const rootElement = document.getElementById("root");
     if (!rootElement) throw new Error("Missing #root element");

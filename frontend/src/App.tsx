@@ -185,10 +185,10 @@ type AppOutletContext = {
 };
 
 function AppContent() {
-  const [healthIssue, setHealthIssue] = useState<HealthIssue | null>(null);
-  const [health, setHealth] = useState<BootstrapPayload | null>(null);
-  const healthCheckInFlightRef = useRef(false);
   const { isAuthenticated, bootstrap, refreshAuth, user } = useAuth();
+  const [healthIssue, setHealthIssue] = useState<HealthIssue | null>(null);
+  const [health, setHealth] = useState<BootstrapPayload | null>(() => bootstrap);
+  const healthCheckInFlightRef = useRef(false);
   const { showSuccess, showError } = useToast();
 
   const afterPaint = useAfterPaint();
@@ -204,7 +204,7 @@ function AppContent() {
         void queryClient.invalidateQueries({ queryKey: queryKeys.labelPrefix });
       }
     },
-    { enabled: isAuthenticated },
+    { enabled: isAuthenticated && afterPaint },
   );
   const wasLibrarySocketConnectedRef = useRef(librarySocketConnected);
   useEffect(() => {
@@ -229,7 +229,7 @@ function AppContent() {
         }
       }
     },
-    { enabled: isAuthenticated },
+    { enabled: isAuthenticated && afterPaint },
   );
 
   useEffect(() => {
@@ -248,14 +248,14 @@ function AppContent() {
     setHealthIssue(null);
   };
 
-  const [prevBootstrap, setPrevBootstrap] = useState<BootstrapPayload | null>(null);
+  const [prevBootstrap, setPrevBootstrap] = useState<BootstrapPayload | null>(() => bootstrap);
   if (bootstrap && prevBootstrap !== bootstrap) {
     setPrevBootstrap(bootstrap);
     applyBootstrapHealth(bootstrap);
   }
 
   useEffect(() => {
-    if (GUEST) return;
+    if (GUEST || !afterPaint) return;
     const checkApiHealth = async () => {
       if (document.visibilityState === "hidden") {
         return;
@@ -299,7 +299,7 @@ function AppContent() {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("focus", handleFocus);
     };
-  }, [appSocketConnected, isAuthenticated, refreshAuth]);
+  }, [afterPaint, appSocketConnected, isAuthenticated, refreshAuth]);
 
   return (
     <AurralAccountProvider>

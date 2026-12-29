@@ -39,7 +39,10 @@ try {
       : "";
     const apiBase = base + "/api";
     let token = "";
+    // Asking Intl for the time zone here costs about 9 ms before first paint.
+    let timeZone = "";
     try {
+      timeZone = localStorage.getItem("aurral:tz") || "";
       token = localStorage.getItem("auth_token") || sessionStorage.getItem("auth_token") || "";
     } catch {}
     const headers = token ? { Authorization: "Bearer " + token } : {};
@@ -115,10 +118,13 @@ try {
     if (routePath === "/") {
       fetchBootResponse(apiBase + "/discover");
       fetchBootResponse(
-        apiBase +
-          "/discover/playlists/made-for-you?timeZone=" +
-          encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone),
+        apiBase + "/library?kind=albums&page=1&pageSize=20&sort=newest&source=all&compact=true",
       );
+      if (timeZone) {
+        fetchBootResponse(
+          apiBase + "/discover/playlists/made-for-you?timeZone=" + encodeURIComponent(timeZone),
+        );
+      }
     } else if (
       routePath === "/library" ||
       routePath === "/library/" ||

@@ -12,6 +12,7 @@ import { queryClient as sharedQueryClient, queryKeys } from "../queryClient.ts";
 import { normalizeStreamQueueTrack } from "../utils/audioQueue.ts";
 import { pluginsClient } from "../utils/api/clients/plugins.ts";
 import { useWebSocketChannel } from "./useWebSocket";
+import { useAfterPaint } from "./useAfterPaint.ts";
 import { readApiError } from "../utils/api/errors.ts";
 import { PLUGIN_ACTION_MAX_TRACKS } from "../../../lib/pluginActions.ts";
 import { desktop } from "../utils/desktop.ts";
@@ -253,10 +254,11 @@ export function useShowPluginActionResult() {
 
 function usePluginActionsQuery() {
   const { user } = useAuth();
+  const afterPaint = useAfterPaint();
   return useQuery({
     queryKey: queryKeys.pluginActions(user?.id),
     queryFn: ({ signal }) => parseResponse(pluginsClient.actions.$get({}, { init: { signal } })),
-    enabled: !GUEST && Boolean(user),
+    enabled: afterPaint && !GUEST && Boolean(user),
     staleTime: ACTIONS_STALE_MS,
   });
 }
@@ -328,6 +330,7 @@ export function usePlaylistPluginActions(playlistId: string) {
 
 export function usePluginActionResults() {
   const { user } = useAuth();
+  const afterPaint = useAfterPaint();
   const { showSuccess, showError } = useToast();
   useWebSocketChannel(
     "plugins",
@@ -339,6 +342,6 @@ export function usePluginActionResults() {
       if (message.ok) showSuccess(message.message);
       else showError(message.message);
     },
-    { enabled: Boolean(user) },
+    { enabled: afterPaint && Boolean(user) },
   );
 }

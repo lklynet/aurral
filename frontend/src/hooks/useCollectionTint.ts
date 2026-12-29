@@ -2,9 +2,11 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 import { queryKeys } from "../queryClient.ts";
 import { getArtistCover } from "../utils/api/endpoints/artists.ts";
 import { useArtworkWash } from "../utils/imageColors";
+import { useAfterPaint } from "./useAfterPaint.ts";
 
 export function useCollectionTint(src: string | null | undefined) {
-  const wash = useArtworkWash(src || null);
+  const afterPaint = useAfterPaint();
+  const wash = useArtworkWash(afterPaint && src ? src : null);
   return wash ? `light-dark(${wash.light}, ${wash.dark})` : null;
 }
 
@@ -13,7 +15,8 @@ export function useArtistTint(
   mbid: string | null | undefined,
   name: string | null | undefined,
 ) {
-  const lookupMbid = image ? null : mbid;
+  const afterPaint = useAfterPaint();
+  const lookupMbid = afterPaint && !image ? mbid : null;
   const { data } = useQuery({
     queryKey: queryKeys.artistCover(lookupMbid),
     queryFn: lookupMbid ? () => getArtistCover(lookupMbid, name) : skipToken,

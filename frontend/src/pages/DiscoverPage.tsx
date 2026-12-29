@@ -1,8 +1,7 @@
 import { GUEST } from "../utils/server.ts";
-import { useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, type RefObject } from "react";
 import { usePlaylistShelf } from "./usePlaylistShelf";
 import { MusicNeighbor } from "./MusicNeighbor";
-import { SongPicks } from "./ExploreSections";
 import { DiscoverMixes } from "./DiscoverMixes";
 import { useCatalogColumns } from "../hooks/useCatalogColumns";
 import { DotLoader } from "../components/DotLoader";
@@ -18,10 +17,15 @@ import { RecentlyAdded, PlaylistsForYou, NewReleases, ShowsNearYou } from "./Dis
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core";
 import { discoverGenres } from "../utils/discoverUtils";
 import { ArtistCard } from "../components/ArtistCard";
-import PluginContextualSections from "../components/PluginContextualSections";
 import { useArtistLibraryLookup } from "../hooks/useArtistLibraryLookup";
 import { useDiscoveryRecommendations } from "./useDiscoveryRecommendations";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
+import { useAfterPaint } from "../hooks/useAfterPaint.ts";
+
+const SongPicks = lazy(() =>
+  import("./ExploreSections").then((module) => ({ default: module.SongPicks })),
+);
+const PluginContextualSections = lazy(() => import("../components/PluginContextualSections"));
 
 function RecommendationState({
   result,
@@ -111,6 +115,31 @@ function GenreLinks({
   );
 }
 
+function DiscoverLoadMore({
+  sentinel,
+  isFetching,
+  manual,
+  isError,
+  onFetchNextPage,
+}: {
+  sentinel: RefObject<HTMLDivElement | null>;
+  isFetching: boolean;
+  manual: boolean;
+  isError: boolean;
+  onFetchNextPage: () => void;
+}) {
+  return (
+    <div ref={sentinel}>
+      {isFetching && <DotLoader label="Finding more artists" />}
+      {manual && (
+        <button type="button" className="btn btn-secondary" onClick={onFetchNextPage}>
+          {isError ? "Retry" : "Keep exploring"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function DiscoverFeed({
   result,
   genre,
@@ -119,6 +148,7 @@ function DiscoverFeed({
   genre: string;
 }) {
   const { data, artistFeedbackLookup, handleDiscoveryFeedback } = result;
+  const afterPaint = useAfterPaint();
   const playbackFor = useCatalogPlayback();
   const { columns, measureGrid } = useCatalogColumns();
   const hasPicks = Boolean(data?.recommendations.length);
@@ -171,36 +201,49 @@ function DiscoverFeed({
       )}
       {!genre && (
         <>
-          <HomeSections />
-          {artistGrid("More artists for you", batch, batch * 2)}
-          <ShowsNearYou />
-          {artistGrid("Keep exploring", batch * 2, limit)}
+          <HomeSections afterPaint={afterPaint} />
+          {afterPaint ? (
+            <>
+              {artistGrid("More artists for you", batch, batch * 2)}
+              <ShowsNearYou />
+              {artistGrid("Keep exploring", batch * 2, limit)}
+            </>
+          ) : null}
         </>
       )}
-      <div ref={sentinel}>
-        {isFetching && <DotLoader label="Finding more artists" />}
-        {manual && (
-          <button type="button" className="btn btn-secondary" onClick={() => fetchNextPage()}>
-            {isError ? "Retry" : "Keep exploring"}
-          </button>
-        )}
-      </div>
+      <DiscoverLoadMore
+        sentinel={sentinel}
+        isFetching={isFetching}
+        manual={manual}
+        isError={isError}
+        onFetchNextPage={() => fetchNextPage()}
+      />
     </>
   );
 }
 
-function HomeSections() {
+function HomeSections({ afterPaint }: { afterPaint: boolean }) {
   const { shelf, forYou } = usePlaylistShelf();
   const data = shelf.data;
   return (
     <>
-      {data && <SongPicks data={data} />}
-      {!GUEST && <RecentlyAdded />}
-      <NewReleases />
-      {!GUEST && <DiscoverMixes />}
-      <PlaylistsForYou forYou={forYou} />
-      {!GUEST && <MusicNeighbor />}
-      <PluginContextualSections placement="discover" />
+      {afterPaint && data ? (
+        <Suspense fallback={null}>
+          <SongPicks data={data} />
+        </Suspense>
+      ) : null}
+      {!GUEST && <RecentlyAdded maxItems={afterPaint ? undefined : 8} />}
+      {afterPaint ? (
+        <>
+          <NewReleases />
+          {!GUEST && <DiscoverMixes />}
+          <PlaylistsForYou forYou={forYou} />
+          {!GUEST && <MusicNeighbor />}
+          <Suspense fallback={null}>
+            <PluginContextualSections placement="discover" />
+          </Suspense>
+        </>
+      ) : null}
     </>
   );
 }

@@ -69,7 +69,7 @@ const responseMessage = (error: unknown) => {
   return typeof data === "object" && data ? data.message : undefined;
 };
 
-export function useArtistTasteFeedback() {
+export function useArtistTasteFeedback({ enabled = true }: { enabled?: boolean } = {}) {
   const { user } = useAuth();
   const toast = useToast();
   const { showSuccess, showError } = toast;
@@ -77,7 +77,7 @@ export function useArtistTasteFeedback() {
   const feedbackQuery = useQuery({
     queryKey,
     queryFn: () => getDiscoveryFeedback().then(normalizeDiscoveryFeedbackList),
-    enabled: user?.id != null,
+    enabled: enabled && user?.id != null,
     staleTime: 60_000,
   });
   const feedbackList = feedbackQuery.data ?? EMPTY_FEEDBACK;

@@ -7,6 +7,7 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type AriaAttributes,
@@ -148,9 +149,6 @@ export default function Tooltip({
   const triggerRef = useRef<HTMLElement | null>(null);
   const interactionRef = useRef<ReturnType<typeof createTooltipInteractionState> | null>(null);
   const showTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [tooltipPosition, setTooltipPosition] = useState<{ left: string; top: string } | null>(
-    null,
-  );
   const [isTooltipVisible, setIsTooltipVisible] = useState(false);
 
   const getInteraction = useCallback(() => {
@@ -162,15 +160,15 @@ export default function Tooltip({
     const trigger = triggerRef.current;
     const tooltip = tooltipRef.current;
     if (!trigger || !tooltip || !viewport) return;
-    setTooltipPosition(
-      computeTooltipCoords(
-        viewport,
-        trigger.getBoundingClientRect(),
-        tooltip.offsetWidth,
-        tooltip.offsetHeight,
-        placement,
-      ),
+    const coords = computeTooltipCoords(
+      viewport,
+      trigger.getBoundingClientRect(),
+      tooltip.offsetWidth,
+      tooltip.offsetHeight,
+      placement,
     );
+    tooltip.style.left = coords.left;
+    tooltip.style.top = coords.top;
   }, [placement, viewport]);
 
   const showTooltip = useCallback(
@@ -178,10 +176,9 @@ export default function Tooltip({
       const interaction = getInteraction();
       triggerRef.current = trigger;
       interaction.enter(source);
-      updateTooltipPosition();
       setIsTooltipVisible(interaction.isVisible());
     },
-    [getInteraction, updateTooltipPosition],
+    [getInteraction],
   );
 
   const cancelPendingShow = useCallback(() => {
@@ -222,7 +219,14 @@ export default function Tooltip({
     dismissTooltip();
   });
 
-  useEffect(() => subscribeToTooltipDismiss(dismissForModal), []);
+  useEffect(() => {
+    if (!isTooltipVisible) return undefined;
+    return subscribeToTooltipDismiss(dismissForModal);
+  }, [isTooltipVisible]);
+
+  useLayoutEffect(() => {
+    if (isTooltipVisible) updateTooltipPosition();
+  }, [isTooltipVisible, updateTooltipPosition]);
 
   useEffect(() => {
     if (!isTooltipVisible || !viewport) return undefined;
@@ -284,19 +288,14 @@ export default function Tooltip({
           hideTooltip("pointer");
         }}
       />
-      {viewport
+      {shown && viewport
         ? createPortal(
             <span
               ref={tooltipRef}
               id={tooltipId}
               className="aurral-tooltip"
               role="tooltip"
-              aria-hidden={!shown}
-              style={{
-                ...tooltipPosition,
-                opacity: shown ? 1 : 0,
-                visibility: shown ? "visible" : "hidden",
-              }}
+              style={{ opacity: 1, visibility: "visible" }}
             >
               {content}
             </span>,
