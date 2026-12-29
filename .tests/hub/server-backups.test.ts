@@ -198,6 +198,16 @@ test("turning backups off deletes them, and stays on when aurral.org can't be re
   await assert.rejects(backups.disableConnectBackup(), { code: "hub_unreachable" });
   assert.equal(backups.connectBackupStatus().enabled, true);
 
+  const twice = await Promise.allSettled([
+    backups.disableConnectBackup(),
+    backups.disableConnectBackup(),
+  ]);
+  assert.deepEqual(
+    twice.map(({ status }) => status),
+    ["rejected", "rejected"],
+  );
+  assert.equal(backups.connectBackupStatus().enabled, true);
+
   reachable = true;
   assert.equal((await backups.disableConnectBackup()).enabled, false);
   assert.equal(await stored(), 0);

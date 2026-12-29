@@ -213,7 +213,17 @@ export function enableConnectBackup(userId: number) {
   return connectBackupStatus();
 }
 
+let turningOff: Promise<void> | null = null;
+
 export async function disableConnectBackup() {
+  turningOff ??= deleteBackups().finally(() => {
+    turningOff = null;
+  });
+  await turningOff;
+  return connectBackupStatus();
+}
+
+async function deleteBackups() {
   const previous = readConfig();
   const link = previous.userId === null ? null : linkedLink(previous.userId);
   // Off comes first, so a run in progress can't finish a backup after the others are deleted.
@@ -222,10 +232,9 @@ export async function disableConnectBackup() {
     // An unlinked account can still delete its backups on aurral.org.
     if (link) await hubFetch(`${link.origin}/v1/backups`, authorized(link, "DELETE"));
   } catch (error) {
-    writeConfig(previous);
+    if (readConfig().userId === null) writeConfig(previous);
     throw error;
   }
-  return connectBackupStatus();
 }
 
 const restoreStartedSchema = v.object({ userCode: v.string(), expiresAt: v.number() });
