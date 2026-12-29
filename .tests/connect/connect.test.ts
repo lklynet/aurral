@@ -23,6 +23,7 @@ import {
   decodeWindowUpdatePayload,
   encodeFrame,
   encodeJsonFrame,
+  encodeResFullFrame,
   encodeWindowUpdateFrame,
 } from "../../lib/connectTunnel.ts";
 import { isRecord } from "../../lib/isRecord.ts";
@@ -1099,5 +1100,47 @@ test("a v2 stream stops at its window, then sends a bigger one once the relay ac
     relayStub.close();
     origin.closeAllConnections();
     origin.close();
+  }
+});
+
+test("a shaped single-frame response finishes when bandwidth frees up while it is being sent", async () => {
+  let clockMs = Date.now();
+  let stepMs = 0;
+  const shapedRelay = createRelayServer({
+    connectDomain: "aurral.dev",
+    hubOrigin: SHARE_ORIGIN,
+    publicKeys: [keyPair.publicJwk],
+    maxBytesPerSecondPerTunnel: 100_000,
+    burstBytesPerTunnel: 1_000,
+    now: () => (clockMs += stepMs),
+  });
+  const port = await shapedRelay.listen(0, "127.0.0.1");
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/tunnel`, {
+    headers: {
+      authorization: `Bearer ${await signTicket("full-box")}`,
+      "x-aurral-tunnel-protocol": "2",
+    },
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+    });
+    const bodies = [900, 500];
+    ws.on("message", (raw) => {
+      assert.ok(Buffer.isBuffer(raw));
+      const frame = decodeFrame(new Uint8Array(raw));
+      if (frame?.type !== FRAME_REQ_HEAD_END) return;
+      const body = new Uint8Array(bodies.shift() ?? 0).fill(65);
+      ws.send(encodeResFullFrame(frame.streamId, { status: 200, headers: [] }, body));
+    });
+    const request = { path: "/api/x", host: "full-box.aurral.dev" };
+    assert.equal((await rawHttp(port, request)).body.length, 900);
+    // 100 bytes are left. Each clock read now frees 300 more, so 500 fits only on the second read.
+    stepMs = 3;
+    assert.equal((await rawHttp(port, request)).body.length, 500);
+  } finally {
+    ws.terminate();
+    await shapedRelay.close();
   }
 });

@@ -682,6 +682,15 @@ export function createRelayServer(options: RelayOptions = {}) {
     }
   }
 
+  function endHttpStream(tunnel: ActiveTunnel, streamId: number, stream: PendingHttpStream) {
+    if (stream.pendingChunks.length > 0) {
+      stream.ended = true;
+      return;
+    }
+    tunnel.streams.delete(streamId);
+    if (!stream.res.writableEnded) stream.res.end();
+  }
+
   function handleHttpFullFrame(
     tunnel: ActiveTunnel,
     stream: PendingHttpStream,
@@ -720,8 +729,10 @@ export function createRelayServer(options: RelayOptions = {}) {
       if (tunnel.bucketTokens < 1) scheduleShapedResume(tunnel);
       return;
     }
-    stream.ended = true;
     forwardOrShapeHttpData(tunnel, frame.streamId, stream, body);
+    if (tunnel.streams.get(frame.streamId) === stream) {
+      endHttpStream(tunnel, frame.streamId, stream);
+    }
   }
 
   function handleHttpStreamFrame(
@@ -744,12 +755,7 @@ export function createRelayServer(options: RelayOptions = {}) {
       return;
     }
     if (frame.type === FRAME_RES_END) {
-      if (stream.pendingChunks.length > 0) {
-        stream.ended = true;
-        return;
-      }
-      tunnel.streams.delete(frame.streamId);
-      if (!stream.res.writableEnded) stream.res.end();
+      endHttpStream(tunnel, frame.streamId, stream);
       return;
     }
     if (frame.type === FRAME_STREAM_RST) handleHttpStreamReset(tunnel, frame.streamId, stream);
