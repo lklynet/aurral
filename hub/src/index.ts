@@ -1,4 +1,4 @@
-import type { D1Database, RateLimit } from "@cloudflare/workers-types/index.ts";
+import type { D1Database, R2Bucket, RateLimit } from "@cloudflare/workers-types/index.ts";
 import { DESKTOP_ORIGIN } from "../../lib/desktop.ts";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -6,6 +6,22 @@ import { csrf } from "hono/csrf";
 import { validator } from "hono/validator";
 import * as v from "valibot";
 import { authFor, normalizeNext, socialProviders } from "./auth.ts";
+import {
+  approveRestore,
+  backedUpServers,
+  backupStorage,
+  deleteAccountBackups,
+  deleteServerBackups,
+  finishBackup,
+  MAX_PARTS,
+  openBackup,
+  PART_BYTES,
+  pendingRestore,
+  requestRestore,
+  restoreStatus,
+  startBackup,
+  storePart,
+} from "./backups.ts";
 import {
   CONNECT_CLIENTS,
   applyPolarSubscriptionEvent,
@@ -91,6 +107,7 @@ import {
   accountPage,
   connectAuthorizePage,
   connectErrorPage,
+  deleteBackupsPage,
   deletePage,
   disableConnectServerPage,
   emailSentPage,
@@ -101,6 +118,8 @@ import {
   linkConfirmPage,
   popupApprovePage,
   popupCompletePage,
+  restoreApprovedPage,
+  restoreConfirmPage,
   serverSignInPage,
   signInPage,
   STYLE,
@@ -132,6 +151,8 @@ import { deliverSupporterKey } from "./supporter.ts";
 
 export type Bindings = PolarEnv & {
   DB: D1Database;
+  BACKUPS?: R2Bucket;
+  BACKUP_KEY?: string;
   LINK_LIMITER: RateLimit;
   EMAIL_LIMITER?: RateLimit;
   HUB_ORIGIN: string;
@@ -203,6 +224,15 @@ const signInExchangeSchema = v.object({
   requestId: TOKEN,
   code: TOKEN,
 });
+const backupStartSchema = v.object(instance);
+const backupFinishSchema = v.object({
+  etags: v.pipe(
+    v.array(v.pipe(v.string(), v.maxLength(256))),
+    v.minLength(1),
+    v.maxLength(MAX_PARTS),
+  ),
+});
+const restoreStartSchema = v.object({ ...instance, token: TOKEN, serverName: cleanLabel });
 const revokeSchema = v.object({ ...instance, tokenHash: v.pipe(v.string(), v.hexadecimal()) });
 const connectRegisterSchema = v.object({
   ...instance,
@@ -404,6 +434,11 @@ const linkDetailsOf = async (c: Context<Env>) => {
   return token ? linkedLinkDetails(c.env.DB, await sha256Hex(token)) : null;
 };
 
+const backupOwner = (link: { account_id: string; instance_id: string }) => ({
+  accountId: link.account_id,
+  instanceId: link.instance_id,
+});
+
 const FRIEND_LIBRARY_ERRORS = {
   no_account: 404,
   self: 422,
@@ -490,6 +525,83 @@ const v1 = new Hono<Env>()
       code: body.code,
     });
     return exchanged ? c.json(exchanged, 200) : c.json({ error: "invalid_grant" }, 400);
+  })
+  .post("/backups", json(backupStartSchema), async (c) => {
+    const storage = backupStorage(c.env);
+    if (!storage) return c.json({ error: "backups_unconfigured" }, 503);
+    const link = await linkDetailsOf(c);
+    if (!link) return linkRevoked(c);
+    const body = c.req.valid("json");
+    if (link.instance_id !== body.instanceId) return c.json({ error: "wrong_instance" }, 403);
+    if (!(await authorizeInstance(c.env.DB, body.instanceId, body.secret))) {
+      return c.json({ error: "wrong_secret" }, 403);
+    }
+    const started = await startBackup(storage, backupOwner(link));
+    return started.ok
+      ? c.json({ id: started.id, partBytes: started.partBytes }, 201)
+      : c.json({ error: started.error }, 403);
+  })
+  .put("/backups/:id/parts/:number", async (c) => {
+    const storage = backupStorage(c.env);
+    if (!storage) return c.json({ error: "backups_unconfigured" }, 503);
+    const link = await linkDetailsOf(c);
+    if (!link) return linkRevoked(c);
+    const number = Number(c.req.param("number"));
+    if (!Number.isInteger(number) || number < 1 || number > MAX_PARTS) {
+      return c.json({ error: "backup_too_large" }, 413);
+    }
+    const length = Number(c.req.header("content-length"));
+    if (!(length > 0 && length <= PART_BYTES)) return c.json({ error: "invalid_part" }, 413);
+    const body = await c.req.arrayBuffer();
+    const part = await storePart(storage, backupOwner(link), c.req.param("id"), { number, body });
+    return part ? c.json(part) : c.json({ error: "not_found" }, 404);
+  })
+  .post("/backups/:id/finish", json(backupFinishSchema), async (c) => {
+    const storage = backupStorage(c.env);
+    if (!storage) return c.json({ error: "backups_unconfigured" }, 503);
+    const link = await linkDetailsOf(c);
+    if (!link) return linkRevoked(c);
+    const { etags } = c.req.valid("json");
+    const saved = await finishBackup(storage, backupOwner(link), c.req.param("id"), etags);
+    return saved ? c.json(saved) : c.json({ error: "not_found" }, 404);
+  })
+  .delete("/backups", async (c) => {
+    const link = await linkDetailsOf(c);
+    if (!link) return linkRevoked(c);
+    await deleteServerBackups(c.env, backupOwner(link));
+    return c.body(null, 204);
+  })
+  .post("/restores", json(restoreStartSchema), async (c) => {
+    if (!backupStorage(c.env)) return c.json({ error: "backups_unconfigured" }, 503);
+    const body = c.req.valid("json");
+    if (!(await authorizeInstance(c.env.DB, body.instanceId, body.secret))) {
+      return c.json({ error: "wrong_secret" }, 403);
+    }
+    if (!(await c.env.LINK_LIMITER.limit({ key: `restore-start:${body.instanceId}` })).success) {
+      return c.json({ error: "rate_limited" }, 429);
+    }
+    const started = await requestRestore(c.env.DB, {
+      tokenHash: await sha256Hex(body.token),
+      serverName: body.serverName,
+    });
+    return started ? c.json(started, 201) : c.json({ error: "try_again" }, 503);
+  })
+  .get("/restores", async (c) => {
+    const token = bearer(c);
+    const status = token && (await restoreStatus(c.env.DB, await sha256Hex(token)));
+    return status ? c.json(status) : c.json({ error: "restore_expired" }, 401);
+  })
+  .get("/restores/backups/:id", async (c) => {
+    const storage = backupStorage(c.env);
+    if (!storage) return c.json({ error: "backups_unconfigured" }, 503);
+    const token = bearer(c);
+    const file = token && (await openBackup(storage, await sha256Hex(token), c.req.param("id")));
+    if (!file || !(file.body instanceof ReadableStream)) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    return new Response(file.body, {
+      headers: { "content-type": "application/octet-stream", "content-length": String(file.size) },
+    });
   })
   .post("/publications", async (c) => {
     const linkId = await linkOf(c);
@@ -869,6 +981,7 @@ const v1 = new Hono<Env>()
     const expected = handle ? handle.toLowerCase() : "delete";
     const provided = c.req.valid("json").confirm.replace(/^@/, "").toLowerCase();
     if (provided !== expected) return c.json({ error: "confirmation_mismatch" }, 400);
+    await deleteAccountBackups(c.env, accountId);
     await deleteAccount(c.env.DB, accountId);
     return c.body(null, 204);
   })
@@ -1105,6 +1218,10 @@ const formCode = async (c: Context<Env>) => {
   };
 };
 
+const RESTORE_EXPIRED = "That restore request expired. Start again in Aurral.";
+// A backup holds passwords, so an old session left open in a browser isn't enough to open one.
+const RESTORE_SIGN_IN_MS = 10 * 60 * 1000;
+
 const SIGN_IN_ERROR_VALUES: readonly SignInError[] = [
   "sign_in",
   "magic_link",
@@ -1120,9 +1237,14 @@ const parseSignInError = (value: string | undefined): SignInError | null => {
   return SIGN_IN_ERROR_VALUES.find((candidate) => candidate === value) ?? "sign_in";
 };
 
-async function signedIn(c: Context<Env>, code: string | null, next: string | null = null) {
+async function signedIn(
+  c: Context<Env>,
+  code: string | null,
+  next: string | null = null,
+  maxAgeMs = Infinity,
+) {
   const session = await sessionOf(c);
-  if (!session) {
+  if (!session || Date.now() - session.session.createdAt.getTime() > maxAgeMs) {
     const providers = signInProviders(c.env).map((id) => ({
       id,
       label: PROVIDER_LABELS[id] ?? id,
@@ -1585,7 +1707,7 @@ const pages = new Hono<Env>()
     if ("page" in user) return user.page;
     const polar = polarConfig(c.env);
     const { connectDomain } = connectConfig(c.env);
-    const [provider, email, links, entitlement, servers] = await Promise.all([
+    const [provider, email, links, entitlement, servers, backups] = await Promise.all([
       c.env.DB.prepare("SELECT provider FROM identities WHERE account_id = ?")
         .bind(user.accountId)
         .first<string>("provider"),
@@ -1595,6 +1717,7 @@ const pages = new Hono<Env>()
       accountLinks(c.env.DB, user.accountId),
       getConnectBillingSummary(c.env.DB, user.accountId),
       getOwnedConnectServers(c.env.DB, user.accountId, connectDomain),
+      backedUpServers(c.env.DB, user.accountId),
     ]);
     const signedInLabel = formatSignedInLabel(provider, email);
     const billingReady = isPolarBillingConfigured(polar);
@@ -1603,6 +1726,7 @@ const pages = new Hono<Env>()
       accountPage(user.handle, signedInLabel, links, {
         entitlement,
         servers,
+        backups,
         connectDomain,
         hasMonthlyPlan: Boolean(billingReady && polar.monthlyProductId),
         hasYearlyPlan: Boolean(billingReady && polar.yearlyProductId),
@@ -1694,6 +1818,22 @@ const pages = new Hono<Env>()
       ownerAccountId: session.user.id,
     });
     return c.redirect("/account?server_disabled=1");
+  })
+  .get("/account/backups/:instanceId/delete", async (c) => {
+    const session = await sessionOf(c);
+    const servers = session ? await backedUpServers(c.env.DB, session.user.id) : [];
+    const server = servers.find((row) => row.instance_id === c.req.param("instanceId"));
+    return server ? c.html(deleteBackupsPage(server)) : c.redirect("/account");
+  })
+  .post("/account/backups/:instanceId/delete", async (c) => {
+    const session = await sessionOf(c);
+    if (session) {
+      await deleteServerBackups(c.env, {
+        accountId: session.user.id,
+        instanceId: c.req.param("instanceId"),
+      });
+    }
+    return c.redirect("/account");
   })
   .post("/account/sign-in/email", async (c) => {
     if (!isEmailSignInConfigured(c.env)) return c.notFound();
@@ -1814,6 +1954,7 @@ const pages = new Hono<Env>()
       headers: c.req.raw.headers,
       returnHeaders: true,
     });
+    await deleteAccountBackups(c.env, session.user.id);
     await deleteAccount(c.env.DB, session.user.id);
     forwardCookies(c, headers);
     deleteCookie(c, LAST_AUTH_COOKIE, {
@@ -1856,6 +1997,31 @@ const pages = new Hono<Env>()
     return (await approveLink(c.env.DB, code, user.accountId))
       ? c.redirect("/account?linked=1")
       : c.html(linkCodePage("missing"), 404);
+  })
+  .get("/link/restore", async (c) => {
+    const code = normalizeCode(c.req.query("code"));
+    if (!code) return c.html(connectErrorPage(RESTORE_EXPIRED), 404);
+    const user = await signedIn(c, null, `/link/restore?code=${code}`, RESTORE_SIGN_IN_MS);
+    if ("page" in user) return user.page;
+    if (!(await c.env.LINK_LIMITER.limit({ key: user.sessionId })).success) {
+      return c.html(connectErrorPage("Too many tries. Wait a minute and try again."), 429);
+    }
+    const serverName = await pendingRestore(c.env.DB, code);
+    return serverName
+      ? c.html(restoreConfirmPage(user.handle, serverName, code))
+      : c.html(connectErrorPage(RESTORE_EXPIRED), 404);
+  })
+  .post("/link/restore", async (c) => {
+    const { code } = await formCode(c);
+    if (!code) return c.html(connectErrorPage(RESTORE_EXPIRED), 404);
+    const user = await signedIn(c, null, `/link/restore?code=${code}`, RESTORE_SIGN_IN_MS);
+    if ("page" in user) return user.page;
+    if (!(await c.env.LINK_LIMITER.limit({ key: user.sessionId })).success) {
+      return c.html(connectErrorPage("Too many tries. Wait a minute and try again."), 429);
+    }
+    return (await approveRestore(c.env.DB, code, user.accountId))
+      ? c.html(restoreApprovedPage())
+      : c.html(connectErrorPage(RESTORE_EXPIRED), 404);
   })
   .get("/sign-in", async (c) => {
     const requestId = (c.req.query("request") ?? "").trim();

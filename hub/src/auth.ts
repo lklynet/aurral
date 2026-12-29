@@ -29,6 +29,7 @@ export const normalizeNext = (input: string | undefined | null) => {
   if (!input || input.length > 1024 || /[\r\n\\]/.test(input)) return null;
   return input.startsWith("/connect/authorize?") ||
     input.startsWith("/sign-in?") ||
+    input.startsWith("/link/restore?") ||
     input.startsWith("/account/popup-complete?")
     ? input
     : null;

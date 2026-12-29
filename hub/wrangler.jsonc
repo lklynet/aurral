@@ -29,6 +29,7 @@
     { "name": "EMAIL_LIMITER", "namespace_id": "1003", "simple": { "limit": 5, "period": 60 } },
   ],
   "send_email": [{ "name": "EMAIL" }],
+  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "aurral-backups" }],
   "d1_databases": [
     {
       "binding": "DB",
@@ -57,6 +58,7 @@
         { "name": "EMAIL_LIMITER", "namespace_id": "1004", "simple": { "limit": 5, "period": 60 } },
       ],
       "send_email": [{ "name": "EMAIL" }],
+      "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "aurral-backups-preview" }],
       "d1_databases": [
         { "binding": "DB", "database_name": "aurral-hub-preview", "migrations_dir": "migrations" },
       ],
