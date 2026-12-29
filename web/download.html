@@ -110,6 +110,16 @@
             stroke-linecap="round"
           />
         </symbol>
+        <symbol id="i-share" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M12 15V3M8 6.5 12 3l4 3.5M7 10H5.5v11h13V10H17"
+          />
+        </symbol>
         <symbol id="i-docker" viewBox="0 0 24 24">
           <rect x="3" y="10" width="4" height="3.5" rx="0.5" fill="currentColor" />
           <rect x="8" y="10" width="4" height="3.5" rx="0.5" fill="currentColor" />
@@ -130,7 +140,13 @@
           <h1>Get<br /><em>Aurral.</em></h1>
           <p>Start a library on this computer or connect to one you already have.</p>
           <a href="#downloads" class="go" id="primary">See all downloads</a
+          ><button class="go" id="send" hidden>
+            <svg aria-hidden="true"><use href="#i-share" /></svg
+            ><span aria-live="polite">Send to my computer</span></button
           ><small id="build">macOS, Windows, Linux, Mobile and Docker</small>
+          <small class="have" id="have" hidden
+            >Already have a server? <a href="#mobile">Get Aurral Pocket</a></small
+          >
         </div>
         <div class="laptop">
           <img

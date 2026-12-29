@@ -1,6 +1,7 @@
 const releases = "https://github.com/lklynet/aurral/releases";
 const api = "https://api.github.com/repos/lklynet/aurral/releases";
 const primary = document.getElementById("primary");
+const send = document.getElementById("send");
 const build = document.getElementById("build");
 const releaseLink = document.getElementById("release");
 const compose = document.querySelector("[data-compose]");
@@ -25,14 +26,15 @@ function detectSystem() {
 
 const device = detectSystem();
 if (device) {
-  const icon = document.querySelector(`.systems [aria-controls="${device}"] svg`);
   if (device === "mobile") {
-    primary.textContent = "Get Aurral Pocket";
-    primary.href = "#mobile";
-    build.textContent = "iOS and Android · Beta";
+    primary.hidden = true;
+    send.hidden = false;
+    document.getElementById("have").hidden = false;
+    build.textContent = "Free for macOS, Windows and Linux";
     document.querySelector(".getpage p").textContent =
-      "Listen on your phone with the Aurral Pocket beta. You’ll need a running Aurral server.";
+      "Aurral installs on your computer. Send yourself the link and set it up there.";
   } else {
+    const icon = document.querySelector(`.systems [aria-controls="${device}"] svg`);
     const armLinux =
       device === "linux" && /arm64|aarch64/i.test(navigator.platform + " " + navigator.userAgent);
     const installer = document
@@ -42,9 +44,27 @@ if (device) {
     primary.dataset.asset = installer.dataset.asset;
     primary.dataset.cpu = installer.dataset.cpu;
     primary.dataset.format = installer.querySelector("strong").textContent.trim();
+    primary.prepend(icon.cloneNode(true));
   }
-  primary.prepend(icon.cloneNode(true));
 }
+
+send.addEventListener("click", async () => {
+  const url = "https://aurral.org/download";
+  const label = send.querySelector("span");
+  try {
+    await navigator.share({ title: "Get Aurral", url });
+    return;
+  } catch (error) {
+    if (error.name === "AbortError") return;
+  }
+  // Browsers without a share menu land here too.
+  try {
+    await navigator.clipboard.writeText(url);
+    label.textContent = "Link copied";
+  } catch {
+    label.textContent = "Open aurral.org/download";
+  }
+});
 
 function selectSystem(id) {
   for (const button of systems) {

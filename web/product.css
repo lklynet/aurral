@@ -710,6 +710,14 @@ details p {
   color: #ccc;
   font-size: clamp(14px, 1.54cqw, 17px);
 }
+.getpage .have {
+  margin-top: 22px;
+  color: white;
+}
+.have a {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
 .sound {
   margin: 1cqw auto 0;
   display: grid;
