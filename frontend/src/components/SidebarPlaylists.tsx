@@ -8,8 +8,10 @@ import TooltipButton from "./TooltipButton";
 import type { PlaylistStatus } from "../utils/playlistStats.ts";
 import type { SidebarMenuTarget } from "./SidebarPlaylistMenu";
 import { usePlaylistCreation } from "../hooks/usePlaylistCreation";
+import { chromeModules } from "../navigation/chromeModules.ts";
+import { eagerLazy } from "../navigation/eagerLazy.tsx";
 
-const SidebarSortablePlaylists = lazy(() => import("./SidebarSortablePlaylists"));
+const SidebarSortablePlaylists = eagerLazy(chromeModules.sidebarSortablePlaylists);
 const SidebarPlaylistMenu = lazy(() => import("./SidebarPlaylistMenu"));
 
 type SidebarPlaylistsProps = {

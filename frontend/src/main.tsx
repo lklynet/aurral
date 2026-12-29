@@ -10,9 +10,11 @@ import { getBootstrapStatus } from "./utils/appHealth.ts";
 import { getAppRoutePath } from "./utils/basePath.ts";
 import { getBrowserStorage } from "./utils/browserCapabilities.ts";
 import { prefetchRoute, prefetchRouteModule } from "./navigation/routePrefetch.ts";
+import { chromeModules } from "./navigation/chromeModules.ts";
 import { getBootBootstrapPromise, peekBootBootstrap } from "./utils/bootPrefetch.ts";
 import { readCachedBootstrap } from "./utils/authBootstrapCache.ts";
 import { getStoredAuth } from "./utils/api/core.ts";
+import { hasStoredQueue } from "./utils/queueStorage.ts";
 
 const UPDATE_RELOAD_AT_KEY = "aurral:update-reload-at";
 const UPDATE_RELOAD_COOLDOWN_MS = 30000;
@@ -43,6 +45,38 @@ const waitBriefly = (promises: (Promise<unknown> | null)[], maxWaitMs: number) =
   ]);
 };
 
+function hasAuthenticatedBootstrap(bootstrap: ReturnType<typeof peekBootBootstrap>): boolean {
+  if (GUEST) return true;
+  return Boolean(
+    bootstrap && !bootstrap.onboardingRequired && (!bootstrap.authRequired || bootstrap.user),
+  );
+}
+
+function canPreloadSidebarPlaylists(bootstrap: ReturnType<typeof peekBootBootstrap>): boolean {
+  const isDesktop =
+    typeof window.matchMedia === "function" && window.matchMedia("(min-width: 768px)").matches;
+  if (!isDesktop) return false;
+  if (GUEST || !bootstrap?.user) return true;
+  return bootstrap.user.role === "admin" || Boolean(bootstrap.user.permissions.accessPlaylists);
+}
+
+function prefetchInitialChrome(
+  bootstrap: ReturnType<typeof peekBootBootstrap>,
+): Promise<unknown>[] {
+  if (!hasAuthenticatedBootstrap(bootstrap)) return [];
+  const work: Promise<unknown>[] = [];
+  if (canPreloadSidebarPlaylists(bootstrap)) {
+    work.push(
+      chromeModules.sidebarPlaylists().catch(() => null),
+      chromeModules.sidebarSortablePlaylists().catch(() => null),
+    );
+  }
+  if (!GUEST && hasStoredQueue()) {
+    work.push(chromeModules.globalPlayerBar().catch(() => null));
+  }
+  return work;
+}
+
 let mounted = false;
 
 export function mountApp() {
@@ -58,13 +92,13 @@ export function mountApp() {
   if (!GUEST) startErrorReporting();
   const routePath = getAppRoutePath();
   const routeModuleReady = prefetchRouteModule(routePath);
-  const hasInstantAuth =
-    GUEST ||
-    Boolean(peekBootBootstrap()) ||
-    Boolean(readCachedBootstrap(Boolean(getStoredAuth().token)));
+  const instantBootstrap =
+    peekBootBootstrap() ?? readCachedBootstrap(Boolean(getStoredAuth().token));
+  const hasInstantAuth = GUEST || Boolean(instantBootstrap);
+  const chromeReady = prefetchInitialChrome(instantBootstrap);
   const bootstrapReady = hasInstantAuth ? null : getBootBootstrapPromise();
   const mountWait = hasInstantAuth
-    ? waitBriefly([routeModuleReady], CACHED_ROUTE_WAIT_MS)
+    ? waitBriefly([routeModuleReady, ...chromeReady], CACHED_ROUTE_WAIT_MS)
     : waitBriefly([routeModuleReady, bootstrapReady], COLD_BOOT_WAIT_MS);
   void mountWait.then(() => {
     prefetchCurrentRoute().catch(() => {});

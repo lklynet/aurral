@@ -9,15 +9,7 @@ import {
   useOutletContext,
 } from "react-router";
 import { RouterProvider } from "react-router/dom";
-import {
-  useState,
-  useEffect,
-  Suspense,
-  lazy,
-  useRef,
-  type ComponentType,
-  type ReactNode,
-} from "react";
+import { useState, useEffect, Suspense, lazy, useRef, type ReactNode } from "react";
 import Layout from "./components/Layout";
 import { parseResponse } from "hono/client";
 import { healthClient } from "./utils/api/clients/health.ts";
@@ -48,25 +40,14 @@ import {
   usePluginActionResults,
   usePluginPlaylistPreview,
 } from "./hooks/usePluginActions.ts";
-import { routeModules, type TrackedModule } from "./navigation/routeModules.ts";
+import { routeModules } from "./navigation/routeModules.ts";
+import { eagerLazy } from "./navigation/eagerLazy.tsx";
 import { LegacyRecommendationsRedirect } from "./navigation/discoverRoute";
 import { LegacyAlbumRedirect } from "./navigation/albumRoute.tsx";
 import { getBootstrapPollIntervalMs } from "./utils/requestScheduling.ts";
 import { useLanternPreview, useWrappedSeason } from "./hooks/useWrapped.ts";
 import { useAfterPaint } from "./hooks/useAfterPaint.ts";
 import { GUEST, HOSTED } from "./utils/server.ts";
-
-function eagerLazy<Props extends object>(
-  loader: TrackedModule<{ default: ComponentType<Props> }>,
-): ComponentType<Props> {
-  const LazyComponent = lazy(loader);
-  const EagerRoute: ComponentType<Props> = (props) => {
-    const Resolved = loader.getResolved()?.default;
-    return Resolved ? <Resolved {...props} /> : <LazyComponent {...props} />;
-  };
-  EagerRoute.displayName = "EagerRoute";
-  return EagerRoute;
-}
 
 const ActivityPage = eagerLazy(routeModules.activity);
 const Login = lazy(() => import("./pages/Login"));

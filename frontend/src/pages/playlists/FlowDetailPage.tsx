@@ -97,7 +97,7 @@ function FlowMissingState({
 
 export default function FlowDetailPage() {
   const { flowId } = useParams();
-  const { status, loading, error, fetchStatus, flows } = usePlaylistStatus();
+  const { confirmedStatus, loading, error, fetchStatus, flows } = usePlaylistStatus();
   const flow = flows.find((entry) => entry.id === flowId) || null;
   usePlaylistTracks(flowId);
   useDocumentTitle(flow?.name || "Flow");
@@ -108,7 +108,7 @@ export default function FlowDetailPage() {
         <div className="native-library-content">
           <FlowMissingState
             loading={loading}
-            status={status}
+            status={confirmedStatus}
             error={error}
             fetchStatus={fetchStatus}
           />

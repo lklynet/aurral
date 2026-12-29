@@ -219,3 +219,79 @@ test("covers that can't be read leave no wash", async (t) => {
 
   assert.equal(await colors.extractArtworkWash(source), null);
 });
+
+function memoryStorage() {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear: () => map.clear(),
+    getItem: (key: string) => map.get(key) ?? null,
+    key: (index: number) => Array.from(map.keys())[index] ?? null,
+    removeItem: (key: string) => {
+      map.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      map.set(key, value);
+    },
+  };
+}
+
+test("extracted artwork washes and accents persist across reloads without tokens and clear on logout", async (t) => {
+  const storage = memoryStorage();
+  vi.stubGlobal("localStorage", storage);
+
+  const first = await loadImageColors(t, { cacheImage: noCopy });
+  const versioned = `/api/library/albums/42/cover?token=secret-jwt-1&v=3`;
+  const wash = await first.extractArtworkWash(versioned);
+  assert.ok(wash);
+
+  const rawDump = JSON.stringify(
+    Array.from({ length: storage.length }, (_, index) => storage.getItem(storage.key(index) ?? "")),
+  );
+  assert.equal(rawDump.includes("secret-jwt-1"), false);
+
+  const reloaded = await loadImageColors(t, {
+    cacheImage: async () => assert.fail("cached artwork color should not fetch"),
+  });
+  const rotatedToken = `/api/library/albums/42/cover?token=secret-jwt-2&v=3`;
+  assert.deepEqual(reloaded.peekArtworkWash(rotatedToken), wash);
+  assert.ok(reloaded.peekArtworkAccent(rotatedToken));
+  assert.equal(
+    reloaded.peekArtworkWash(`/api/library/albums/42/cover?token=secret-jwt-2&v=4`),
+    null,
+  );
+  assert.deepEqual(await reloaded.extractArtworkWash(rotatedToken), wash);
+  assert.deepEqual(reloaded.sources, []);
+
+  const { clearStaleViews } = await import("../../frontend/src/utils/staleViewCache.ts");
+  clearStaleViews();
+  assert.equal(reloaded.peekArtworkWash(rotatedToken), null);
+});
+
+test("a cover that can change behind its URL shows its saved color, then the current one", async (t) => {
+  vi.stubGlobal("localStorage", memoryStorage());
+  const cover = "/api/library/artwork/album/42";
+  const first = await loadImageColors(t, { cacheImage: noCopy });
+  const before = await first.extractArtworkWash(cover);
+  assert.ok(before);
+
+  const reloaded = await loadImageColors(t, {
+    cacheImage: noCopy,
+    paint: fill([40, 40, 200, 255]),
+  });
+  assert.deepEqual(reloaded.peekArtworkWash(cover), before);
+  const after = await reloaded.extractArtworkWash(cover);
+  assert.ok(after);
+  assert.notDeepEqual(after, before);
+  assert.deepEqual(reloaded.peekArtworkWash(cover), after);
+
+  const unreadable = await loadImageColors(t, {
+    cacheImage: noCopy,
+    paint: () => {
+      throw new Error("offline");
+    },
+  });
+  assert.deepEqual(await unreadable.extractArtworkWash(cover), after);
+});

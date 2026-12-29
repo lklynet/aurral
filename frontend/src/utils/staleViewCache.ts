@@ -4,8 +4,13 @@ import { isRecord } from "../../../lib/isRecord.ts";
 
 const VIEW_CACHE_PREFIX = "aurral:view:v1:";
 const MAX_CACHE_CHARS = 240_000;
+let staleViewGeneration = 0;
 
 const viewKey = (name: string) => serverScoped(`${VIEW_CACHE_PREFIX}${name}`);
+
+export function getStaleViewGeneration(): number {
+  return staleViewGeneration;
+}
 
 export function readStaleView<T>(name: string, guard: (value: unknown) => value is T): T | null {
   const storage = getBrowserStorage("local");
@@ -32,6 +37,7 @@ export function writeStaleView(name: string, data: unknown): void {
 }
 
 export function clearStaleViews(): void {
+  staleViewGeneration += 1;
   const storage = getBrowserStorage("local");
   if (!storage) return;
   try {

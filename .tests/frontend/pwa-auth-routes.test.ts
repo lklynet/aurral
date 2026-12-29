@@ -428,6 +428,11 @@ test("versioned immutable artwork caches only when shell caching is active and c
     true,
   );
   assert.equal(
+    isVersionedArtworkPath(new URL("/api/playlists/artwork/pl-1?v=123:0", scope), scope),
+    true,
+  );
+  assert.equal(isVersionedArtworkPath(new URL("/api/playlists/artwork/pl-1", scope), scope), false);
+  assert.equal(
     isVersionedArtworkPath(new URL("/api/library/albums/1/cover?w=256", scope), scope),
     false,
   );

@@ -95,6 +95,11 @@ function prefetchInitialRoute(
     );
     if (timeZone) {
       fetchBootResponse(
+        apiBase +
+          "/discover/playlists/explore?category=home&timeZone=" +
+          encodeURIComponent(timeZone),
+      );
+      fetchBootResponse(
         apiBase + "/discover/playlists/made-for-you?timeZone=" + encodeURIComponent(timeZone),
       );
     }

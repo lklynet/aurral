@@ -5,7 +5,7 @@ import { useToast } from "../contexts/ToastContext";
 import { useThemeDocument } from "../hooks/useThemeDocument.ts";
 import { parseResponse } from "hono/client";
 import { usersClient } from "../utils/api/clients/users.ts";
-import { extractArtworkAccent } from "../utils/imageColors.ts";
+import { extractArtworkAccent, peekArtworkAccent } from "../utils/imageColors.ts";
 import { initializeTheme, setArtworkColor, startThemeAccountSync } from "../utils/theme.ts";
 
 export default function ThemeSync() {
@@ -49,6 +49,8 @@ export default function ThemeSync() {
       setArtworkColor(null);
       return undefined;
     }
+    const cached = peekArtworkAccent(artwork);
+    if (cached) setArtworkColor(cached);
     let cancelled = false;
     extractArtworkAccent(artwork).then((color) => {
       if (!cancelled) setArtworkColor(color);

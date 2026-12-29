@@ -8,6 +8,7 @@ import {
 } from "../../frontend/src/utils/authBootstrapCache.ts";
 import {
   clearStaleViews,
+  getStaleViewGeneration,
   readStaleView,
   writeStaleView,
 } from "../../frontend/src/utils/staleViewCache.ts";
@@ -135,7 +136,9 @@ test("staleViewCache validates data, skips oversized payloads, and clears only v
   writeStaleView("discover:oversized", { items: ["x".repeat(250_000)] });
   assert.equal(readStaleView("discover:oversized", isEntry), null);
 
+  const generationBeforeClear = getStaleViewGeneration();
   clearStaleViews();
+  assert.equal(getStaleViewGeneration(), generationBeforeClear + 1);
   assert.equal(readStaleView("discover:test", isEntry), null);
   assert.equal(storage.getItem("unrelated_key"), "keep");
 });

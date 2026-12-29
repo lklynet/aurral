@@ -9,10 +9,7 @@ import { ChartAlbumsRail } from "./ChartCards";
 import { useArtistLibraryLookup } from "../hooks/useArtistLibraryLookup";
 import { useArtistTasteFeedback } from "../hooks/useArtistTasteFeedback";
 import { ArtistCard } from "../components/ArtistCard";
-import { ArrowLeft, Play } from "../components/icons";
-import { useLounge } from "../contexts/LoungeContext";
-import { useStartRadio } from "../hooks/useQueueTrackActions";
-import { normalizeStreamQueueTrack, radioSeedFor } from "../utils/audioQueue";
+import { ArrowLeft } from "../components/icons";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 import { exploreQueryOptions } from "../queryOptions";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core";
@@ -232,45 +229,6 @@ export function ChannelArtists({ data }: { data: ExploreData }) {
         />
       ))}
     </DiscoverRail>
-  );
-}
-
-export function SongPicks({ data }: { data: ExploreData }) {
-  const { hasFeature } = useAuth();
-  const { role } = useLounge();
-  const startRadio = useStartRadio();
-  if (!hasFeature("discoverSongRadio") || role === "listener" || !data.songs.length) return null;
-  return (
-    <section>
-      <h2 className="artist-section-title--discover">Start with a song</h2>
-      <div className="explore-songs">
-        {data.songs.map(({ track, image }) => (
-          <button
-            className="btn btn-secondary"
-            key={track.libraryTrackId}
-            type="button"
-            aria-label={`Start radio with ${track.title} by ${track.artist}`}
-            onClick={() => {
-              const first = normalizeStreamQueueTrack(track);
-              void startRadio(radioSeedFor([first]), { label: track.title, first });
-            }}
-          >
-            <ReleaseCoverImage
-              placeholder={null}
-              src={resolveAuthenticatedApiAssetUrl(image)}
-              alt=""
-              thumbnail
-              sizes="48px"
-            />
-            <span>
-              <strong>{track.title}</strong>
-              <small>{track.artist}</small>
-            </span>
-            <Play aria-hidden="true" />
-          </button>
-        ))}
-      </div>
-    </section>
   );
 }
 

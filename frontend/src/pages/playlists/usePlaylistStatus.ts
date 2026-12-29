@@ -8,7 +8,10 @@ import { usePlaylistStatusQuery } from "../../hooks/usePlaylistStatusQuery";
 
 export function usePlaylistStatus() {
   const [countdownNow, setCountdownNow] = useState(() => Date.now());
-  const { data: status, isPending: loading, error, fetchStatus } = usePlaylistStatusQuery();
+  const { data: status, dataUpdatedAt, error, fetchStatus } = usePlaylistStatusQuery();
+  // The copy saved from the last visit can't prove that a playlist is gone.
+  const confirmedStatus = dataUpdatedAt > 0 ? status : undefined;
+  const loading = !confirmedStatus && !error;
 
   useEffect(() => {
     const interval = setInterval(() => setCountdownNow(Date.now()), 30000);
@@ -35,6 +38,7 @@ export function usePlaylistStatus() {
 
   return {
     status,
+    confirmedStatus,
     loading,
     error,
     fetchStatus,
