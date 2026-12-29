@@ -330,6 +330,7 @@ export const queryKeys = {
   myIdentities: (userId: MaybeId): QueryKey => ["auth", "identities", userId || null],
   hubLink: (userId: MaybeId): QueryKey => ["hub-link", userId || null],
   connectStatus: ["settings", "connect"],
+  connectBackup: ["settings", "connect", "backup"],
   connectAccount: (userId: MaybeId): QueryKey => ["settings", "connect", "account", userId || null],
   publicPlaylists: (userId: MaybeId): QueryKey => ["hub-link", "public", userId || null],
   tasteExclusions: (userId: MaybeId): QueryKey => ["taste-exclusions", userId || null],

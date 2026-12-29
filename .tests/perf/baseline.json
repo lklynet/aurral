@@ -1183,6 +1183,18 @@
       "users"
     ]
   },
+  "nightly backup status": {
+    "queries": {
+      "cold": 3,
+      "warm": 3
+    },
+    "rows": {
+      "cold": 1,
+      "warm": 1
+    },
+    "bytes": 96,
+    "scans": []
+  },
   "playlist file settings": {
     "queries": {
       "cold": 1,

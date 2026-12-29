@@ -25,6 +25,7 @@ import {
   saveApprovedOnboardingHubLink,
 } from "../services/hubLink.ts";
 import { getShareInstance, SHARE_ORIGIN } from "../services/shareLinks/store.ts";
+import { connectRestore } from "./shared/connectRestore.ts";
 
 const startedSchema = v.object({ userCode: v.string(), expiresAt: v.number() });
 const statusSchema = v.variant("status", [
@@ -286,6 +287,7 @@ export default new Hono<AppEnv>()
     }
     await next();
   })
+  .route("/restore", connectRestore)
   .get("/hub-link", async (c) => {
     const status = await refreshPendingHubLink();
     if (status.state === "linked") {

@@ -1,8 +1,8 @@
 import "./AuthPages.css";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { parseResponse } from "hono/client";
 import { useNavigate } from "react-router";
-import { onboardingClient } from "../utils/api/clients/onboarding.ts";
+import { onboardingClient, onboardingRestoreClient } from "../utils/api/clients/onboarding.ts";
 import { setStoredAuth } from "../utils/api/core.ts";
 import { invalidateBootstrapCache } from "../utils/appHealth.ts";
 import { useAuth } from "../contexts/AuthContext";
@@ -29,6 +29,8 @@ import { desktop, onThisComputer } from "../utils/desktop.ts";
 import { forgetActiveServer } from "../utils/server.ts";
 
 import { ArrowLeft } from "../components/icons";
+
+const ConnectRestoreDialog = lazy(() => import("../components/ConnectRestoreDialog"));
 
 type HubLinkState =
   | { state: "none"; origin: string | null }
@@ -377,6 +379,22 @@ function OnboardingProgressHeader({ step, onBack }: { onBack?: () => void; step:
   );
 }
 
+function OnboardingRestore() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="login-local-toggle" onClick={() => setOpen(true)}>
+        Restore a Connect backup
+      </button>
+      {open && (
+        <Suspense fallback={null}>
+          <ConnectRestoreDialog client={onboardingRestoreClient} onClose={() => setOpen(false)} />
+        </Suspense>
+      )}
+    </>
+  );
+}
+
 function onboardingView(
   step: number,
   hubState: HubLinkState["state"],
@@ -390,6 +408,7 @@ function onboardingView(
     account,
     local,
     showSignIn: account && !local,
+    showRestore: account && hubState === "none",
     showBack: !account || local || onThisComputer,
     showFooter: !account || local || hubState === "linked",
     disabled: submitting || (account && !adminComplete),
@@ -536,6 +555,8 @@ function Onboarding() {
             onDownloadFolderPathChange={setDownloadFolderPath}
           />
         )}
+
+        {view.showRestore && <OnboardingRestore />}
 
         {error && (
           <p className="onboarding-error" role="alert">
