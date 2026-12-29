@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { queryKeys } from "./queryClient.ts";
 import { artistsClient } from "./utils/api/clients/artists.ts";
+import { backupClient } from "./utils/api/clients/backup.ts";
 import { connectClient } from "./utils/api/clients/connect.ts";
 import { discoveryClient } from "./utils/api/clients/discovery.ts";
 import type { BrowseProvider } from "../../lib/browsePlaylists.ts";
@@ -20,6 +21,11 @@ type MaybeText = string | null | undefined;
 export const connectStatusQueryOptions = queryOptions({
   queryKey: queryKeys.connectStatus,
   queryFn: ({ signal }) => parseResponse(connectClient.$get({}, { init: { signal } })),
+});
+
+export const connectBackupQueryOptions = queryOptions({
+  queryKey: queryKeys.connectBackup,
+  queryFn: ({ signal }) => parseResponse(backupClient.connect.$get({}, { init: { signal } })),
 });
 
 export const connectAccountQueryOptions = (userId: MaybeId) =>

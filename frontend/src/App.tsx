@@ -101,6 +101,7 @@ const ThemeSync = lazy(() => import("./components/ThemeSync"));
 const UpdateIndicator = lazy(() => import("./components/UpdateIndicator"));
 const SpotifyReconnectNotice = lazy(() => import("./components/SpotifyReconnectNotice"));
 const ServerVersionNotice = lazy(() => import("./components/ServerVersionNotice"));
+const ConnectBackupAnnouncement = lazy(() => import("./components/ConnectBackupAnnouncement"));
 const StarPrompt = lazy(() => import("./components/StarPrompt"));
 const ArtistDetailsPage = eagerLazy(routeModules.artist);
 const ArtistReleaseListPage = eagerLazy(routeModules.artistReleases);
@@ -328,6 +329,7 @@ function ProtectedLayoutNotices({
           {HOSTED && health ? <ServerVersionNotice bootstrap={health} /> : null}
           <SpotifyReconnectNotice />
           <StarPrompt />
+          <ConnectBackupAnnouncement />
           {wrappedSeason ? <WrappedAnnouncement /> : null}
         </Suspense>
       ) : null}

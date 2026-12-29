@@ -46,6 +46,7 @@ import {
   type ConnectListenerHandle,
 } from "./connectListener.ts";
 import {
+  ConnectServiceError,
   detectLanHints,
   getConnectConfig,
   setActiveConnectInstanceId,
@@ -87,17 +88,6 @@ const serverInfoSchema = v.object({
 const registerResponseSchema = v.object({
   server: serverInfoSchema,
 });
-
-export class ConnectServiceError extends Error {
-  status: 400 | 403 | 404 | 409 | 422 | 502;
-  code: string;
-
-  constructor(status: 400 | 403 | 404 | 409 | 422 | 502, code: string, message: string) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
-}
 
 type LocalHttpStream = {
   req: http.ClientRequest;

@@ -1,0 +1,63 @@
+.connect-restore__code {
+  margin: 0;
+  color: var(--aurral-text);
+  font-family: var(--font-mono);
+  font-size: var(--aurral-font-xl);
+  font-weight: 700;
+  text-align: center;
+}
+
+.connect-restore__waiting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-sm);
+}
+
+.connect-restore__list {
+  max-height: 18rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--aurral-border);
+  border-radius: var(--aurral-radius-lg);
+}
+
+.connect-restore__backup {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.875rem;
+  color: var(--aurral-text);
+  cursor: pointer;
+}
+
+.connect-restore__backup + .connect-restore__backup {
+  border-top: 1px solid var(--aurral-border);
+}
+
+.connect-restore__backup input {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--aurral-text);
+}
+
+.connect-restore__when {
+  flex: 1;
+  min-width: 0;
+}
+
+.connect-restore__when span,
+.connect-restore__size {
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-sm);
+}
+
+.connect-restore__when span {
+  display: block;
+}

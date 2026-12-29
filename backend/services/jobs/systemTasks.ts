@@ -413,6 +413,16 @@ const SYSTEM_TASKS = {
       await shareAllTopPlays();
     },
   },
+  "connect-backup": {
+    queue: "system",
+    label: "Nightly backup",
+    description: "Saves an encrypted backup with Aurral Connect every night.",
+    schedule: { everyMs: HOUR },
+    async run() {
+      const { runConnectBackup } = await import("../connect/connectBackup.ts");
+      await runConnectBackup();
+    },
+  },
   "friend-library-sync": {
     queue: "system",
     label: "Friend libraries sync",

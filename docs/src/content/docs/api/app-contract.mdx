@@ -217,6 +217,9 @@ requested items. Clients check `hasFeature("scopedDownloadState")` before postin
 batch requests that exceed the per-array limit, and fall back to `GET /api/library/downloads/state`
 on older servers. `GET /api/library/downloads/active` keeps its existing response for other clients.
 
+With `connectBackups`, admins read and change nightly Connect backups at `/api/backup/connect` and
+restore one through `/api/backup/connect/restore`.
+
 The registry is `lib/apiContract.ts`. A capability change updates that
 registry and this reference. The response checks in `.tests/api/` pin the fields
 below through HTTP requests.

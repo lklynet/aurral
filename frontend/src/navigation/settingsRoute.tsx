@@ -4,7 +4,7 @@ import { routeStateOf, stateText } from "./routeState.ts";
 
 const SETTINGS_PARAM = "settings";
 
-type SettingsHistory = { depth: number; from: string | null };
+type SettingsHistory = { depth: number; from: string | null; group?: string | null };
 type SettingsLocation = Pick<Location, "pathname" | "search" | "hash" | "state">;
 
 function readHistory(state: unknown): SettingsHistory {
@@ -21,7 +21,7 @@ const withHistory = (state: unknown, history: SettingsHistory) => ({
   ...(typeof state === "object" && state !== null && state),
   settingsDepth: history.depth,
   settingsFrom: history.from,
-  settingsGroup: null,
+  settingsGroup: history.group ?? null,
 });
 
 export const readSettingsPath = (search: string) => new URLSearchParams(search).get(SETTINGS_PARAM);
@@ -95,7 +95,10 @@ export function useSettingsRoute() {
   );
 
   const open = useCallback(
-    (nextPath: string) => go(openSettings(location, nextPath)),
+    (nextPath: string, group: string | null = null) => {
+      const step = openSettings(location, nextPath);
+      go({ ...step, state: { ...step.state, settingsGroup: group } });
+    },
     [go, location],
   );
   const close = useCallback(() => go(closeSettings(location)), [go, location]);

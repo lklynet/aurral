@@ -40,6 +40,7 @@ export const hub: Service = {
       [
         `HUB_ORIGIN=${local(ports.hub)}`,
         `AUTH_SECRET=${randomBytes(32).toString("hex")}`,
+        `BACKUP_KEY=${randomBytes(32).toString("hex")}`,
         `EDEN_OIDC_ISSUER=${local(ports.oidc)}`,
       ].join("\n"),
     );

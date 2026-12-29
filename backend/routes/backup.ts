@@ -2,11 +2,22 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { create as contentDisposition } from "content-disposition";
 import { Hono } from "hono";
 import { noCache } from "../middleware/cacheHeaders.ts";
-import { requireAdmin, requireAuth, requireRecentAuth } from "../middleware/guards.ts";
+import {
+  requireAdmin,
+  requireAuth,
+  requireRecentAuth,
+  requireUserAccount,
+} from "../middleware/guards.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { BackupError, createBackup, stageRestore } from "../services/appBackup.ts";
+import {
+  connectBackupStatus,
+  disableConnectBackup,
+  enableConnectBackup,
+} from "../services/connect/connectBackup.ts";
 import { logger } from "../services/logger.ts";
 import { zipStream } from "../services/zip.ts";
+import { connectFailure, connectRestore, restartAfterReply } from "./shared/connectRestore.ts";
 import { sendViaNode } from "./shared/sendViaNode.ts";
 
 type Backup = Awaited<ReturnType<typeof createBackup>>;
@@ -54,6 +65,22 @@ export default new Hono<AppEnv>()
       if (error instanceof BackupError) return c.json({ error: error.message }, 400);
       throw error;
     }
-    c.env.outgoing.once("finish", () => process.kill(process.pid, "SIGTERM"));
+    restartAfterReply(c);
     return c.json({ restarting: true }, 202);
-  });
+  })
+  .get("/connect", noCache, (c) => c.json(connectBackupStatus()))
+  .post("/connect", requireUserAccount, requireRecentAuth(), (c) => {
+    try {
+      return c.json(enableConnectBackup(c.var.user.id), 200);
+    } catch (error) {
+      return connectFailure(c, error);
+    }
+  })
+  .delete("/connect", async (c) => {
+    try {
+      return c.json(await disableConnectBackup(), 200);
+    } catch (error) {
+      return connectFailure(c, error);
+    }
+  })
+  .route("/connect/restore", connectRestore);

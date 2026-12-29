@@ -21,7 +21,9 @@ yt-dlp writes downloads to `/config/_staging` first. To use another disk, mount 
 
 Admins can download a backup in **Settings > System > Backup**. It holds settings, users, playlists, flows, listening history, and custom artwork. It also holds your integration passwords and API keys, so keep it private.
 
-To restore, choose the backup file in the same place. Aurral replaces all of its data with the backup and restarts, and everyone signs in again. The data it replaced stays in `/config/before-restore-<date>`. Aurral comes back on its own when the container has a restart policy such as `restart: unless-stopped`. Otherwise, start it again to finish the restore.
+To restore, choose **From a file** in the same place. Aurral replaces all of its data with the backup and restarts, and everyone signs in again. The data it replaced stays in `/config/before-restore-<date>`. Aurral comes back on its own when the container has a restart policy such as `restart: unless-stopped`. Otherwise, start it again to finish the restore.
+
+With [Aurral Connect](/using/connect/#nightly-backups), Aurral can also back itself up every night.
 
 A restore keeps the folder paths from the backup. On a new host, mount your media at the same paths, or update them in Settings.
 

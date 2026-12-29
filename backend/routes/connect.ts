@@ -4,7 +4,6 @@ import { requireAdmin, requireAuth, requireUserAccount } from "../middleware/gua
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { validate } from "../middleware/validate.ts";
 import {
-  ConnectServiceError,
   disableConnect,
   enableConnect,
   getConnectAccount,
@@ -12,6 +11,7 @@ import {
   reconnectConnect,
   updateConnect,
 } from "../services/connect/connectClient.ts";
+import { ConnectServiceError } from "../services/connect/connectStore.ts";
 
 const enableBody = v.object({
   slug: v.pipe(v.string(), v.trim(), v.minLength(3), v.maxLength(32)),

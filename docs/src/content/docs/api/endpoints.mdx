@@ -480,27 +480,33 @@ Spotify, ListenBrainz, and Last.fm list the playlists of an account:
 
 Every route in this section requires an administrator.
 
-| Method | Path                                         | Purpose                                                                        |
-| ------ | -------------------------------------------- | ------------------------------------------------------------------------------ |
-| `GET`  | `/api/settings`                              | Read settings                                                                  |
-| `POST` | `/api/settings`                              | Update settings                                                                |
-| `GET`  | `/api/settings/storage-health`               | Return the result of the last storage health check. It does not run the checks |
-| `POST` | `/api/settings/storage-health/check`         | Run the storage health check again                                             |
-| `GET`  | `/api/settings/tasks`                        | List scheduled maintenance tasks                                               |
-| `POST` | `/api/settings/tasks/clear-stale`            | Clear stale task runs                                                          |
-| `POST` | `/api/settings/slskd/test`                   | Test slskd                                                                     |
-| `POST` | `/api/settings/slskd/managed/api-key/rotate` | Rotate the API key for Desktop-managed slskd                                   |
-| `POST` | `/api/settings/prowlarr/test`                | Test Prowlarr                                                                  |
-| `GET`  | `/api/settings/prowlarr/indexers`            | List Prowlarr Usenet indexers                                                  |
-| `POST` | `/api/settings/nzbget/test`                  | Test NZBGet                                                                    |
-| `POST` | `/api/settings/sabnzbd/test`                 | Test SABnzbd                                                                   |
-| `POST` | `/api/settings/ytdlp/test`                   | Test yt-dlp                                                                    |
-| `GET`  | `/api/settings/download-clients`             | Read download client settings metadata                                         |
-| `POST` | `/api/settings/download-clients/:key/test`   | Test a download client                                                         |
-| `POST` | `/api/settings/webhook/test`                 | Test one webhook configuration                                                 |
-| `GET`  | `/api/settings/playlist-files`               | Read the playlist file folder                                                  |
-| `GET`  | `/api/backup`                                | Download a backup zip. Requires a password entered in the last 15 minutes      |
-| `POST` | `/api/backup/restore`                        | Restore a backup zip sent as the request body, then restart                    |
+| Method   | Path                                         | Purpose                                                                        |
+| -------- | -------------------------------------------- | ------------------------------------------------------------------------------ |
+| `GET`    | `/api/settings`                              | Read settings                                                                  |
+| `POST`   | `/api/settings`                              | Update settings                                                                |
+| `GET`    | `/api/settings/storage-health`               | Return the result of the last storage health check. It does not run the checks |
+| `POST`   | `/api/settings/storage-health/check`         | Run the storage health check again                                             |
+| `GET`    | `/api/settings/tasks`                        | List scheduled maintenance tasks                                               |
+| `POST`   | `/api/settings/tasks/clear-stale`            | Clear stale task runs                                                          |
+| `POST`   | `/api/settings/slskd/test`                   | Test slskd                                                                     |
+| `POST`   | `/api/settings/slskd/managed/api-key/rotate` | Rotate the API key for Desktop-managed slskd                                   |
+| `POST`   | `/api/settings/prowlarr/test`                | Test Prowlarr                                                                  |
+| `GET`    | `/api/settings/prowlarr/indexers`            | List Prowlarr Usenet indexers                                                  |
+| `POST`   | `/api/settings/nzbget/test`                  | Test NZBGet                                                                    |
+| `POST`   | `/api/settings/sabnzbd/test`                 | Test SABnzbd                                                                   |
+| `POST`   | `/api/settings/ytdlp/test`                   | Test yt-dlp                                                                    |
+| `GET`    | `/api/settings/download-clients`             | Read download client settings metadata                                         |
+| `POST`   | `/api/settings/download-clients/:key/test`   | Test a download client                                                         |
+| `POST`   | `/api/settings/webhook/test`                 | Test one webhook configuration                                                 |
+| `GET`    | `/api/settings/playlist-files`               | Read the playlist file folder                                                  |
+| `GET`    | `/api/backup`                                | Download a backup zip. Requires a password entered in the last 15 minutes      |
+| `POST`   | `/api/backup/restore`                        | Restore a backup zip sent as the request body, then restart                    |
+| `GET`    | `/api/backup/connect`                        | Read nightly backup status                                                     |
+| `POST`   | `/api/backup/connect`                        | Turn on nightly backups. Requires a recent sign-in                             |
+| `DELETE` | `/api/backup/connect`                        | Turn off nightly backups and delete the stored ones                            |
+| `POST`   | `/api/backup/connect/restore`                | Ask aurral.org for access to backups. Returns a code to approve                |
+| `GET`    | `/api/backup/connect/restore`                | Read the approval status and the available backups                             |
+| `POST`   | `/api/backup/connect/restore/apply`          | Restore the backup with this `id`, then restart                                |
 
 ## Logs
 
@@ -551,9 +557,12 @@ recording require a user's login session.
 These routes accept requests only until onboarding is complete. During initial
 setup, Aurral does not require a credential for these routes.
 
-| Method | Path                       | Purpose             |
-| ------ | -------------------------- | ------------------- |
-| `POST` | `/api/onboarding/complete` | Complete onboarding |
+| Method | Path                            | Purpose                                                         |
+| ------ | ------------------------------- | --------------------------------------------------------------- |
+| `POST` | `/api/onboarding/complete`      | Complete onboarding                                             |
+| `POST` | `/api/onboarding/restore`       | Ask aurral.org for access to backups. Returns a code to approve |
+| `GET`  | `/api/onboarding/restore`       | Read the approval status and the available backups              |
+| `POST` | `/api/onboarding/restore/apply` | Restore the backup with this `id`, then restart                 |
 
 ## Files and images
 

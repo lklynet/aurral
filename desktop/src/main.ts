@@ -75,7 +75,12 @@ const HUB_ORIGIN = process.env.AURRAL_HUB_ORIGIN ?? "https://aurral.org";
 const RELEASE_HIDDEN_AFTER_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 10_000;
 const SHUTDOWN_STALL_MS = 12_000;
-const LOCAL_REQUEST_PATHS = new Set(["/api/onboarding/complete", "/api/onboarding/hub-link"]);
+const LOCAL_REQUEST_PATHS = new Set([
+  "/api/onboarding/complete",
+  "/api/onboarding/hub-link",
+  "/api/onboarding/restore",
+  "/api/onboarding/restore/apply",
+]);
 const ALLOWED_PERMISSIONS = new Set([
   "clipboard-sanitized-write",
   "fullscreen",

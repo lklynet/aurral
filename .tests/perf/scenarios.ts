@@ -449,6 +449,7 @@ const pages: HttpScenario[] = [
     ],
   },
   { name: "friend library settings", requests: () => ["/api/friend-libraries"] },
+  { name: "nightly backup status", requests: () => ["/api/backup/connect"] },
   { name: "playlist file settings", requests: () => ["/api/settings/playlist-files"] },
   {
     name: "slskd key rotation outside Desktop",
