@@ -74,9 +74,6 @@ const firstTruthy = (...values: (string | null | undefined)[]) =>
 
 const orNull = <T>(value: T | null | undefined) => value ?? null;
 
-const finiteNumber = (value: number | null | undefined) =>
-  typeof value === "number" && Number.isFinite(value) ? { lufs: value } : undefined;
-
 export function buildQueueTrack(record: QueueTrackRecord) {
   const performer = resolveQueuePerformer(record);
   const artistMbids = record.trackArtistMbids?.length ? record.trackArtistMbids : undefined;
@@ -89,7 +86,7 @@ export function buildQueueTrack(record: QueueTrackRecord) {
     streamFormat: firstTruthy(record.streamFormat),
     quality: firstTruthy(record.quality?.quality?.name, record.quality?.audioFormat),
     durationMs: orNull(record.durationMs),
-    ...finiteNumber(record.lufs),
+    ...(record.lufs != null && { lufs: record.lufs }),
     artistMbid: performer.mbid,
     ...(artistMbids && { artistMbids }),
     albumMbid: firstTruthy(record.albumReleaseGroupMbid, record.albumMbid),
@@ -150,7 +147,7 @@ function buildQueueTrackFromLibraryEntry(
     streamFormat: firstTruthy(file.format),
     quality: orNull(file.quality),
     durationMs: orNull(file.durationMs),
-    lufs: orNull(file.lufs),
+    lufs: file.lufs,
     trackArtworkUrl: "artworkUrl" in track ? track.artworkUrl : null,
     albumCoverUrl: album.coverUrl,
   });
@@ -281,7 +278,7 @@ export function getArtistAppearsOnTracks({
           streamFormat: firstTruthy(file.format),
           quality: orNull(file.quality),
           durationMs: orNull(file.durationMs),
-          lufs: orNull(file.lufs),
+          lufs: file.lufs,
           trackArtworkUrl: customTrack
             ? buildCustomArtworkUrl("track", track.id, customTrack)
             : null,

@@ -4,7 +4,7 @@ import * as v from "valibot";
 import { UUID_REGEX } from "../../../../lib/uuid.ts";
 import { dbOps } from "../../../db/helpers/index.ts";
 import { cacheFor, noCache } from "../../../middleware/cacheHeaders.ts";
-import { imageSizes, preferredImage } from "../../../../lib/imageSizes.ts";
+import { sizedImage } from "../../../../lib/imageSizes.ts";
 import { requireStreamAuth } from "../../../middleware/guards.ts";
 import type { AppEnv } from "../../../middleware/requestUser.ts";
 import { validate } from "../../../middleware/validate.ts";
@@ -37,9 +37,6 @@ const coverQuery = v.object({
 });
 
 const coverImageQuery = v.object({ artist: queryText, title: queryText, w: queryText });
-
-const sizedCoverUrl = (url: string, width: number) =>
-  (width > 0 && imageSizes(url).find((size) => size.width >= width)?.url) || preferredImage(url);
 
 const editionQuery = v.object({ release: queryText });
 
@@ -227,7 +224,7 @@ export default new Hono<AppEnv>()
         return c.json({ error: "Cover not found" }, 404);
       }
       c.header("Cache-Control", "private, max-age=86400");
-      return c.redirect(sizedCoverUrl(cover.imageUrl, Number(w) || 0), 302);
+      return c.redirect(sizedImage(cover.imageUrl, Number(w) || 0), 302);
     },
   )
   .get("/release-group/:mbid/editions", async (c) => {

@@ -1,19 +1,20 @@
 import { trackAudioTransfer } from "./playbackActivity.ts";
+import { createWriteStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import type { Readable } from "node:stream";
+import { finished } from "node:stream/promises";
 import { parseFile } from "./musicMetadata.ts";
 import * as v from "valibot";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { asAppError } from "../../lib/errors.ts";
 import { sendAudioFile } from "./audioFileStream.ts";
+import { convertedAudioCache } from "./convertedAudioCache.ts";
 import { flacCopy } from "./flacCache.ts";
 import { logger } from "./logger.ts";
-import {
-  findCachedTranscode,
-  openTranscodeCacheWriter,
-  type TranscodeCacheWriter,
-} from "./transcodeCache.ts";
+
+const transcodes = convertedAudioCache("transcode-cache");
 
 const OUTPUT_FORMATS = {
   mp3: { codec: "libmp3lame", container: "mp3", contentType: "audio/mpeg", maxBitrate: 320 },
@@ -85,14 +86,21 @@ function buildFfmpegPlan(
   timeOffset: number,
 ) {
   const output = OUTPUT_FORMATS[format];
-  const effectiveBitrate = output.maxBitrate ? Math.min(maxBitRate || 192, output.maxBitrate) : 0;
+  const bitrate = output.maxBitrate ? Math.min(maxBitRate || 192, output.maxBitrate) : 0;
   const args = ["-hide_banner", "-loglevel", "error", "-nostdin"];
   if (timeOffset) args.push("-ss", String(timeOffset));
   args.push("-i", filePath, "-map", "0:a:0", "-vn", "-c:a", output.codec);
-  if (effectiveBitrate) args.push("-b:a", `${effectiveBitrate}k`);
+  if (bitrate) args.push("-b:a", `${bitrate}k`);
   args.push("-f", output.container, "pipe:1");
-  return { args, contentType: output.contentType, format, effectiveBitrate, offset: timeOffset };
+  return {
+    args,
+    contentType: output.contentType,
+    // A stream from partway in is a seek, not a copy worth keeping.
+    cacheSuffix: timeOffset ? null : `${bitrate}.${format}`,
+  };
 }
+
+type FfmpegPlan = ReturnType<typeof buildFfmpegPlan>;
 
 async function resolveInitialAudioDisposition(
   filePath: string,
@@ -136,77 +144,81 @@ export async function streamSubsonicAudio(
   if (plan === "missing") return false;
   trackAudioTransfer(res);
   if (plan === "raw") return sendAudioFile(req, res, filePath);
-  if (plan === "flac" || plan === "mp4") return serveFlacCopy(req, res, filePath, plan);
-  return serveLossyTranscode(req, res, filePath, plan);
-}
-
-async function serveFlacCopy(
-  req: IncomingMessage,
-  res: ServerResponse,
-  filePath: string,
-  plan: "flac" | "mp4",
-) {
-  const copy = await flacCopy(filePath, plan).catch((error: unknown) => error);
-  if (typeof copy !== "string") {
-    logger.warn("library", "Could not convert a track for playback", {
-      path: filePath,
-      format: plan,
-      error: asAppError(copy)?.message,
-    });
-    return sendTranscodeFailure(res, copy);
+  if (plan === "flac" || plan === "mp4") {
+    const copy = await flacCopy(filePath, plan).catch((error: unknown) => error);
+    if (typeof copy !== "string") {
+      logger.warn("library", "Could not convert a track for playback", {
+        path: filePath,
+        format: plan,
+        error: asAppError(copy)?.message,
+      });
+      return sendTranscodeFailure(res, copy);
+    }
+    return sendAudioFile(req, res, copy, filePath);
   }
-  return sendAudioFile(req, res, copy, filePath);
+  return streamLossy(req, res, filePath, plan);
 }
 
-async function serveLossyTranscode(
+async function streamLossy(
   req: IncomingMessage,
   res: ServerResponse,
   filePath: string,
-  plan: ReturnType<typeof buildFfmpegPlan>,
+  plan: FfmpegPlan,
 ) {
-  const cached =
-    plan.offset === 0
-      ? await findCachedTranscode(filePath, plan.format, plan.effectiveBitrate)
-      : null;
-  if (cached?.hit) return sendAudioFile(req, res, cached.target, filePath);
+  const copy = plan.cacheSuffix
+    ? await transcodes.find(filePath, plan.cacheSuffix).catch(() => null)
+    : null;
+  if (copy?.cached) return sendAudioFile(req, res, copy.target, filePath);
+  if (res.destroyed) return true;
   if (req.method === "HEAD") {
     res.writeHead(200, { "Content-Type": plan.contentType }).end();
     return true;
   }
-  const writer = cached ? await openTranscodeCacheWriter(cached.target) : null;
-  return streamTranscode(res, plan, writer);
+  return streamTranscode(res, plan, copy?.target);
 }
 
-async function streamTranscode(
-  res: ServerResponse,
-  plan: ReturnType<typeof buildFfmpegPlan>,
-  writer: TranscodeCacheWriter | null = null,
-) {
+/** Records the stream as it plays. Only one that played to its end is kept. */
+function keepTranscode(target: string, output: Readable, completed: Promise<boolean>) {
+  return transcodes
+    .add(target, async (partial) => {
+      const file = createWriteStream(partial);
+      const written = finished(file);
+      written.catch(() => {});
+      output.pipe(file);
+      if (!(await completed)) {
+        file.destroy();
+        throw new Error("The transcode stopped early");
+      }
+      await written;
+    })
+    .catch(() => {});
+}
+
+async function streamTranscode(res: ServerResponse, plan: FfmpegPlan, target?: string) {
   const child = spawn("ffmpeg", plan.args, { stdio: ["ignore", "pipe", "pipe"] });
   let spawnError: NodeJS.ErrnoException | undefined;
-  const state = { aborted: false };
   child.on("error", (error) => {
     spawnError = error;
   });
   const stop = () => {
-    state.aborted = true;
     child.stdout.destroy();
     if (child.exitCode == null && child.signalCode == null) child.kill("SIGTERM");
   };
   res.once("close", stop);
   child.stderr.resume();
   res.setHeader("Content-Type", plan.contentType);
-  if (writer) {
-    child.stdout.on("data", (chunk: Buffer) => writer.write(chunk));
-  }
+  const exited = new Promise<number | null>((resolve) => child.once("close", resolve));
+  const kept =
+    target &&
+    keepTranscode(
+      target,
+      child.stdout,
+      exited.then((code) => code === 0 && !res.destroyed),
+    );
   child.stdout.pipe(res, { end: false });
-  const code = await new Promise<number | null>((resolve) => child.once("close", resolve));
+  const code = await exited;
   res.off("close", stop);
-  if (code === 0 && !state.aborted) {
-    await writer?.commit();
-  } else {
-    await writer?.abort();
-  }
+  await kept;
   if (res.destroyed) return true;
   if (code === 0 && res.headersSent) {
     res.end();

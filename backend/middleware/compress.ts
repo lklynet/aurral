@@ -11,9 +11,10 @@ const compressDeflate = promisify(deflate);
 
 const MIN_COMPRESS_BYTES = 1024;
 const ZSTD_OPTIONS = { params: { [constants.ZSTD_c_compressionLevel]: 3 } };
+// Below 5, Brotli can come out larger than gzip on repetitive JSON.
 const BROTLI_OPTIONS = {
   params: {
-    [constants.BROTLI_PARAM_QUALITY]: 4,
+    [constants.BROTLI_PARAM_QUALITY]: 5,
     [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
   },
 };

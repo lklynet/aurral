@@ -5,13 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, test } from "vite-plus/test";
+import { resolveAurralDataDir } from "../../backend/config/data-dir.ts";
 import { flacCopy } from "../../backend/services/flacCache.ts";
 import { playbackSignal } from "../../backend/services/playbackActivity.ts";
 import { streamSubsonicAudio } from "../../backend/services/subsonicTranscodeService.ts";
-import {
-  findCachedTranscode,
-  openTranscodeCacheWriter,
-} from "../../backend/services/transcodeCache.ts";
 import { createMockHttpServer } from "../helpers/backendTestHarness.ts";
 import { writeFlacFixture } from "../helpers/flacFixture.ts";
 
@@ -152,47 +149,67 @@ test("the FLAC cache drops the least recently used copies past its limit", async
   assert.ok((await fs.stat(newer)).isFile());
 });
 
-test("lossy transcodes cache to disk and serve byte ranges on subsequent requests", async () => {
-  const filePath = await writeFlacFixture(path.join(dir, "cached-mp3.flac"), {}, { seconds: 2 });
-  const cacheDir = path.join(dir, "transcode-data");
-  const prevDataDir = process.env.AURRAL_DATA_DIR;
-  process.env.AURRAL_DATA_DIR = cacheDir;
+const transcodeCache = path.join(resolveAurralDataDir(), "transcode-cache");
+const keptTranscodes = () => fs.readdir(transcodeCache).catch(() => []);
+
+test("a transcode played to its end is kept, and seeks from the copy next time", async () => {
+  const filePath = await writeFlacFixture(path.join(dir, "kept.flac"), {}, { seconds: 2 });
   const server = await createMockHttpServer((req, res) =>
     streamSubsonicAudio(req, res, filePath, { format: "mp3", maxBitRate: 128 }),
   );
   try {
     const first = await fetch(server.url);
-    assert.equal(first.status, 200);
     assert.equal(first.headers.get("content-type"), "audio/mpeg");
     const bytes = Buffer.from(await first.arrayBuffer());
-    assert.ok(bytes.length > 512);
-
-    const entry = await findCachedTranscode(filePath, "mp3", 128);
-    assert.equal(entry?.hit, true);
 
     const range = await fetch(server.url, { headers: { Range: "bytes=100-299" } });
     assert.equal(range.status, 206);
-    assert.equal(range.headers.get("accept-ranges"), "bytes");
+    assert.equal(range.headers.get("content-type"), "audio/mpeg");
     assert.equal(range.headers.get("content-range"), `bytes 100-299/${bytes.length}`);
-    assert.ok(Buffer.from(await range.arrayBuffer()).equals(bytes.subarray(100, 300)));
+    assert.deepEqual(Buffer.from(await range.arrayBuffer()), bytes.subarray(100, 300));
+
+    // A replaced file is a new version, so its old copy isn't played.
+    await writeFlacFixture(filePath, {}, { seconds: 1 });
+    const replaced = await fetch(server.url, { headers: { Range: "bytes=100-299" } });
+    assert.equal(replaced.status, 200);
+    assert.ok((await replaced.arrayBuffer()).byteLength < bytes.length);
   } finally {
     await server.close();
-    if (prevDataDir === undefined) delete process.env.AURRAL_DATA_DIR;
-    else process.env.AURRAL_DATA_DIR = prevDataDir;
   }
 });
 
-test("aborted transcode cache writes clean up partial files without committing", async () => {
-  const filePath = await writeFlacFixture(path.join(dir, "aborted.flac"), {}, { seconds: 1 });
-  const cacheDir = path.join(dir, "transcode-abort");
-  const entry = await findCachedTranscode(filePath, "opus", 128, { cacheDir });
-  assert.ok(entry && !entry.hit);
-  const writer = await openTranscodeCacheWriter(entry.target);
-  assert.ok(writer);
-  writer.write(Buffer.from("partial-data"));
-  await writer.abort();
-  const after = await findCachedTranscode(filePath, "opus", 128, { cacheDir });
-  assert.equal(after?.hit, false);
-  const files = await fs.readdir(cacheDir);
-  assert.deepEqual(files, []);
+test("a transcode that fails, starts partway in, or loses its listener isn't kept", async () => {
+  const filePath = await writeFlacFixture(path.join(dir, "left.flac"), {}, { seconds: 600 });
+  const before = await keptTranscodes();
+  let timeOffset = 0;
+  let served: Promise<unknown> = Promise.resolve();
+  const server = await createMockHttpServer((req, res) => {
+    served = streamSubsonicAudio(req, res, filePath, {
+      format: "mp3",
+      maxBitRate: 320,
+      timeOffset,
+    });
+    return served;
+  });
+  try {
+    const leaving = new AbortController();
+    const response = await fetch(server.url, { signal: leaving.signal });
+    await response.body!.getReader().read();
+    leaving.abort();
+    await served;
+    assert.deepEqual(await keptTranscodes(), before);
+
+    timeOffset = 599;
+    await (await fetch(server.url)).arrayBuffer();
+    assert.deepEqual(await keptTranscodes(), before);
+
+    timeOffset = 0;
+    await fs.writeFile(filePath, "invalid audio");
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      assert.equal((await fetch(server.url)).status, 500);
+    }
+    assert.deepEqual(await keptTranscodes(), before);
+  } finally {
+    await server.close();
+  }
 });
