@@ -82,6 +82,10 @@ export function preferredImage(url: string) {
   return `${CAA_CDN_ORIGIN}${release.path}${suffix}${release.ext}`;
 }
 
+/** The smallest copy at least `width` wide, or the whole image. */
+export const sizedImage = (url: string, width: number) =>
+  (width > 0 && imageSizes(url).find((size) => size.width >= width)?.url) || preferredImage(url);
+
 export function originalImage(url: string) {
   const deezer = url.match(DEEZER);
   if (deezer && Number(deezer[2]) < DEEZER_MAX_WIDTH) {
