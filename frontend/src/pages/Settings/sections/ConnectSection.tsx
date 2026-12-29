@@ -1135,6 +1135,7 @@ export function ConnectSection() {
 
   const setStatus = (next: ConnectStatus) => {
     queryClient.setQueryData(queryKeys.connectStatus, next);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.connectBackup });
     void queryClient.invalidateQueries({ queryKey: queryKeys.connectAccount(user?.id) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.mySessions(user?.id) });
   };
