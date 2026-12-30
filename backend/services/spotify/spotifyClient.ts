@@ -5,7 +5,7 @@ import {
   spotifyPlaylistItemSchema,
   type SpotifyPlaylistItem,
 } from "../importLists/spotifyTracks.ts";
-import { SPOTIFY_API_BASE, SPOTIFY_RENEW_URI } from "./spotifyConfig.ts";
+import { SPOTIFY_API_BASE, spotifyRenewRequest } from "./spotifyConfig.ts";
 import { spotifyConnectionStore, type SpotifyConnection } from "./spotifyConnectionStore.ts";
 import createCache from "../apiClients/simpleCache.ts";
 import { runSharedInflight, type InflightRequests } from "../sharedInflight.ts";
@@ -79,7 +79,7 @@ interface FetchAllPagesOptions {
 
 const TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
 export const SPOTIFY_AUTH_REQUIRED_CODE = "SPOTIFY_AUTH_REQUIRED";
-export const SPOTIFY_RENEW_TIMEOUT_CODE = "SPOTIFY_RENEW_TIMEOUT";
+export const SPOTIFY_RENEW_UNAVAILABLE_CODE = "SPOTIFY_RENEW_UNAVAILABLE";
 const SPOTIFY_LIKED_SONGS_ID = "liked";
 const INVALID_GRANT = "invalid_grant";
 const playlistTrackCache = createCache<SpotifyPlaylistItem[]>(2 * 60, 200);
@@ -171,36 +171,43 @@ const SPOTIFY_TIMEOUT_MS = 15_000;
 const SPOTIFY_RENEW_TIMEOUT_MS = 120_000;
 const SPOTIFY_MAX_RETRY_AFTER_SECONDS = 30;
 
-const renewTimeoutError = () => {
+const renewUnavailableError = (statusCode: number) => {
   const error: SpotifyError = new Error(
-    "Spotify took too long to renew the connection. Try again later.",
+    statusCode === 504
+      ? "Spotify took too long to renew the connection. Try again later."
+      : "Spotify connections are unavailable right now. Your playlists keep their songs, and Aurral will try again later.",
   );
-  error.code = SPOTIFY_RENEW_TIMEOUT_CODE;
-  error.statusCode = 504;
+  error.code = SPOTIFY_RENEW_UNAVAILABLE_CODE;
+  error.statusCode = statusCode;
   return error;
 };
 
+async function renewFailure(response: Response) {
+  if (response.status >= 500) {
+    await response.body?.cancel();
+    return renewUnavailableError(response.status);
+  }
+  const body = await response.text().catch(() => "");
+  const error: SpotifyError = new Error(
+    body || `Spotify token refresh failed (${response.status})`,
+  );
+  error.statusCode = response.status;
+  if (response.status === 400 && /"error"\s*:\s*"invalid_grant"/.test(body)) {
+    error.code = INVALID_GRANT;
+  }
+  return error;
+}
+
 async function renewAccessToken(refreshToken: string, signal: AbortSignal) {
-  const url = new URL(SPOTIFY_RENEW_URI);
-  url.searchParams.set("refresh_token", refreshToken);
+  const { url, init } = spotifyRenewRequest(refreshToken);
   const timeout = AbortSignal.timeout(SPOTIFY_RENEW_TIMEOUT_MS);
   const response = await fetch(url, {
-    method: "GET",
+    ...init,
     signal: AbortSignal.any([signal, timeout]),
   }).catch((error: unknown) => {
-    throw timeout.aborted ? renewTimeoutError() : error;
+    throw timeout.aborted ? renewUnavailableError(504) : error;
   });
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    const error: SpotifyError = new Error(
-      body || `Spotify token refresh failed (${response.status})`,
-    );
-    error.statusCode = response.status;
-    if (response.status === 400 && /"error"\s*:\s*"invalid_grant"/.test(body)) {
-      error.code = INVALID_GRANT;
-    }
-    throw error;
-  }
+  if (!response.ok) throw await renewFailure(response);
   const payload = v.parse(spotifyTokenSchema, await response.json());
   const accessToken = String(payload.access_token || payload.accessToken || "").trim();
   const nextRefreshToken = String(

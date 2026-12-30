@@ -16,7 +16,7 @@ import {
 } from "../playlists/playlistTracks.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
-import { SPOTIFY_RENEW_TIMEOUT_CODE } from "../spotify/spotifyClient.ts";
+import { SPOTIFY_RENEW_UNAVAILABLE_CODE } from "../spotify/spotifyClient.ts";
 import {
   isDownloadOwnerProcess,
   requestDownloadOwner,
@@ -31,7 +31,7 @@ const HOUR_MS = 60 * 60 * 1000;
 
 // Every playlist on the connection would fail the same way, so the rest wait for the next run.
 const connectionUnavailable = (error: ReturnType<typeof asAppError>) =>
-  error?.statusCode === 401 || error?.code === SPOTIFY_RENEW_TIMEOUT_CODE;
+  error?.statusCode === 401 || error?.code === SPOTIFY_RENEW_UNAVAILABLE_CODE;
 
 function isImportSourceDue(importSource: ImportSource | null | undefined, now = Date.now()) {
   if (!importSource?.syncEnabled) return false;

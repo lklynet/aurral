@@ -96,7 +96,7 @@ const playlistPage = (externalId: string | null) => ({
   offset: 0,
 });
 
-const SPOTIFY_HOSTS = new Set(["api.spotify.com", "spotify.lidarr.audio"]);
+const SPOTIFY_HOSTS = new Set(["api.spotify.com", "data.aurral.org"]);
 
 const stubSpotify = (
   respond: (request: { url: string; token: string }) => Response | Promise<Response>,
@@ -298,8 +298,7 @@ test("a login renewal that times out holds back only that owner's playlists unti
   connectSpotify(8, "working-token");
   let relayAnswers = false;
   const requests = stubSpotify(({ url }) => {
-    if (!url.includes("spotify.lidarr.audio"))
-      return jsonResponse(playlistPage(playlistItemsId(url)));
+    if (!url.includes("/spotify/renew")) return jsonResponse(playlistPage(playlistItemsId(url)));
     if (relayAnswers) return jsonResponse({ access_token: "renewed", expires_in: 3600 });
     throw new DOMException("Timed out", "TimeoutError");
   });

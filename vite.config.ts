@@ -322,6 +322,7 @@ export default defineConfig({
           "backend/config/constants.ts",
           "backend/services/apiClients/musicbrainzHttp.ts",
           "backend/services/providers/metadataProvider.ts",
+          "backend/services/spotify/spotifyConfig.ts",
         ],
         rules: { "aurral/no-direct-metadata-url": "off" },
       },

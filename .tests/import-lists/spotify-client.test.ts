@@ -9,14 +9,21 @@ import {
   resetDatabase,
 } from "../helpers/backendTestHarness.ts";
 
-const [isolatedState, { db }, , { spotifyConnectionStore }, { spotifyClient }] =
-  await setupIsolatedBackend(
-    "spotify-client",
-    () => import("../../backend/config/db-sqlite.ts"),
-    () => import("../../backend/db/helpers/index.ts"),
-    () => import("../../backend/services/spotify/spotifyConnectionStore.ts"),
-    () => import("../../backend/services/spotify/spotifyClient.ts"),
-  );
+const [
+  isolatedState,
+  { db },
+  ,
+  { spotifyConnectionStore },
+  { spotifyClient },
+  { buildSpotifyOAuthUrl },
+] = await setupIsolatedBackend(
+  "spotify-client",
+  () => import("../../backend/config/db-sqlite.ts"),
+  () => import("../../backend/db/helpers/index.ts"),
+  () => import("../../backend/services/spotify/spotifyConnectionStore.ts"),
+  () => import("../../backend/services/spotify/spotifyClient.ts"),
+  () => import("../../backend/services/spotify/spotifyConfig.ts"),
+);
 
 const originalFetch = globalThis.fetch;
 
@@ -426,7 +433,7 @@ test("a slow login renewal is waited for, then gives up after two minutes", asyn
   });
   try {
     const failed = assert.rejects(spotifyClient.listPlaylists(7), {
-      code: "SPOTIFY_RENEW_TIMEOUT",
+      code: "SPOTIFY_RENEW_UNAVAILABLE",
     });
     await vi.advanceTimersByTimeAsync(120_000);
     await failed;
@@ -439,4 +446,46 @@ test("a slow login renewal is waited for, then gives up after two minutes", asyn
     timeout.mockRestore();
     vi.useRealTimers();
   }
+});
+
+test("sign-in and renewal go through Aurral, with the login kept out of the address", async () => {
+  const callback = "https://home.example/oauth.html";
+  assert.equal(
+    buildSpotifyOAuthUrl(callback),
+    `https://data.aurral.org/spotify/connect?callback=${encodeURIComponent(callback)}`,
+  );
+
+  const expire = () =>
+    spotifyConnectionStore.saveConnection(7, {
+      accessToken: "expired-access-token",
+      refreshToken: "valid-refresh-token",
+      expiresAt: Date.now() - 1000,
+    });
+  expire();
+  const renewals: { url: string; method?: string; body: unknown }[] = [];
+  let renewal = () => jsonResponse(200, { access_token: "renewed", expires_in: 3600 });
+  globalThis.fetch = async (input, init) => {
+    if (String(input).startsWith("https://api.spotify.com/")) {
+      return jsonResponse(200, { items: [], next: null });
+    }
+    renewals.push({ url: String(input), method: init?.method, body: init?.body });
+    return renewal();
+  };
+  await spotifyClient.listPlaylists(7);
+  assert.deepEqual(renewals, [
+    {
+      url: "https://data.aurral.org/spotify/renew",
+      method: "POST",
+      body: JSON.stringify({ refresh_token: "valid-refresh-token" }),
+    },
+  ]);
+
+  expire();
+  renewal = () => new Response("<html>Bad gateway</html>", { status: 503 });
+  await assert.rejects(spotifyClient.listPlaylists(7), (error: Error) => {
+    assert.equal(asAppError(error)?.code, "SPOTIFY_RENEW_UNAVAILABLE");
+    assert.match(error.message, /unavailable right now/);
+    return true;
+  });
+  assert.equal(spotifyConnectionStore.getConnection(7)!.refreshToken, "valid-refresh-token");
 });
