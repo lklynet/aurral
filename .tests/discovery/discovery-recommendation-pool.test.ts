@@ -120,6 +120,49 @@ test("repeated refreshes build the pool to the 500 cap", () => {
   assert.ok(newestRemaining > 0);
 });
 
+test("a refreshed artist keeps its discovery date and uses only current taste evidence", () => {
+  const identity = "721e433a-92ba-4f29-b998-58aed8a5ae54";
+  const firstDiscoveredAt = "2026-06-10T00:00:00.000Z";
+  const runStartedAt = "2026-06-18T00:00:00.000Z";
+  const [artist] = createDiscoveryArtistBatcher().makeBatch(1, 200, "artist");
+  const candidate = { ...requireFixture(artist), id: identity, name: "Candidate" };
+  const existing = {
+    ...candidate,
+    firstDiscoveredAt,
+    score: 400,
+    scoreTotal: 400,
+    scoreSimilarity: 378,
+    sourceArtists: ["Old favorite"],
+    supportingSeeds: [{ artistName: "Old favorite", weight: 4 }],
+  };
+  const refreshed = {
+    ...candidate,
+    score: 110,
+    scoreTotal: 110,
+    scoreSimilarity: 70,
+    sourceArtists: ["Current favorite"],
+    supportingSeeds: [{ artistName: "Current favorite", weight: 1 }],
+  };
+  const [result] = mergeRetainedRecommendationPool({
+    existingRecommendations: [existing],
+    freshRecommendations: [refreshed],
+    runStartedAt,
+  });
+  assert.equal(result?.firstDiscoveredAt, firstDiscoveredAt);
+  assert.equal(result?.lastRecommendedAt, runStartedAt);
+  const [unretained] = mergeRetainedRecommendationPool({
+    freshRecommendations: [refreshed],
+    runStartedAt,
+  });
+  assert.equal(result?.scoreTotal, requireFixture(unretained).scoreTotal);
+  assert.equal(result?.scoreSimilarity, 70);
+  assert.deepEqual(result?.sourceArtists, ["Current favorite"]);
+  assert.deepEqual(
+    result?.supportingSeeds.map((seed) => seed.artistName),
+    ["Current favorite"],
+  );
+});
+
 test("rotation drops lowest retained artists when fresh batch arrives", () => {
   artists.reset();
   const weakRetained = artists.makeBatch(POOL_LIMIT, 40, "weak");
