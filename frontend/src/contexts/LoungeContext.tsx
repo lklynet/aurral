@@ -17,6 +17,7 @@ import {
   type LoungeSnapshot,
   type LoungeSummary,
 } from "../../../lib/lounge.ts";
+import { writeHostedLoungeId } from "../utils/hostedLounge.ts";
 import { useAuth } from "./AuthContext.tsx";
 import {
   AudioQueueActionsContext,
@@ -57,14 +58,6 @@ type LoungeContextValue = {
 
 const EMPTY_LOUNGES: LoungeSummary[] = [];
 const EMPTY_ADDED_BY: ReadonlyMap<string, LoungeAddedBy> = new Map();
-const HOSTED_LOUNGE_KEY = "aurral:lounge-host-id";
-
-const writeHostedLoungeId = (id: string | null) => {
-  try {
-    if (id) window.sessionStorage.setItem(HOSTED_LOUNGE_KEY, id);
-    else window.sessionStorage.removeItem(HOSTED_LOUNGE_KEY);
-  } catch {}
-};
 
 function isStaleSnapshot(current: LoungeSnapshot, next: LoungeSnapshot) {
   if (current.id !== next.id) return false;

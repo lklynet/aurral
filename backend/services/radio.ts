@@ -41,7 +41,7 @@ export type MixCandidate = {
 
 export type RadioFill = "none" | "genre" | "fallback";
 
-type RadioOptions = {
+export type RadioOptions = {
   userId: number | null;
   user?: RequestUser;
   seed: RadioSeed;
@@ -51,6 +51,8 @@ type RadioOptions = {
   now?: number;
   similarArtists?: (artist: RadioArtistRef) => Promise<SimilarArtist[]>;
   fill?: RadioFill;
+  /** Leaves the station short rather than filling it with songs that barely fit. */
+  onlyFitting?: boolean;
   genres?: string[];
   pad?: boolean;
   artistCap?: number;
@@ -71,7 +73,7 @@ type Candidate = {
 
 type CatalogCandidate = Candidate & { title: string; artistMbid: string | null };
 
-const DEFAULT_LIMIT = 25;
+export const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 100;
 const MAX_SIMILAR_SEEDS = 3;
 const SIMILAR_LIMIT = 50;
@@ -110,7 +112,7 @@ export function withDiscoverLinks(
   ];
 }
 
-async function withinBudget<T>(work: Promise<T>, fallback: T) {
+export async function withinBudget<T>(work: Promise<T>, fallback: T) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<T>((resolve) => {
     timer = setTimeout(() => resolve(fallback), SIMILAR_TIMEOUT_MS);
@@ -1069,6 +1071,7 @@ function buildRadioCandidatePool(params: {
   excluded: Set<number>;
   blocked: Set<number>;
   fill: NonNullable<RadioOptions["fill"]>;
+  onlyFitting: boolean;
   userId: number | null | undefined;
   size: number;
   random: () => number;
@@ -1081,6 +1084,7 @@ function buildRadioCandidatePool(params: {
     excluded,
     blocked,
     fill,
+    onlyFitting,
     userId,
     size,
     random,
@@ -1110,7 +1114,7 @@ function buildRadioCandidatePool(params: {
       )
     : [];
   const pool = [...fromSimilar, ...fromGenre];
-  if (fill === "fallback" && pool.length < size * 2) {
+  if (fill === "fallback" && !onlyFitting && pool.length < size * 2) {
     appendFallbackRadioTracks({
       pool,
       scores,
@@ -1193,6 +1197,7 @@ function normalizeRadioOptions(options: RadioOptions) {
     now: options.now ?? Date.now(),
     similarArtists: options.similarArtists ?? withDiscoverLinks(options.userId),
     fill: options.fill ?? "fallback",
+    onlyFitting: options.onlyFitting ?? false,
     genres: options.genres,
     pad: options.pad ?? true,
     artistCap: options.artistCap,
@@ -1212,6 +1217,7 @@ export async function radioPicks(options: RadioOptions) {
     now,
     similarArtists,
     fill,
+    onlyFitting,
     genres,
     pad,
     artistCap,
@@ -1243,6 +1249,7 @@ export async function radioPicks(options: RadioOptions) {
     excluded,
     blocked,
     fill,
+    onlyFitting,
     userId,
     size,
     random,

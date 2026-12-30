@@ -2,12 +2,11 @@ import { audioContentType } from "./audioFileStream.ts";
 import createCache from "./apiClients/simpleCache.ts";
 import { pauseYoutube, youtubeLimited } from "./apiClients/youtubeLimit.ts";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
+import { fetchAudioRange } from "./ytdlpFast.ts";
+import { clearAudioLinks, linkExpiresAt, type DirectAudio } from "./ytdlpProcess.ts";
 import {
-  isDownloadOwnerProcess,
-  requestDownloadOwner,
-} from "./downloadJobs/downloadOwnerClient.ts";
-import { fetchAudioRange, type ExtractedDirectAudio } from "./ytdlpFast.ts";
-import {
+  deniedVideos,
+  firstFound,
   resolvePreviewHere,
   resolvePreviewUrlHere,
   type FastYtdlpPrepareTrack,
@@ -21,7 +20,7 @@ type Resolution = {
   purpose: "hover" | "preview";
   promise: ReturnType<typeof resolvePreviewHere>;
 };
-const resolutions = createCache<Resolution>(300, 64);
+const resolutions = createCache<Resolution>(300, 256);
 const blocks = createCache<Uint8Array<ArrayBuffer>>(300, 32);
 type Transfer = {
   controller: AbortController;
@@ -30,27 +29,40 @@ type Transfer = {
 };
 const pending = new Map<string, Transfer>();
 
+export function clearPreviews() {
+  clearAudioLinks();
+  resolutions.flushAll();
+  blocks.flushAll();
+}
+
 function resolve(
   track: FastYtdlpPrepareTrack,
   purpose: Resolution["purpose"],
-  expired?: ExtractedDirectAudio,
+  expired?: DirectAudio,
 ) {
-  const key = JSON.stringify(track);
+  const key = JSON.stringify([track, deniedVideos(track)]);
   const cached = expired ? undefined : resolutions.get(key);
   if (cached && (purpose === "hover" || cached.purpose === "preview")) return cached.promise;
   const id = expired?.info.id ?? undefined;
-  const lookup = () =>
-    isDownloadOwnerProcess()
-      ? resolvePreviewHere(track, id, purpose)
-      : requestDownloadOwner("resolvePreview", [track, id, purpose]);
-  const work = cached ? cached.promise.then((audio) => audio ?? lookup()) : lookup();
+  const lookup = () => resolvePreviewHere(track, id, purpose);
+  const work = cached ? firstFound([cached.promise, lookup()]) : lookup();
+  return remember(key, purpose, work);
+}
+
+// A link is good for hours, and a refused one is replaced as soon as YouTube says so.
+function remember(key: string, purpose: Resolution["purpose"], work: Resolution["promise"]) {
   const promise = work
     .catch(() => null)
     .then((audio) => {
-      if (!audio && resolutions.get(key)?.promise === promise) resolutions.delete(key);
+      if (resolutions.get(key)?.promise !== promise) return audio;
+      if (audio) {
+        entry.purpose = "preview";
+        resolutions.set(key, entry, (linkExpiresAt(audio.url) - Date.now()) / 1000);
+      } else resolutions.delete(key);
       return audio;
     });
-  resolutions.set(key, { purpose, promise });
+  const entry = { purpose, promise };
+  resolutions.set(key, entry);
   return promise;
 }
 
@@ -111,35 +123,24 @@ function clearTrackLength(data: Buffer) {
   data.fill(0, mdhd.start + offset, mdhd.start + offset + length);
 }
 
-type ResolveExpired = (expired: ExtractedDirectAudio) => Promise<ExtractedDirectAudio | null>;
+type ResolveExpired = (expired: DirectAudio) => Promise<DirectAudio | null>;
 
-function resolveUrl(videoUrl: string, expired?: ExtractedDirectAudio) {
+function resolveUrl(videoUrl: string, expired?: DirectAudio) {
   const key = `url:${videoUrl}`;
   const cached = expired ? undefined : resolutions.get(key);
   if (cached) return cached.promise;
   const id = expired?.info.id ?? undefined;
-  const lookup = () =>
-    isDownloadOwnerProcess()
-      ? resolvePreviewUrlHere(videoUrl, id)
-      : requestDownloadOwner("resolvePreviewUrl", [videoUrl, id]);
-  const promise = lookup()
-    .catch(() => null)
-    .then((audio) => {
-      if (!audio && resolutions.get(key)?.promise === promise) resolutions.delete(key);
-      return audio;
-    });
-  resolutions.set(key, { purpose: "preview", promise });
-  return promise;
+  return remember(key, "preview", resolvePreviewUrlHere(videoUrl, id));
 }
 
 async function downloadBlock(
   refreshExpired: ResolveExpired,
-  audio: ExtractedDirectAudio,
+  audio: DirectAudio,
   offset: number,
   signal: AbortSignal,
 ) {
   const data = Buffer.alloc(Math.min(offset === 0 ? HEAD : BLOCK, audio.filesize - offset));
-  const load = (source: ExtractedDirectAudio) =>
+  const load = (source: DirectAudio) =>
     fetchAudioRange(source, offset, data, signal, fetchPreviewRange);
   try {
     await load(audio);
@@ -163,7 +164,7 @@ async function downloadBlock(
 
 async function getBlock(
   refreshExpired: ResolveExpired,
-  audio: ExtractedDirectAudio,
+  audio: DirectAudio,
   offset: number,
   signal: AbortSignal,
 ) {
@@ -186,11 +187,7 @@ async function getBlock(
         return data;
       })
       .catch((error) => {
-        if (error instanceof Error && error.message.includes("HTTP Error 429")) {
-          pauseYoutube();
-          if (!isDownloadOwnerProcess())
-            void requestDownloadOwner("pauseYoutube", []).catch(() => undefined);
-        }
+        if (error instanceof Error && error.message.includes("HTTP Error 429")) pauseYoutube();
         throw error;
       })
       .finally(() => {
@@ -221,6 +218,7 @@ export async function previewStream(
   request: Request,
   prepare?: "resolve" | "buffer",
 ) {
+  if (request.signal.aborted) return null;
   if (!getDownloadClient("ytdlp").isEnabled() || youtubeLimited()) return null;
   const audio = await resolve(track, prepare === "resolve" ? "hover" : "preview");
   if (
@@ -257,7 +255,7 @@ export async function previewYoutubeUrlStream(videoUrl: string, request: Request
 
 async function streamAudio(
   refreshExpired: ResolveExpired,
-  audio: ExtractedDirectAudio,
+  audio: DirectAudio,
   request: Request,
   contentType: string,
 ) {

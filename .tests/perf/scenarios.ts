@@ -651,6 +651,17 @@ const pages: HttpScenario[] = [
     json: { trackIds: ["perf:track:1"] },
   },
   {
+    name: "song radio with new songs",
+    method: "POST",
+    random: true,
+    requests: () => ["/api/library/radio"],
+    json: { trackIds: ["perf:track:1"], newSongs: true },
+    check: (body) => {
+      if (!isRecord(body) || !Array.isArray(body.newSongs) || body.newSongs.length !== 5)
+        throw new Error("Radio answered without new songs");
+    },
+  },
+  {
     name: "playlist radio",
     method: "POST",
     random: true,

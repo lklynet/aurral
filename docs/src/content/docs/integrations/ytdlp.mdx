@@ -15,6 +15,12 @@ With yt-dlp enabled, the player can stream a full song before you save it. Downl
 
 Lingering over a preview row or a collection’s main playback button for 350 ms lets your server look up the song on YouTube without fetching audio. For a collection, it only looks up the first playable track, and only if that track needs a preview. After five seconds of listening, it buffers the first 64 KiB of the next song if that song needs a preview. It only looks one track ahead. Audio stays in a small, temporary memory cache. Previews and downloads share YouTube’s rate limits and any cookies you configure.
 
+## Starting quickly
+
+Aurral keeps yt-dlp running while it’s enabled, so songs start without waiting for it to load. It uses about 60 MB of memory and only contacts YouTube when you play, look up or download a song. It restarts after an update, and stops when you turn off yt-dlp. If your copy of yt-dlp can’t stay running, Aurral starts it for each song instead.
+
+Aurral remembers which video each song uses for 180 days, so playing or downloading it again skips the search. It searches again if YouTube removes the video. For new songs, it first checks video IDs from AurralBrainz, which come from MusicBrainz and ListenBrainz, and uses one only if its title, artist and length match. Your server never sends the videos it finds to AurralBrainz.
+
 ## Setup
 
 1. Open **Settings > Downloads > yt-dlp** (**Enable yt-dlp** is on by default).

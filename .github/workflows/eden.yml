@@ -28,6 +28,8 @@ on:
       - "backend/services/nzbget*.ts"
       - "backend/services/sabnzbd*.ts"
       - "backend/services/ytdlp*.ts"
+      - "backend/services/youtubeMatches.ts"
+      - "backend/assets/yt-dlp/**"
       - "hub/src/**"
       - ".github/workflows/eden.yml"
   schedule:

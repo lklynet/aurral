@@ -1,4 +1,4 @@
-import { clipUrl } from "./previewPlayback.ts";
+import { clipUrl, isFullSong } from "./previewPlayback.ts";
 import { REPEAT_MODES, type ConnectRepeatMode } from "../../../lib/playerConnect.ts";
 import { playlistSourceIdentity, type BrowseProvider } from "../../../lib/browsePlaylists.ts";
 import { browsePlaylistPath, playlistPath } from "../navigation/playlistPaths.ts";
@@ -246,6 +246,18 @@ export const normalizeStreamQueueTrack = ({
     artwork: resolveAuthenticatedApiAssetUrl(artworkUrl),
     recordHistory: true,
   });
+
+/** Mixes the songs in evenly, so 5 in a list of 20 come after every fourth. */
+export function spreadThrough<T>(tracks: T[], songs: T[]) {
+  const total = tracks.length + songs.length;
+  const rest = [...tracks];
+  const mixed: T[] = [];
+  for (const [index, song] of songs.entries()) {
+    const position = Math.floor(((index + 1) * total) / songs.length) - 1;
+    mixed.push(...rest.splice(0, position - mixed.length), song);
+  }
+  return [...mixed, ...rest];
+}
 
 export type PlaylistOrigin = { provider: BrowseProvider; id: string };
 
@@ -876,6 +888,16 @@ function reduceRemoveEntry(
   return arrange(state, state.queue.filter(keep), playbackEntries(state).filter(keep));
 }
 
+const MISSING_PREVIEWS = 2;
+// Radio skips new songs that can't play, but stops when YouTube plays none at all.
+export const MISSING_FULL_SONGS = 6;
+
+const missingLimit = (track: QueueEntry | undefined) =>
+  track && isFullSong(track) ? MISSING_FULL_SONGS : MISSING_PREVIEWS;
+
+export const skipsQuietly = (track: QueueEntry, { missingStreak }: QueueState) =>
+  isFullSong(track) && missingStreak + 1 < MISSING_FULL_SONGS;
+
 function reduceRemoveMissing(
   state: QueueState,
   action: Extract<QueueAction, { type: "REMOVE_MISSING" }>,
@@ -897,7 +919,9 @@ function reduceRemoveMissing(
   return playAt(
     arrange(state, state.queue.filter(keep), playback),
     nextIndex,
-    action.autoplay && (!wraps || state.repeatMode === "all") && missingStreak < 2,
+    action.autoplay &&
+      (!wraps || state.repeatMode === "all") &&
+      missingStreak < missingLimit(current),
     missingStreak,
   );
 }

@@ -1,3 +1,4 @@
+import { youtubeLimitedUntil } from "./apiClients/youtubeLimit.ts";
 import { playbackActivity, playbackSignal } from "./playbackActivity.ts";
 import { fork, type ChildProcess, type ForkOptions } from "node:child_process";
 import v8 from "node:v8";
@@ -211,6 +212,7 @@ export function createBackgroundProcessSupervisor({
           ...process.env,
           AURRAL_BACKGROUND_WORKER_GROUP: group,
           AURRAL_PLAYBACK_ACTIVE: playbackSignal().aborted ? "1" : "0",
+          AURRAL_YOUTUBE_LIMITED_UNTIL: String(youtubeLimitedUntil()),
         },
         stdio: ["inherit", "inherit", "inherit", "ipc"],
         execArgv: workerExecArgv(group),

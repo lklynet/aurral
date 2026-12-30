@@ -8,8 +8,12 @@ import { bridgeSongs, songBridge } from "../../../services/songBridge.ts";
 import { shuffle } from "../../../../lib/shuffle.ts";
 import { canAccessCollections } from "../../../../lib/permissions.ts";
 import { canAccessPlaylistType } from "../../../services/downloadJobs/jobAccess.ts";
-import { playlistLibraryTrackIds } from "../../../services/playlists/playlistFileTracks.ts";
+import {
+  playlistLibraryTrackIds,
+  playlistSongs,
+} from "../../../services/playlists/playlistFileTracks.ts";
 import { buildRadio } from "../../../services/radio.ts";
+import { radioWithNewSongs } from "../../../services/radioNewSongs.ts";
 import { toQueueTracks } from "../../../services/queueTracks.ts";
 
 const trackId = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
@@ -41,6 +45,8 @@ const radioInput = v.object({
   ),
   exclude: v.optional(v.pipe(v.array(v.string()), v.maxLength(2000))),
   limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100))),
+  newSongs: v.optional(v.boolean(), false),
+  heard: v.optional(v.pipe(v.array(v.pipe(v.string(), v.uuid())), v.maxLength(500))),
 });
 
 // Older players may still have the retired feature cached.
@@ -61,7 +67,7 @@ export default new Hono<AppEnv>()
     c.json({ tracks: songBridge(c.var.user.id, c.req.valid("json")) }, 200),
   )
   .post("/radio", requireAuth, noCache, validate("json", radioInput), async (c) => {
-    const { playlistId, exclude = [], limit, ...seed } = c.req.valid("json");
+    const { playlistId, exclude = [], limit, newSongs, heard, ...seed } = c.req.valid("json");
     if (playlistId) {
       if (!canAccessCollections(c.var.user) || !canAccessPlaylistType(c.var.user, playlistId))
         return c.json({ error: "Playlist not found" }, 404);
@@ -70,6 +76,10 @@ export default new Hono<AppEnv>()
       seed.trackIds = shuffle(trackIds).slice(0, MAX_SEEDS);
     }
     const userId = c.var.user.id > 0 ? c.var.user.id : null;
-    const trackIds = await buildRadio({ userId, user: c.var.user, seed, exclude, limit });
-    return c.json({ tracks: toQueueTracks(trackIds) }, 200);
+    const options = { userId, user: c.var.user, seed, exclude, limit };
+    if (newSongs) {
+      const avoid = playlistId ? playlistSongs(playlistId) : [];
+      return c.json(await radioWithNewSongs({ ...options, heard, avoid }), 200);
+    }
+    return c.json({ tracks: toQueueTracks(await buildRadio(options)), newSongs: [] }, 200);
   });

@@ -39,7 +39,10 @@ function readRetryUntil(error: unknown): number | undefined {
 
 export function createMediaWorkerRelay(
   requestMedia: SupervisorRequest,
-  { now = Date.now }: { now?: () => number } = {},
+  {
+    now = Date.now,
+    runYtdlp = () => Promise.reject(new Error("yt-dlp is not running here")),
+  }: { now?: () => number; runYtdlp?: (method: string, args: unknown[]) => Promise<unknown> } = {},
 ) {
   const playlistCache = new Map<
     string,
@@ -135,10 +138,13 @@ export function createMediaWorkerRelay(
   ) {
     const timeoutMs = Math.min(30 * 60 * 1000, Number(message.timeoutMs) || 30000);
     const args = message.args ?? [];
-    const targetRequest = message.method.startsWith("media:")
-      ? request(message.method, args, { timeoutMs })
-      : requestDownloadOwner(message.method, args, { timeoutMs });
-    return targetRequest
+    const send = () => {
+      if (message.method.startsWith("ytdlp:")) return runYtdlp(message.method, args);
+      return message.method.startsWith("media:")
+        ? request(message.method, args, { timeoutMs })
+        : requestDownloadOwner(message.method, args, { timeoutMs });
+    };
+    return send()
       .then((result) => {
         if (child.connected) {
           child.send({

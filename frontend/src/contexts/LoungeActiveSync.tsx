@@ -14,18 +14,11 @@ import { buildAuthenticatedApiUrl, resolveAuthenticatedApiAssetUrl } from "../ut
 import { readApiError } from "../utils/api/errors.ts";
 import { isAutoplayEntry, type QueueTrackInput } from "../utils/audioQueue.ts";
 import { claimLoungeHost, queueEntryToLoungeInput } from "../utils/loungeActions.ts";
+import { readHostedLoungeId } from "../utils/hostedLounge.ts";
+import { isFullSong } from "../utils/previewPlayback.ts";
 import type { LoungeRole } from "./LoungeContext.tsx";
 
-const HOSTED_LOUNGE_KEY = "aurral:lounge-host-id";
 const HOST_RETRY_DELAYS_MS = [1000, 2000, 4000];
-
-const readHostedLoungeId = () => {
-  try {
-    return window.sessionStorage.getItem(HOSTED_LOUNGE_KEY);
-  } catch {
-    return null;
-  }
-};
 
 function loungeTrackToQueueInput(track: LoungeTrack, loungeId: string): QueueTrackInput | null {
   let id: string;
@@ -327,6 +320,18 @@ export default function LoungeActiveSync({
         : "",
     [audio.upcoming, hostSyncReady],
   );
+
+  // Listeners stream from the host's Library, so they would hear nothing during a new song.
+  useEffect(() => {
+    if (!hostSyncReady) return;
+    const next = audio.upcoming.filter(({ track }) => {
+      if (isFullSong(track)) audio.removeFromQueue(track.entryId);
+      return !isFullSong(track);
+    });
+    const playing = audio.isPlaying || audio.isStarting;
+    if (playing && next.length > 0 && audio.currentTrack && isFullSong(audio.currentTrack))
+      audio.playNext();
+  }, [audio, hostSyncReady]);
 
   useEffect(() => {
     if (hostSyncReady) pushHostState(false);

@@ -128,6 +128,11 @@ export async function collectPlaylistFileTracks(entityId: string) {
   return tracks;
 }
 
+/** Every song in a playlist or flow, downloaded or not. */
+export const playlistSongs = (entityId: string) =>
+  flowPlaylistConfig.getStaticPlaylist(entityId)?.tracks ??
+  playlistJobEntries({ id: entityId }).map(({ job }) => job);
+
 /** The Library tracks a playlist or flow plays, in its order. */
 export function playlistLibraryTrackIds(entityId: string) {
   const staticPlaylist = flowPlaylistConfig.getStaticPlaylist(entityId);

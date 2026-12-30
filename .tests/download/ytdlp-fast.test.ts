@@ -2,7 +2,6 @@ import { afterAll, afterEach, test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { parseFile } from "music-metadata";
@@ -11,16 +10,15 @@ import {
   prefetchYoutubeWebVideoSearch,
   youtubeWebVideoSearch,
 } from "../../backend/services/apiClients/youtube.ts";
+import { onYoutubePaused } from "../../backend/services/apiClients/youtubeLimit.ts";
+import { downloadAudioFast, toYoutubeSourceMetadata } from "../../backend/services/ytdlpFast.ts";
 import {
-  clearPrefetchedYtdlpExtractions,
-  downloadAudioFast,
-  isPythonZipapp,
-  prefetchYtdlpExtract,
+  canKeepYtdlpRunning,
+  extractAudio,
+  keepYtdlpRunning,
   resolveExecutablePath,
-  shutdownYtdlpWorkers,
-  toYoutubeSourceMetadata,
-  warmUpYtdlpFast,
-} from "../../backend/services/ytdlpFast.ts";
+  stopYtdlpProcesses,
+} from "../../backend/services/ytdlpProcess.ts";
 
 const tempDir = await mkdtemp(path.join(os.tmpdir(), "aurral-ytdlp-fast-"));
 const hasPython3 = Boolean(resolveExecutablePath("python3"));
@@ -47,84 +45,89 @@ if (hasFfmpeg) {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  shutdownYtdlpWorkers();
-  clearPrefetchedYtdlpExtractions();
+  stopYtdlpProcesses();
   clearPrefetchedYoutubeWebVideoSearches();
 });
 
 afterAll(async () => {
-  shutdownYtdlpWorkers();
+  stopYtdlpProcesses();
   await rm(tempDir, { recursive: true, force: true });
 });
 
-function writeZipapp(zipPath: string, moduleCode: string) {
-  execFileSync("python3", [
-    "-c",
-    [
-      "import io, sys, zipfile",
-      "buf = io.BytesIO()",
-      "with zipfile.ZipFile(buf, 'w') as zf:",
-      "    zf.writestr('yt_dlp/__init__.py', sys.argv[2])",
-      "with open(sys.argv[1], 'wb') as f:",
-      "    f.write(b'#!/usr/bin/env python3\\n' + buf.getvalue())",
-    ].join("\n"),
-    zipPath,
-    moduleCode,
-  ]);
-}
+const setupOf = (binary: string, cookiesPath = "") => ({ binary, cookiesPath });
+const songUrl = (id: string) => `https://music.youtube.com/watch?v=${id}`;
+const audioOf = (binary: string, id: string, refresh = false) =>
+  extractAudio(setupOf(binary), songUrl(id), { refresh, allowInTest: true });
 
-function createFakeZipapp(zipPath: string, pidLogPath: string, primeLogPath?: string) {
-  const moduleCode = [
-    "import os, shutil, time",
-    "from http.cookiejar import MozillaCookieJar",
-    "class _Req:",
-    "    def __init__(self, url, headers=None, extensions=None):",
-    "        self.url = url",
-    "class _Resp:",
-    '    def read(self): return b\'<html>"visitorData":"CgtPrime123"</html>\'',
-    "    def close(self): pass",
-    "class networking:",
-    "    Request = _Req",
-    "class YoutubeDL:",
-    "    def __init__(self, params=None):",
-    "        self.params = dict(params or {})",
-    "        self.cookiejar = MozillaCookieJar()",
-    "    def urlopen(self, req):",
-    ...(primeLogPath
-      ? [
-          `        with open(${JSON.stringify(primeLogPath)}, 'a') as f:`,
-          "            f.write(req.url + '\\n')",
-        ]
-      : []),
-    "        return _Resp()",
-    "    def get_info_extractor(self, name):",
-    "        return None",
-    "    def extract_info(self, url, download=False):",
-    `        with open(${JSON.stringify(pidLogPath)}, 'a') as f:`,
-    "            f.write(str(os.getpid()) + '\\n')",
-    "        if 'fail-403' in url:",
-    "            raise RuntimeError('HTTP Error 403: Forbidden')",
-    "        if 'fail-429' in url:",
-    "            raise RuntimeError('HTTP Error 429: Too Many Requests')",
-    "        if 'hang-abort' in url:",
-    "            time.sleep(30)",
-    "        vid = url.split('v=')[-1].split('&')[0]",
-    "        return {",
-    "            'id': vid,",
-    "            'ext': 'm4a',",
-    "            'title': 'Hey Jude - Remastered 2015' if 'music.' in url else 'Radiohead - Creep (Official Audio)',",
-    "            'track': 'Hey Jude - Remastered 2015' if 'music.' in url else None,",
-    "            'artist': 'The Beatles' if 'music.' in url else None,",
-    "            'album': '1 (Remastered)' if 'music.' in url else None,",
-    "            'uploader': 'Music Channel',",
-    "        }",
-    "    def prepare_filename(self, info):",
-    "        tmpl = self.params['outtmpl']['default']",
-    "        return tmpl.replace('%(id)s', info['id']).replace('%(ext)s', info['ext'])",
-    "    def process_ie_result(self, info, download=True):",
-    `        shutil.copyfile(${JSON.stringify(sampleAudio)}, self.prepare_filename(info))`,
-  ].join("\n");
-  writeZipapp(zipPath, moduleCode);
+// Stands in for yt-dlp: it loads the real plugin and answers with songs made from their IDs.
+async function fakeYtdlp(name: string, audio: { url: string; size: number }) {
+  const binary = path.join(tempDir, name);
+  const log = `${binary}.log`;
+  await writeFile(
+    binary,
+    `#!/usr/bin/env python3
+import importlib.util, json, os, re, sys, time, types
+LOG = ${JSON.stringify(log)}
+def note(*parts):
+    with open(LOG, "a") as f:
+        f.write(" ".join(str(part) for part in parts) + "\\n")
+class InfoExtractor:
+    def _match_id(self, url):
+        return re.match(self._VALID_URL, url).group("id")
+    def playlist_result(self, entries, id):
+        return {"entries": entries}
+class Request:
+    def __init__(self, url, headers=None, extensions=None):
+        self.url = url
+class Page:
+    def read(self):
+        return b'"visitorData":"visitor"'
+    def close(self):
+        pass
+class Downloader:
+    refuse = False
+    def __init__(self):
+        self.params = {"extractor_args": {}, "cookiefile": None}
+        self.cookiejar = set()
+    def urlopen(self, request):
+        note("session", request.url)
+        self.refuse = False
+        return Page()
+    def extract_info(self, url, download):
+        id = url.split("v=")[1]
+        note("song", id, os.getpid())
+        if self.refuse or id == "refused":
+            raise Exception("Sign in to confirm you're not a bot")
+        if id == "stale":
+            self.refuse = True
+        if id == "limited":
+            raise Exception("HTTP Error 429: Too Many Requests")
+        if id.startswith("slow"):
+            time.sleep(1)
+        return {"id": id, "ext": "m4a", "title": "Get Lucky", "track": "Get Lucky",
+                "artists": ["Daft Punk"], "album": "Random Access Memories", "protocol": "https",
+                "url": ${JSON.stringify(audio.url)}, "filesize": ${audio.size}, "http_headers": {}}
+for name in ("yt_dlp", "yt_dlp.extractor", "yt_dlp.extractor.common", "yt_dlp.networking"):
+    sys.modules[name] = types.ModuleType(name)
+sys.modules["yt_dlp.extractor.common"].InfoExtractor = InfoExtractor
+sys.modules["yt_dlp.networking"].Request = Request
+folder = sys.argv[sys.argv.index("--plugin-dirs") + 1]
+spec = importlib.util.spec_from_file_location(
+    "plugin", os.path.join(folder, "aurral", "yt_dlp_plugins", "extractor", "aurral.py"))
+plugin = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(plugin)
+if "--cookies" in sys.argv:
+    note("cookies", open(sys.argv[sys.argv.index("--cookies") + 1]).read())
+extractor = plugin.AurralIE()
+extractor._downloader = Downloader()
+extractor._real_extract(sys.argv[-1])
+note("exit")
+`,
+  );
+  await chmod(binary, 0o755);
+  const read = async () =>
+    (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean);
+  return { binary, read };
 }
 
 test("toYoutubeSourceMetadata preserves YouTube Music metadata and leaves video titles raw", () => {
@@ -165,270 +168,235 @@ test("toYoutubeSourceMetadata preserves YouTube Music metadata and leaves video 
   );
 });
 
+const withPython = { skip: process.platform === "win32" || !hasPython3 };
+const withTools = { skip: withPython.skip || !hasFfmpeg };
+
 test(
-  "persistent Python yt-dlp worker self-primes once, reuses one process, remuxes without throwaway tags, and handles errors",
-  { skip: process.platform === "win32" || !hasPython3 || !hasFfmpeg },
+  "one yt-dlp keeps running, reuses links and its session, and exits by itself",
+  withPython,
   async () => {
-    const zipPath = path.join(tempDir, "fake-yt-dlp");
-    const pidLog = path.join(tempDir, "worker-pids.txt");
-    const primeLog = path.join(tempDir, "worker-primes.txt");
-    createFakeZipapp(zipPath, pidLog, primeLog);
-    await chmod(zipPath, 0o755);
-
-    const nodeScript = path.join(tempDir, "node-yt-dlp");
-    await writeFile(nodeScript, `#!${process.execPath}\nconsole.log('ok');\n`);
-    await chmod(nodeScript, 0o755);
-
-    assert.equal(isPythonZipapp(zipPath).zipapp, true);
-    assert.equal(isPythonZipapp(nodeScript).zipapp, false);
-
-    // Non-zipapp binaries skip the fast path and fall through to standard CLI.
-    const dirNonZip = path.join(tempDir, "dl-nonzip");
-    await mkdir(dirNonZip, { recursive: true });
-    assert.equal(
-      await downloadAudioFast({
-        binary: nodeScript,
-        url: "https://music.youtube.com/watch?v=nonzip11111",
-        directory: dirNonZip,
-        isSong: true,
-        timeoutMs: 15_000,
-        allowInTest: true,
-      }),
-      null,
+    const expires = Math.floor(Date.now() / 1000) + 6 * 3600;
+    const { binary, read } = await fakeYtdlp("keeps-running", {
+      url: `https://audio.googlevideo.com/song?expire=${expires}`,
+      size: 1234,
+    });
+    keepYtdlpRunning(setupOf(binary), { allowInTest: true });
+    const first = await audioOf(binary, "one");
+    assert.equal(first?.info.track, "Get Lucky");
+    assert.equal(first?.filesize, 1234);
+    await audioOf(binary, "one");
+    await Promise.all([audioOf(binary, "two"), audioOf(binary, "two")]);
+    const songs = (await read()).filter((line) => line.startsWith("song"));
+    assert.deepEqual(
+      songs.map((line) => line.split(" ")[1]),
+      ["one", "two"],
     );
+    assert.equal(new Set(songs.map((line) => line.split(" ")[2])).size, 1);
 
-    const dir1 = path.join(tempDir, "dl1");
-    const dir2 = path.join(tempDir, "dl2");
-    await mkdir(dir1, { recursive: true });
-    await mkdir(dir2, { recursive: true });
+    vi.spyOn(Date, "now").mockReturnValue((expires - 20 * 60) * 1000);
+    await audioOf(binary, "one");
+    assert.equal((await read()).filter((line) => line.startsWith("song one")).length, 1);
+    vi.spyOn(Date, "now").mockReturnValue((expires - 5 * 60) * 1000);
+    await audioOf(binary, "one");
+    assert.equal((await read()).filter((line) => line.startsWith("song one")).length, 2);
+    assert.equal((await read()).filter((line) => line.startsWith("session")).length, 1);
 
-    const out1 = await downloadAudioFast({
-      binary: zipPath,
-      url: "https://music.youtube.com/watch?v=song1111111",
-      directory: dir1,
-      isSong: true,
-      timeoutMs: 15_000,
+    stopYtdlpProcesses();
+    await vi.waitFor(async () => assert.equal((await read()).at(-1), "exit"));
+  },
+);
+
+test("a refused session is replaced once and its song still plays", withPython, async () => {
+  const { binary, read } = await fakeYtdlp("refused", {
+    url: "https://audio.googlevideo.com/song",
+    size: 1234,
+  });
+  assert.ok(await audioOf(binary, "stale"));
+  assert.ok(await audioOf(binary, "after"));
+  assert.equal((await read()).filter((line) => line.startsWith("session")).length, 2);
+  assert.equal(await audioOf(binary, "refused"), null);
+  assert.equal((await read()).filter((line) => line.startsWith("song refused")).length, 2);
+});
+
+test("a busy yt-dlp gets help, and a limit stops them all", withPython, async () => {
+  const { binary, read } = await fakeYtdlp("busy", {
+    url: "https://audio.googlevideo.com/song",
+    size: 1234,
+  });
+  const told = vi.fn();
+  onYoutubePaused(told);
+  const [slow, other] = await Promise.all([audioOf(binary, "slow"), audioOf(binary, "other")]);
+  assert.ok(slow && other);
+  const pids = (await read()).filter((line) => line.startsWith("song")).map((l) => l.split(" ")[2]);
+  assert.equal(new Set(pids).size, 2);
+  const hourAgo = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 60 * 60_000);
+  await assert.rejects(audioOf(binary, "limited"), /429/);
+  assert.equal(told.mock.calls.length, 1);
+  assert.equal(await audioOf(binary, "another"), null);
+  hourAgo.mockRestore();
+  assert.ok(await audioOf(binary, "another"));
+  onYoutubePaused(() => {});
+});
+
+test("stopping yt-dlp starts no other for the songs still waiting", withPython, async () => {
+  const { binary, read } = await fakeYtdlp("stopping", {
+    url: "https://audio.googlevideo.com/song",
+    size: 1234,
+  });
+  const songs = Array.from({ length: 4 }, (_, index) =>
+    extractAudio(setupOf(binary), `https://youtu.be/${index}?v=slow${index}`, {
       allowInTest: true,
-    });
-    assert.ok(out1);
-    assert.deepEqual(out1.sourceMetadata, {
-      title: "Hey Jude - Remastered 2015",
-      artists: ["The Beatles"],
-      album: "1 (Remastered)",
-      videoTitle: "Hey Jude - Remastered 2015",
-      channel: "Music Channel",
-    });
-    const parsed1 = await parseFile(out1.path);
-    assert.equal(parsed1.common.title, undefined);
-    assert.deepEqual(await readdir(dir1), ["song1111111.m4a"]);
+    }),
+  );
+  await vi.waitFor(async () => assert.equal((await read()).length, 6));
+  stopYtdlpProcesses();
+  assert.deepEqual(await Promise.all(songs), [null, null, null, null]);
+  await vi.waitFor(
+    async () => assert.equal((await read()).filter((line) => line === "exit").length, 3),
+    { timeout: 5000 },
+  );
+  assert.equal((await read()).filter((line) => line.startsWith("song")).length, 3);
+});
 
-    const out2 = await downloadAudioFast({
-      binary: zipPath,
-      url: "https://www.youtube.com/watch?v=video222222",
-      directory: dir2,
-      isSong: false,
-      timeoutMs: 15_000,
-      allowInTest: true,
-    });
-    assert.ok(out2);
-    assert.deepEqual(out2.sourceMetadata, {
-      title: "Radiohead - Creep (Official Audio)",
-      artists: [],
-      album: null,
-      videoTitle: "Radiohead - Creep (Official Audio)",
-      channel: "Music Channel",
-    });
+test("a waiting song gives up after a limit or a new setup", withPython, async () => {
+  const audio = { url: "https://audio.googlevideo.com/song", size: 1234 };
+  const old = await fakeYtdlp("old-setup", audio);
+  const next = await fakeYtdlp("new-setup", audio);
+  const songs = async ({ read }: typeof old) =>
+    (await read()).flatMap((line) => (line.startsWith("song") ? [line.split(" ")[1]] : []));
+  assert.ok(await audioOf(old.binary, "one"));
+  const earlier = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 30 * 60_000);
+  const [, behind] = await Promise.allSettled([
+    audioOf(old.binary, "limited"),
+    audioOf(old.binary, "behind"),
+  ]);
+  earlier.mockRestore();
+  assert.deepEqual(behind, { status: "fulfilled", value: null });
+  assert.deepEqual(await songs(old), ["one", "limited"]);
 
-    const pids = (await readFile(pidLog, "utf8")).trim().split("\n");
-    assert.equal(pids.length, 2);
-    assert.equal(new Set(pids).size, 1);
-    const primes = (await readFile(primeLog, "utf8")).trim().split("\n");
-    assert.deepEqual(primes, ["https://www.youtube.com/"]);
+  const results = Promise.all([audioOf(old.binary, "slow"), audioOf(old.binary, "behind")]);
+  assert.ok(await audioOf(next.binary, "one"));
+  const [playing, waiting] = await results;
+  assert.ok(playing);
+  assert.equal(waiting, null);
+  assert.ok(await audioOf(next.binary, "two"));
+  await vi.waitFor(async () => assert.equal((await old.read()).at(-1), "exit"));
+  assert.deepEqual(await songs(old), ["one", "limited", "slow"]);
+});
 
-    const dir403 = path.join(tempDir, "dl403");
-    await mkdir(dir403, { recursive: true });
-    const fallbackResult = await downloadAudioFast({
-      binary: zipPath,
-      url: "https://www.youtube.com/watch?v=fail-403",
-      directory: dir403,
-      isSong: false,
-      timeoutMs: 15_000,
-      allowInTest: true,
+test("a download cancelled before it starts asks for no audio", async () => {
+  const getAudio = vi.fn(() => Promise.reject(new Error("late")));
+  const options = { url: songUrl("one"), directory: tempDir, isSong: true, timeoutMs: 1000 };
+  const signal = AbortSignal.abort(new Error("cancelled"));
+  await assert.rejects(downloadAudioFast({ getAudio, signal, ...options }), /cancelled/);
+  assert.equal(getAudio.mock.calls.length, 0);
+});
+
+test(
+  "signed-in yt-dlp reads a private copy of the cookies that is gone once it runs",
+  withPython,
+  async () => {
+    const { binary, read } = await fakeYtdlp("cookies", {
+      url: "https://audio.googlevideo.com/song",
+      size: 1234,
     });
-    assert.equal(fallbackResult, null);
-    assert.deepEqual(await readdir(dir403), []);
-
-    // A 403 retires the stale-session worker so the next run spawns and primes fresh.
-    const dirAfter403 = path.join(tempDir, "dl-after-403");
-    await mkdir(dirAfter403, { recursive: true });
-    const recovered = await downloadAudioFast({
-      binary: zipPath,
-      url: "https://music.youtube.com/watch?v=song3333333",
-      directory: dirAfter403,
-      isSong: true,
-      timeoutMs: 15_000,
-      allowInTest: true,
-    });
-    assert.ok(recovered);
-    const primesAfter403 = (await readFile(primeLog, "utf8")).trim().split("\n");
-    assert.equal(primesAfter403.length, 2);
-
-    const dir429 = path.join(tempDir, "dl429");
-    await mkdir(dir429, { recursive: true });
-    await assert.rejects(
-      downloadAudioFast({
-        binary: zipPath,
-        url: "https://www.youtube.com/watch?v=fail-429",
-        directory: dir429,
-        isSong: false,
-        timeoutMs: 15_000,
-        allowInTest: true,
-      }),
-      /HTTP Error 429/,
+    const cookiesPath = path.join(tempDir, "cookies.txt");
+    await writeFile(cookiesPath, "secret");
+    const copies = async () =>
+      (await readdir(os.tmpdir())).filter((name) => name.startsWith("aurral-ytdlp-cookies-"));
+    const before = await copies();
+    assert.ok(
+      await extractAudio(setupOf(binary, cookiesPath), songUrl("one"), { allowInTest: true }),
     );
-
-    const dirAbort = path.join(tempDir, "dlAbort");
-    await mkdir(dirAbort, { recursive: true });
-    const controller = new AbortController();
-    const pending = downloadAudioFast({
-      binary: zipPath,
-      url: "https://www.youtube.com/watch?v=hang-abort",
-      directory: dirAbort,
-      isSong: false,
-      signal: controller.signal,
-      timeoutMs: 15_000,
-      allowInTest: true,
-    });
-    setTimeout(() => controller.abort(new Error("user cancelled")), 100);
-    await assert.rejects(pending, /user cancelled/);
+    assert.deepEqual(
+      (await read()).filter((line) => !line.startsWith("song")),
+      ["cookies secret"],
+    );
+    assert.deepEqual(await copies(), before);
   },
 );
 
 test(
-  "parallel Range download uses prefetched extraction without re-running Python extract and falls back on Range error",
-  { skip: process.platform === "win32" || !hasPython3 || !hasFfmpeg },
+  "a yt-dlp that cannot load the plugin is left to start once per song",
+  withPython,
+  async () => {
+    const binary = path.join(tempDir, "no-plugins");
+    await writeFile(binary, "#!/bin/sh\necho 'no such option: --plugin-dirs' >&2\nexit 2\n");
+    await chmod(binary, 0o755);
+    assert.equal(canKeepYtdlpRunning(setupOf(binary), { allowInTest: true }), true);
+    assert.equal(await audioOf(binary, "one"), null);
+    assert.equal(canKeepYtdlpRunning(setupOf(binary), { allowInTest: true }), false);
+  },
+);
+
+test(
+  "a song downloads in ranges, asks for a new link once, and leaves the rest to yt-dlp",
+  withTools,
   async () => {
     const longAudio = path.join(tempDir, "long.m4a");
     execFileSync("ffmpeg", [
-      "-v",
-      "error",
-      "-stream_loop",
-      "39",
-      "-i",
-      sampleAudio,
-      "-c",
-      "copy",
-      longAudio,
+      ...["-v", "error", "-stream_loop", "39", "-i", sampleAudio, "-c", "copy", longAudio],
     ]);
-    const rawAudio = await readFile(longAudio);
-    assert.ok(rawAudio.length > 1_000_000);
-    let failRange = false;
-    const seenRanges: string[] = [];
-    const server = http.createServer((req, res) => {
-      const range = String(req.headers.range || "");
-      seenRanges.push(range);
-
-      const match = /^bytes=(\d+)-(\d+)$/.exec(range);
-      if (!match) {
-        res.statusCode = 400;
-        res.end();
-        return;
-      }
-      const start = Number(match[1]);
-      const end = Number(match[2]);
-      res.statusCode = 206;
-      res.setHeader("content-length", String(end - start + 1));
-      const offset = failRange && start > 0 ? 0 : start;
-      res.setHeader("Content-Range", `bytes ${offset}-${offset + end - start}/${rawAudio.length}`);
-      res.end(rawAudio.subarray(offset, offset + end - start + 1));
+    const audio = await readFile(longAudio);
+    assert.ok(audio.length > 1_000_000);
+    const ranges: string[] = [];
+    let respond: (url: string) => number = () => 206;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const status = respond(String(input));
+      if (status !== 206) return new Response(null, { status });
+      const range = new Headers(init?.headers).get("range") ?? "";
+      ranges.push(range);
+      const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(range) ?? [];
+      return new Response(new Uint8Array(audio.subarray(Number(start), Number(end) + 1)), {
+        status,
+        headers: { "Content-Range": `bytes ${start}-${end}/${audio.length}` },
+      });
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
-    const address = server.address();
-    const port = typeof address === "object" && address ? address.port : 0;
-    const audioUrl = `http://127.0.0.1:${port}/audio.m4a`;
-
-    try {
-      const zipPath = path.join(tempDir, "range-yt-dlp");
-      const extractLog = path.join(tempDir, "range-extracts.txt");
-      const moduleCode = [
-        "import os, shutil",
-        "from http.cookiejar import MozillaCookieJar",
-        "class YoutubeDL:",
-        "    def __init__(self, params=None):",
-        "        self.params = dict(params or {})",
-        "        self.cookiejar = MozillaCookieJar()",
-        "    def get_info_extractor(self, name):",
-        "        return None",
-        "    def extract_info(self, url, download=False):",
-        `        with open(${JSON.stringify(extractLog)}, 'a') as f:`,
-        "            f.write(str(os.getpid()) + '\\n')",
-        "        return {",
-        "            'id': 'rng11111111',",
-        "            'ext': 'm4a',",
-        "            'title': 'Get Lucky',",
-        "            'track': 'Get Lucky',",
-        "            'artist': 'Daft Punk',",
-        "            'album': 'Random Access Memories',",
-        `            'url': ${JSON.stringify(audioUrl)},`,
-        "            'protocol': 'http',",
-        `            'filesize': ${rawAudio.length},`,
-        "            'http_headers': {'X-Test': '1'},",
-        "        }",
-        "    def prepare_filename(self, info):",
-        "        tmpl = self.params['outtmpl']['default']",
-        "        return tmpl.replace('%(id)s', info['id']).replace('%(ext)s', info['ext'])",
-        "    def process_ie_result(self, info, download=True):",
-        `        shutil.copyfile(${JSON.stringify(sampleAudio)}, self.prepare_filename(info))`,
-      ].join("\n");
-      writeZipapp(zipPath, moduleCode);
-      await chmod(zipPath, 0o755);
-
-      warmUpYtdlpFast(zipPath, { allowInTest: true });
-      const prefetched = await prefetchYtdlpExtract(
-        zipPath,
-        "https://music.youtube.com/watch?v=rng11111111",
-        { allowInTest: true },
-      );
-      assert.ok(prefetched);
-
-      const dir1 = path.join(tempDir, "dl-range-1");
-      await mkdir(dir1, { recursive: true });
-      const out1 = await downloadAudioFast({
-        binary: zipPath,
-        url: "https://www.youtube.com/watch?v=rng11111111",
-        directory: dir1,
+    const asked: boolean[] = [];
+    const download = async (name: string, signal?: AbortSignal) => {
+      const directory = path.join(tempDir, name);
+      await mkdir(directory);
+      const saved = await downloadAudioFast({
+        getAudio: async ({ refresh = false } = {}) => {
+          asked.push(refresh);
+          return {
+            url: refresh ? "https://new.test/a" : "https://old.test/a",
+            filesize: audio.length,
+            httpHeaders: {},
+            info: { id: "rng11111111", ext: "m4a", track: "Get Lucky", artists: ["Daft Punk"] },
+          };
+        },
+        url: songUrl("rng11111111"),
+        directory,
         isSong: true,
+        signal,
         timeoutMs: 15_000,
-        allowInTest: true,
       });
-      assert.ok(out1);
-      assert.equal(seenRanges.length, 4);
-      assert.match(seenRanges[0] ?? "", /^bytes=0-/);
-      const extractsAfterPrefetch = (await readFile(extractLog, "utf8")).trim().split("\n");
-      assert.equal(extractsAfterPrefetch.length, 1);
-      const parsed1 = await parseFile(out1.path);
-      assert.ok((parsed1.format.duration ?? 0) > 75);
-      assert.equal(out1.sourceMetadata.title, "Get Lucky");
-      assert.deepEqual(out1.sourceMetadata.artists, ["Daft Punk"]);
+      return { saved, files: await readdir(directory) };
+    };
 
-      failRange = true;
-      const dir2 = path.join(tempDir, "dl-range-fallback");
-      await mkdir(dir2, { recursive: true });
-      const out2 = await downloadAudioFast({
-        binary: zipPath,
-        url: "https://music.youtube.com/watch?v=rng11111111",
-        directory: dir2,
-        isSong: true,
-        timeoutMs: 15_000,
-        allowInTest: true,
-      });
-      assert.ok(out2);
-      const parsed2 = await parseFile(out2.path);
-      assert.ok((parsed2.format.duration ?? 0) < 3);
-      assert.equal(out2.sourceMetadata.title, "Get Lucky");
-    } finally {
-      server.close();
-    }
+    const { saved, files } = await download("ranges");
+    assert.deepEqual(files, ["rng11111111.m4a"]);
+    assert.equal(ranges.length, 4);
+    assert.equal(saved?.sourceMetadata.title, "Get Lucky");
+    const parsed = await parseFile(saved.path);
+    assert.ok((parsed.format.duration ?? 0) > 75);
+    assert.equal(parsed.common.title, undefined);
+    assert.deepEqual(asked.splice(0), [false]);
+
+    respond = (url) => (url.includes("old") ? 403 : 206);
+    assert.ok((await download("refused-link")).saved);
+    assert.deepEqual(asked.splice(0), [false, true]);
+
+    respond = () => 500;
+    assert.deepEqual(await download("broken"), { saved: null, files: [] });
+
+    respond = () => 429;
+    await assert.rejects(download("limited"), /429/);
+    await assert.rejects(
+      download("stopped", AbortSignal.abort(new Error("cancelled"))),
+      /cancelled/,
+    );
   },
 );
 

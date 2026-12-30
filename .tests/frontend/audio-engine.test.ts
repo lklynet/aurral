@@ -806,7 +806,7 @@ test("switching to AirPlay during analysis keeps playback on the selected output
 });
 
 test("full previews count at the listening threshold and clip fallback never counts", () => {
-  for (const mode of ["full", "fallback", "interrupted", "clip"]) {
+  for (const mode of ["full", "song", "fallback", "interrupted", "clip"]) {
     const { engine, nodes } = setup();
     const played = vi.fn();
     const started = vi.fn();
@@ -814,7 +814,8 @@ test("full previews count at the listening threshold and clip fallback never cou
     engine.load({
       src: "/clip",
       isPreview: true,
-      fullPreviewSrc: mode === "clip" ? undefined : "/full",
+      fullPreviewSrc: mode === "clip" || mode === "song" ? undefined : "/full",
+      fullSong: mode === "song",
       onStart: started,
       onPlayed: played,
       onLoadError: error,
@@ -839,10 +840,24 @@ test("full previews count at the listening threshold and clip fallback never cou
     for (const position of [0, 89, 91, 100]) {
       node.currentTime = position;
       node.dispatchEvent(new Event("timeupdate"));
-      assert.equal(played.mock.calls.length, mode === "full" && position >= 90 ? 1 : 0);
+      assert.equal(
+        played.mock.calls.length,
+        (mode === "full" || mode === "song") && position >= 90 ? 1 : 0,
+      );
     }
     node.dispatchEvent(new Event("error"));
     assert.equal(error.mock.calls.length, 1);
+  }
+});
+
+test("a song that fails says whether the listener wanted it to play", () => {
+  for (const wanted of [true, false]) {
+    const { engine, nodes } = setup();
+    const failed = vi.fn();
+    engine.load({ src: "/restored", autoplay: false, onLoadError: failed });
+    if (wanted) engine.play();
+    nodes[0]!.dispatchEvent(new Event("error"));
+    assert.deepEqual(failed.mock.calls, [[null, wanted]]);
   }
 });
 

@@ -27,6 +27,9 @@ import {
   trackEnded,
   withOrigin,
   withoutSmartShuffle,
+  spreadThrough,
+  skipsQuietly,
+  MISSING_FULL_SONGS,
 } from "../utils/audioQueue";
 import type {
   ArtworkTarget,
@@ -69,7 +72,14 @@ import { useWebSocketChannel } from "../hooks/useWebSocket";
 import { playEventsClient } from "../utils/api/clients/playEvents.ts";
 import { libraryRadioClient } from "../utils/api/clients/libraryRadio.ts";
 import { libraryTracksClient } from "../utils/api/clients/libraryTracks.ts";
-import { fullPreviewUrl, preparePreview, previewClips } from "../utils/previewPlayback.ts";
+import {
+  fullPreviewUrl,
+  isFullSong,
+  preparePreview,
+  previewClips,
+} from "../utils/previewPlayback.ts";
+import { readHostedLoungeId } from "../utils/hostedLounge.ts";
+import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { createAudioEngine, flacFallback } from "../utils/audioEngine";
 import {
@@ -226,14 +236,30 @@ const fetchRemoteQueue = () =>
 
 type RemoteQueue = NonNullable<Awaited<ReturnType<typeof fetchRemoteQueue>>>;
 
-async function fetchRadio(seed: RadioSeed, queue: QueueEntry[] = []) {
+async function fetchRadio(
+  seed: RadioSeed,
+  { queue = [], newSongs, failed }: { queue?: QueueEntry[]; newSongs: boolean; failed: string[] },
+) {
   const exclude = queue
     .flatMap((entry) => (entry.libraryTrackId == null ? [] : [String(entry.libraryTrackId)]))
     .slice(-RADIO_EXCLUDE_LIMIT);
-  const { tracks } = await parseResponse(
-    libraryRadioClient.radio.$post({ json: { ...seed, exclude } }),
+  const heard = queue
+    .flatMap(({ isPreview, trackMbid }) =>
+      isPreview && trackMbid && UUID_REGEX.test(trackMbid) ? [trackMbid] : [],
+    )
+    .concat(failed)
+    .slice(-RADIO_EXCLUDE_LIMIT);
+  const station = await parseResponse(
+    libraryRadioClient.radio.$post({
+      json: { ...seed, exclude, ...(newSongs && { newSongs, heard }) },
+    }),
   );
-  return tracks.map(normalizeStreamQueueTrack);
+  return spreadThrough(
+    station.tracks.map(normalizeStreamQueueTrack),
+    newSongs
+      ? station.newSongs.map((song) => normalizeStreamQueueTrack({ ...song, isPreview: true }))
+      : [],
+  );
 }
 
 async function fetchLibraryQueue(
@@ -637,6 +663,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const autoplayRef = useRef(autoplayEnabled);
   const refillRef = useRef<{ entryId: string; queue: QueueEntry[] } | null>(null);
   const radioRequestRef = useRef(0);
+  const failedSongsRef = useRef({ ids: [] as string[], inARow: 0 });
   const libraryRequestRef = useRef(0);
   const libraryExhaustedRef = useRef(false);
 
@@ -669,6 +696,32 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     (s: QueueState, playbackIndex: number, options?: LoadTrackOptions) => void
   >(() => {});
 
+  // Every new song failing means YouTube is the problem, so the station stays in the Library.
+  const noteFullSong = useCallback(
+    (track: QueueEntry, playable: boolean) => {
+      if (!isFullSong(track)) return;
+      const { ids, inARow } = failedSongsRef.current;
+      failedSongsRef.current = {
+        ids: playable || !track.trackMbid ? ids : [...ids, track.trackMbid],
+        inARow: playable ? 0 : inARow + 1,
+      };
+      if (failedSongsRef.current.inARow < MISSING_FULL_SONGS) return;
+      for (const upcoming of getUpcomingTracks(stateRef.current)) {
+        if (isFullSong(upcoming.track))
+          dispatch({ type: "REMOVE_ENTRY", entryId: upcoming.track.entryId });
+      }
+    },
+    [dispatch],
+  );
+
+  const wantsNewSongs = useCallback(
+    () =>
+      hasFeature("radioNewSongs") &&
+      !readHostedLoungeId() &&
+      failedSongsRef.current.inARow < MISSING_FULL_SONGS,
+    [hasFeature],
+  );
+
   const consumeResumePosition = useCallback((entryId: string) => {
     const resumeAt = resumeAtRef.current;
     if (resumeAt?.entryId === entryId) return resumeAt.position;
@@ -694,10 +747,11 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         duration: (track.durationMs ?? 0) / 1000,
         canTranscode: hasFeature("streamTranscoding"),
         isPreview: track.isPreview,
+        fullSong: isFullSong(track),
         fullPreviewSrc: fullPreviews ? fullPreviewUrl(track) : undefined,
         autoplay,
         startAt,
-        onLoadError: async (error) => {
+        onLoadError: async (error, askedToPlay) => {
           loadedSignatureRef.current = null;
           // The saved stream may have moved. Wait for the fresh one before giving up on the song.
           const pending = pendingResolveRef.current;
@@ -711,7 +765,9 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
           if (trackAt(cur, cur.currentIndex)?.entryId !== track.entryId) return;
           if (missing) {
             resumeAtRef.current = null;
-            dispatch({ type: "REMOVE_MISSING", entryId: track.entryId, autoplay });
+            noteFullSong(track, false);
+            dispatch({ type: "REMOVE_MISSING", entryId: track.entryId, autoplay: askedToPlay });
+            if (skipsQuietly(track, cur)) return;
             showInfo(
               track.isPreview
                 ? `No preview found for ${track.title}`
@@ -720,7 +776,10 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
             return;
           }
           if (!flac && undecodable(error) && flacFallback(original)) {
-            loadTrackRef.current(stateRef.current, playbackIndex, { flac: true, autoplay });
+            loadTrackRef.current(stateRef.current, playbackIndex, {
+              flac: true,
+              autoplay: askedToPlay,
+            });
             return;
           }
           resumeAtRef.current = null;
@@ -729,6 +788,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         },
         onStart: () => {
           if (stateRef.current.missingStreak > 0) dispatch({ type: "CLEAR_ERROR" });
+          noteFullSong(track, true);
           sendNowPlaying(track);
         },
         onPlayed: () =>
@@ -743,7 +803,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [consumeResumePosition, dispatch, engine, fullPreviews, hasFeature, showInfo],
+    [consumeResumePosition, dispatch, engine, fullPreviews, hasFeature, noteFullSong, showInfo],
   );
 
   const loadTrackAtIndex = useCallback(
@@ -791,11 +851,17 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController();
     engine.afterListening(
       PREVIEW_BUFFER_AFTER_SECONDS,
-      () => preparePreview(upcomingTrack, "buffer", controller.signal),
+      async () => {
+        const playable = await preparePreview(upcomingTrack, "buffer", controller.signal);
+        if (controller.signal.aborted || !isFullSong(upcomingTrack)) return;
+        noteFullSong(upcomingTrack, playable);
+        // Radio moves on to the next song instead of playing half a minute of this one.
+        if (!playable) dispatch({ type: "REMOVE_ENTRY", entryId: upcomingTrack.entryId });
+      },
       controller.signal,
     );
     return () => controller.abort();
-  }, [engine, fullPreviews, upcomingTrack, state.queueRevision]);
+  }, [dispatch, engine, fullPreviews, noteFullSong, upcomingTrack, state.queueRevision]);
 
   useEffect(() => {
     const src = upcomingTrack?.src;
@@ -958,15 +1024,19 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       };
       refillRef.current = null;
       const request = ++radioRequestRef.current;
+      failedSongsRef.current = { ids: [], inARow: 0 };
       if (first && playQueue([first], { source })) return true;
       const revision = stateRef.current.queueRevision;
-      const tracks = await fetchRadio(seed);
+      const tracks = await fetchRadio(seed, {
+        newSongs: wantsNewSongs(),
+        failed: failedSongsRef.current.ids,
+      });
       if (request !== radioRequestRef.current || stateRef.current.queueRevision !== revision) {
         return true;
       }
       return playQueue(tracks, { source });
     },
-    [playQueue],
+    [playQueue, wantsNewSongs],
   );
 
   const startLibraryQueue = useCallback(
@@ -1530,7 +1600,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!isPlayingOrStarting || !currentTrack || currentTrack.isPreview) return;
+    if (!isPlayingOrStarting || !currentTrack) return;
+    if (currentTrack.isPreview && !isFullSong(currentTrack)) return;
     const { queue } = state;
     const entryId = currentTrack.entryId;
     const libraryRefill = resolveRefillableLibrarySpec(state, libraryExhaustedRef.current);
@@ -1573,7 +1644,9 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     const radioRefill = resolveRadioRefillSource(state, currentTrack, upcoming, autoplayEnabled);
     if (!radioRefill || !markRefillIfNeeded(entryId, queue)) return;
     const revision = state.queueRevision;
-    fetchRadio(radioRefill.seed, queue)
+    // Autoplay carries on an album or playlist, so it stays in the Library.
+    const newSongs = Boolean(radioRefill.radio) && wantsNewSongs();
+    fetchRadio(radioRefill.seed, { queue, newSongs, failed: failedSongsRef.current.ids })
       .then((tracks) => {
         const latest = stateRef.current;
         if (!ownsQueueRef.current || tracks.length === 0) return;
@@ -1595,6 +1668,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     markRefillIfNeeded,
     state,
     upcoming,
+    wantsNewSongs,
   ]);
 
   useEffect(() => {
