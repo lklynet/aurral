@@ -173,7 +173,12 @@ async function findLibraryTrackMatch(track: PlaylistTrack, readOnlyFolders: read
       continue;
     }
     if (await fileExists(file.path)) {
-      return { libraryTrackId: trackId, libraryAlbumId: album.id, albumName: album.title || null };
+      return {
+        libraryTrackId: trackId,
+        libraryAlbumId: album.id,
+        albumName: album.title || null,
+        ...(track.sourceVideoId && track.durationMs && { matchedFileId: file.id }),
+      };
     }
   }
   return null;
@@ -199,6 +204,7 @@ export function keepSongsInLibrary(songKeys: string[]) {
 }
 
 type DirectLibraryMatch = {
+  matchedFileId?: number;
   libraryTrackId: number;
   libraryAlbumId?: number;
   albumName?: string | null;
@@ -213,6 +219,7 @@ async function resolvePinnedDirectMatches(tracks: PlaylistTrack[]) {
     if (pinned && (await fileExists(pinned))) {
       directLibraryByIndex.set(i, {
         libraryTrackId: track.libraryTrackId,
+        matchedFileId: track.matchedFileId,
         libraryAlbumId: track.libraryAlbumId,
       });
     }
@@ -351,6 +358,7 @@ function linkSingleTrackInTransaction(params: {
         canonicalJobId: undefined,
         libraryTrackId: directMatch.libraryTrackId,
         libraryAlbumId: directMatch.libraryAlbumId,
+        ...(directMatch.matchedFileId && { matchedFileId: directMatch.matchedFileId }),
       },
     };
   }

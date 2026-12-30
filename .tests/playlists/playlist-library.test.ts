@@ -151,6 +151,7 @@ async function createPlaylist(
   extra: {
     name?: string;
     playlistId?: string;
+    ownerUserId?: number;
     importSource?: typeof synced;
     downloadMissing?: boolean;
   } = {},
@@ -1350,6 +1351,131 @@ test("guest imports require access and only queue the user's saved track metadat
   );
   assert.equal(saved.ownerUserId, id);
   assert.equal(staticPlaylistJobs(saved)[0]?.status, "saved");
+});
+
+async function videoWithTwoCuts(withRecordingId: boolean) {
+  const song = {
+    artistName: "Artist One",
+    trackName: "Moonlight",
+    albumName: "Moon",
+    tags: withRecordingId ? recordingTag(studioId) : {},
+  };
+  const file = await writeAudio(song);
+  const longer = path.join(path.dirname(file), "001.flac");
+  await fs.copyFile(file, longer);
+  await scan();
+  const duration = db.prepare("UPDATE library_media_files SET duration_ms = ? WHERE path = ?");
+  duration.run(200_000, file);
+  duration.run(350_000, longer);
+  const video = {
+    artistName: song.artistName,
+    trackName: song.trackName,
+    albumName: null,
+    sourceVideoId: "video000001",
+    durationMs: 200_000,
+  };
+  const owner = requireFixture(
+    userOps.createUser("owner", "hash", "user", { accessPlaylists: true }),
+  );
+  const user = testUser(owner.id, { permissions: { accessPlaylists: true } });
+  const { playlist, jobFor } = await createPlaylist([video], { ownerUserId: owner.id });
+  return { playlist, jobFor, video, file, user, owner };
+}
+
+test("a second file added after a YouTube match cannot replace the original cut", async () => {
+  const song = { artistName: "Artist One", trackName: "Moonlight", albumName: "Moon" };
+  const file = await addLibraryFile(song);
+  const duration = db.prepare("UPDATE library_media_files SET duration_ms = ? WHERE path = ?");
+  duration.run(200_000, file);
+  const video = { ...song, sourceVideoId: "video000001", durationMs: 200_000 };
+  const { jobFor } = await createPlaylist([video]);
+  assert.equal(jobFor(video).finalPath, file);
+  const longer = path.join(path.dirname(file), "001.flac");
+  await fs.copyFile(file, longer);
+  await scan();
+  duration.run(350_000, longer);
+  assert.equal(jobFor(video).finalPath, file);
+});
+
+test("copying and starring a matched video without a recording ID keeps the Library file", async () => {
+  const { playlist, user, file } = await videoWithTwoCuts(false);
+  const item = requireFixture(
+    subsonic.getSubsonicPlaylist(subsonic.idFor("shared", playlist.id), user)?.entry[0],
+  );
+  const copy = requireFixture(
+    await subsonic.createSubsonicPlaylist(user, { name: "Copy", songIds: [item.id] }),
+  );
+  assert.equal(await subsonic.star(user, item.id), true);
+  assert.equal(downloadTracker.getPlaylistSummaries("library").length, 0);
+  const { staticPlaylistJobs } = await import("../../backend/services/playlists/playlistJobs.ts");
+  assert.notEqual(copy.tracks[0]?.membershipId, playlist.tracks[0]?.membershipId);
+  assert.equal(staticPlaylistJobs(copy)[0]?.finalPath, file);
+  config.flowPlaylistConfig.deleteStaticPlaylist(playlist.id);
+  assert.equal(subsonic.getStarred(user).song.length, 1);
+});
+
+test("a video uses the matching cut when the same album track has two files", async () => {
+  const { playlist, jobFor, video, file, user, owner } = await videoWithTwoCuts(true);
+  const {
+    resolveDirectLibraryPlaylistTrack,
+    staticPlaylistTrackSummaries,
+    staticPlaylistStatusCounts,
+    staticPlaylistJobs,
+  } = await import("../../backend/services/playlists/playlistJobs.ts");
+  const { collectPlaylistFileTracks } =
+    await import("../../backend/services/playlists/playlistFileTracks.ts");
+  const saved = requireFixture(config.flowPlaylistConfig.getStaticPlaylist(playlist.id, true));
+  const track = requireFixture(saved.tracks[0]);
+  const { pickPinnedLibraryPath, pinnedLibraryPaths } =
+    await import("../../backend/services/playlists/libraryTrackPin.ts");
+  assert.equal(jobFor(video).finalPath, file);
+  assert.equal(staticPlaylistTrackSummaries([saved]).get(playlist.id)?.[0]?.durationMs, 200_000);
+  assert.equal(resolveDirectLibraryPlaylistTrack(track.membershipId)?.finalPath, file);
+  assert.equal((await collectPlaylistFileTracks(playlist.id))[0]?.path, file);
+  assert.equal(pickPinnedLibraryPath(pinnedLibraryPaths(saved.tracks), track), file);
+
+  const { resolveQueueTracks } = await import("../../backend/services/queueResolution.ts");
+  const refs = [{ jobId: track.membershipId, songId: "song:recording:" + studioId }];
+  const restored = requireFixture(resolveQueueTracks(user, refs)[0]);
+  assert.equal(restored.durationMs, 200_000);
+  assert.equal(restored.streamPath, "/playlists/stream/" + track.membershipId);
+  const { savePlayerQueue, getPlayerQueue } =
+    await import("../../backend/services/playQueueService.ts");
+  const { entryForStreamPath } = await import("../../backend/services/queueEntry.ts");
+  const queue = {
+    entries: [entryForStreamPath(restored.streamPath)],
+    current: 0,
+    positionMs: 42,
+    device: "web",
+  };
+  assert.equal(savePlayerQueue(testUser(owner.id + 1), queue), null);
+  assert.ok(savePlayerQueue(user, queue));
+  assert.equal(getPlayerQueue(user)?.entries[0]?.job?.finalPath, file);
+  const response = await signedInAs(user)
+    .route("/", api)
+    .request("/playlists/jobs/" + playlist.id);
+  assert.equal(response.status, 200);
+  assert.partialDeepStrictEqual(await response.json(), [
+    {
+      id: track.membershipId,
+      usePlaylistStream: true,
+      libraryTrackId: track.libraryTrackId,
+      libraryAlbumId: track.libraryAlbumId,
+    },
+  ]);
+  const item = requireFixture(
+    subsonic.getSubsonicPlaylist(subsonic.idFor("shared", playlist.id), user)?.entry[0],
+  );
+  assert.equal(subsonic.resolveStreamPath(item.id, user), file);
+  assert.equal(item.duration, 200);
+  assert.equal(subsonic.resolveStreamPath(item.id, testUser(owner.id + 1)), null);
+  db.prepare("UPDATE library_media_files SET available = 0 WHERE path = ?").run(file);
+  assert.equal(subsonic.resolveStreamPath(item.id, user), null);
+  assert.deepEqual(resolveQueueTracks(user, refs), [null]);
+  assert.equal(resolveDirectLibraryPlaylistTrack(track.membershipId), null);
+  assert.deepEqual(await collectPlaylistFileTracks(playlist.id), []);
+  assert.deepEqual(staticPlaylistJobs(saved), []);
+  assert.equal(staticPlaylistStatusCounts([saved]).get(saved.id)?.done ?? 0, 0);
 });
 
 test("an imported YouTube song uses the copy already in the Library", async () => {

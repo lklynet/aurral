@@ -29,6 +29,7 @@ export interface PlaylistTrackInput {
   reason?: unknown;
   canonicalJobId?: unknown;
   libraryJobId?: unknown;
+  matchedFileId?: unknown;
   libraryTrackId?: unknown;
   libraryAlbumId?: unknown;
   membershipId?: unknown;
@@ -74,6 +75,7 @@ const normalizeOptionalTrackExtras = (track: PlaylistTrackInput) => {
   const trackNumber = positiveInteger(track.trackNumber);
   const discNumber = positiveInteger(track.discNumber);
   const canonicalJobId = firstText(track.canonicalJobId, track.libraryJobId);
+  const matchedFileId = positiveInteger(track.matchedFileId);
   const libraryTrackId = positiveInteger(track.libraryTrackId);
   const libraryAlbumId = positiveInteger(track.libraryAlbumId);
   const membershipId = String(track.membershipId || "").trim();
@@ -84,6 +86,7 @@ const normalizeOptionalTrackExtras = (track: PlaylistTrackInput) => {
     ...(trackNumber && { trackNumber }),
     ...(discNumber && { discNumber }),
     ...(canonicalJobId && { canonicalJobId }),
+    ...(matchedFileId && { matchedFileId }),
     ...(libraryTrackId && { libraryTrackId }),
     ...(libraryAlbumId && { libraryAlbumId }),
     ...(membershipId && { membershipId }),

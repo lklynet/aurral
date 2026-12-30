@@ -2328,6 +2328,18 @@ const storePlaylistSourceVideoIds: Migration = (db) => {
   }
 };
 
+const storePlaylistMatchedFile: Migration = (db) => {
+  // Media IDs are never reused. Keep a missing match unavailable until the next
+  // sync instead of falling back to another cut of the same album track.
+  if (
+    !db
+      .prepare("SELECT 1 FROM pragma_table_info('playlist_tracks') WHERE name = 'matched_file_id'")
+      .get()
+  ) {
+    db.exec("ALTER TABLE playlist_tracks ADD COLUMN matched_file_id INTEGER");
+  }
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2425,6 +2437,7 @@ export const migrations: Migration[] = [
   indexLibraryDownloadTargets,
   storeLibraryReadRollups,
   storePlaylistSourceVideoIds,
+  storePlaylistMatchedFile,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

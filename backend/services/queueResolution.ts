@@ -109,17 +109,18 @@ export function resolveQueueTracks(user: RequestUser, refs: QueueRef[]) {
     }
     return null;
   };
+  const playlistTrack = (member: NonNullable<ReturnType<typeof direct.get>>) => {
+    if (!member.path || !access.canAccessStatic(member.playlist_id)) return null;
+    const track = lookup(member.track_id, member.album_id, undefined, member.matched_file_id);
+    return track
+      ? { ...track, streamPath: `/playlists/stream/${encodeURIComponent(member.membership_id)}` }
+      : null;
+  };
   return refs.map((ref) => {
     if (!ref?.jobId) return ref ? libraryTrack(ref) : null;
     if (!playlistAccess) return null;
     const member = direct.get(ref.jobId);
-    if (member) {
-      if (!access.canAccessStatic(member.playlist_id)) return null;
-      const track = lookup(member.track_id, member.album_id);
-      return track
-        ? { ...track, streamPath: `/playlists/stream/${encodeURIComponent(ref.jobId)}` }
-        : null;
-    }
+    if (member) return playlistTrack(member);
     const job = jobs.get(ref.jobId);
     if (!job) return libraryTrack(ref);
     if (!allowed.has(job.id) || job.status !== "done" || !job.finalPath) return null;
