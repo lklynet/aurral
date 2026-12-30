@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import nodeFs from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { afterAll, test } from "vite-plus/test";
+import { afterAll, test, vi } from "vite-plus/test";
 import { resolveAurralDataDir } from "../../backend/config/data-dir.ts";
 import { flacCopy } from "../../backend/services/flacCache.ts";
 import { playbackSignal } from "../../backend/services/playbackActivity.ts";
@@ -54,6 +55,40 @@ test("only sending audio pauses analysis, not loudness checks or unsatisfied ran
     assert.equal(playbackSignal().aborted, true);
   } finally {
     await server.close();
+  }
+});
+
+test("GET and HEAD return 503 when audio storage is disconnected", async (t) => {
+  const file = path.join(dir, "disconnected.mp3");
+  const unavailable = Object.assign(new Error("Transport endpoint is not connected"), {
+    code: "ENOTCONN",
+  });
+  const stat = fs.stat.bind(fs);
+  vi.spyOn(fs, "stat").mockImplementation((filePath, options) =>
+    filePath === file ? Promise.reject(unavailable) : stat(filePath, options),
+  );
+  const server = await createMockHttpServer(async (req, res) => {
+    try {
+      const format = req.url === "/raw" ? "raw" : "mp4";
+      if (!(await streamSubsonicAudio(req, res, file, { format, maxBitRate: 0 }))) {
+        res.writeHead(404).end();
+      }
+    } catch {
+      res.writeHead(500).end();
+    }
+  });
+  t.onTestFinished(server.close);
+  const sendStat = vi.spyOn(nodeFs, "stat");
+  for (const method of ["GET", "HEAD"]) {
+    sendStat.mockImplementationOnce((_file, options, callback) => {
+      const done = typeof options === "function" ? options : callback;
+      if (done) done(unavailable, undefined);
+    });
+    for (const endpoint of ["/transcode", "/raw"]) {
+      const response = await fetch(server.url + endpoint, { method });
+      assert.equal(response.status, 503);
+      assert.equal(await response.text(), method === "GET" ? "File storage unavailable" : "");
+    }
   }
 });
 
