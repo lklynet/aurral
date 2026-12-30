@@ -24,14 +24,12 @@ class Updates(private val context: Context) {
     var onChange: ((JSONObject) -> Unit)? = null
 
     @Volatile
-    private var apkUrl = ""
-
-    @Volatile
     private var lastCheck = 0L
 
     var channel: String
         get() = settings.getString("updateChannel", null)
             ?: if (isNightly(BuildConfig.VERSION_NAME)) "nightly" else "stable"
+        @Synchronized
         set(next) {
             if (next == channel) return
             settings.edit().putString("updateChannel", next).apply()
@@ -57,18 +55,21 @@ class Updates(private val context: Context) {
         val checked = channel
         val next = runCatching { findUpdate(checked) ?: status("current") }
             .getOrElse { failed(null) }
-        if (checked != channel || state.getString("status") in setOf("downloading", "ready")) return
-        if (!quiet || next.getString("status") == "available") set(next)
+        synchronized(this) {
+            if (checked != channel || state.getString("status") in setOf("downloading", "ready")) return
+            if (!quiet || next.getString("status") == "available") set(next)
+        }
     }
 
     fun download(installWhenReady: Boolean) {
-        val offered = state
-        if (offered.getString("status") != "available") return
+        val offered = synchronized(this) {
+            state.takeIf { it.getString("status") == "available" }
+                ?.also { set(copy(it, "downloading").put("percent", 0)) }
+        } ?: return
         val version = offered.getString("version")
-        set(copy(offered, "downloading").put("percent", 0))
         val downloaded = runCatching {
             BackgroundService.hold(context) {
-                fetch(apkUrl) { percent -> set(copy(offered, "downloading").put("percent", percent)) }
+                fetch(offered.getString("apkUrl")) { percent -> set(copy(offered, "downloading").put("percent", percent)) }
             }
         }
         if (downloaded.isFailure) return set(failed(version))
@@ -104,13 +105,13 @@ class Updates(private val context: Context) {
             .sortedByDescending { (key) -> key }
             .map { (_, release) -> release }
         val newest = newer.firstOrNull() ?: return null
-        apkUrl = apkOf(newest).orEmpty()
         // The web app turns these into the notes it shows.
         val notes = newer.map {
             JSONObject().put("version", versionOf(it)).put("note", it.optString("body"))
         }
         return status("available")
             .put("version", versionOf(newest))
+            .put("apkUrl", apkOf(newest))
             .put("releaseNotes", JSONArray(notes))
             .put("omittedReleaseCount", 0)
     }

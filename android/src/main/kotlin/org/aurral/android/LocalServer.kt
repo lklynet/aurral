@@ -37,6 +37,8 @@ class LocalServer(private val context: Context) {
     @Volatile
     private var wanted = false
 
+    // The web app's calls arrive on several threads, so only one may start or stop the server at a time.
+    @Synchronized
     fun start(): JSONObject {
         settings.edit().putBoolean("runServer", true).apply()
         if (wanted) return state
@@ -46,11 +48,13 @@ class LocalServer(private val context: Context) {
         return state
     }
 
+    @Synchronized
     fun stop() {
         settings.edit().putBoolean("runServer", false).apply()
         halt()
     }
 
+    @Synchronized
     fun restart() {
         if (!wanted) return
         halt()
@@ -58,6 +62,7 @@ class LocalServer(private val context: Context) {
     }
 
     /** Stops the server and deletes its data, except entries that hold a path to keep. */
+    @Synchronized
     fun remove(keep: List<File>) {
         stop()
         val kept = keep.map { it.canonicalFile }
