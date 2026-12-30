@@ -5,7 +5,7 @@ import {
   spotifyPlaylistItemSchema,
   type SpotifyPlaylistItem,
 } from "../importLists/spotifyTracks.ts";
-import { SPOTIFY_API_BASE, spotifyRenewRequest } from "./spotifyConfig.ts";
+import { OWN_RENEW_URL, RENEW_LOOKUP_URL, SPOTIFY_API_BASE } from "./spotifyConfig.ts";
 import { spotifyConnectionStore, type SpotifyConnection } from "./spotifyConnectionStore.ts";
 import createCache from "../apiClients/simpleCache.ts";
 import { runSharedInflight, type InflightRequests } from "../sharedInflight.ts";
@@ -198,11 +198,36 @@ async function renewFailure(response: Response) {
   return error;
 }
 
+const renewLookupSchema = v.fallback(
+  v.object({ url: v.nullable(v.pipe(v.string(), v.url(), v.startsWith("https://"))) }),
+  { url: null },
+);
+let lastRenewUrl: string | null = null;
+
+// Aurral's server only says where to renew. A 503 means Spotify is turned off.
+// In any other failure the last address still works.
+async function lookUpRenewUrl(signal: AbortSignal) {
+  const response = await fetch(RENEW_LOOKUP_URL, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(SPOTIFY_TIMEOUT_MS)]),
+  }).catch(() => null);
+  signal.throwIfAborted();
+  if (response?.status === 503) lastRenewUrl = null;
+  if (response?.ok) {
+    const body: unknown = await response.json().catch(() => null);
+    lastRenewUrl = v.parse(renewLookupSchema, body).url ?? lastRenewUrl;
+  } else {
+    await response?.body?.cancel();
+  }
+  if (!lastRenewUrl) throw renewUnavailableError(503);
+  return lastRenewUrl;
+}
+
 async function renewAccessToken(refreshToken: string, signal: AbortSignal) {
-  const { url, init } = spotifyRenewRequest(refreshToken);
+  const url = new URL(OWN_RENEW_URL ?? (await lookUpRenewUrl(signal)));
+  url.searchParams.set("refresh_token", refreshToken);
   const timeout = AbortSignal.timeout(SPOTIFY_RENEW_TIMEOUT_MS);
   const response = await fetch(url, {
-    ...init,
+    method: "GET",
     signal: AbortSignal.any([signal, timeout]),
   }).catch((error: unknown) => {
     throw timeout.aborted ? renewUnavailableError(504) : error;

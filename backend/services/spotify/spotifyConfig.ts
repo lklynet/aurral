@@ -27,18 +27,5 @@ export function buildSpotifyOAuthUrl(callbackUrl: string) {
   return `https://accounts.spotify.com/authorize?${params.toString()}`;
 }
 
-export function spotifyRenewRequest(refreshToken: string): { url: URL; init: RequestInit } {
-  if (ownApp) {
-    const url = new URL(ownApp.renewUri);
-    url.searchParams.set("refresh_token", refreshToken);
-    return { url, init: { method: "GET" } };
-  }
-  return {
-    url: new URL(`${AURRAL_SPOTIFY_URL}/renew`),
-    init: {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: refreshToken }),
-    },
-  };
-}
+export const OWN_RENEW_URL = ownApp?.renewUri;
+export const RENEW_LOOKUP_URL = `${AURRAL_SPOTIFY_URL}/renew`;

@@ -96,13 +96,16 @@ const playlistPage = (externalId: string | null) => ({
   offset: 0,
 });
 
-const SPOTIFY_HOSTS = new Set(["api.spotify.com", "data.aurral.org"]);
+const SPOTIFY_HOSTS = new Set(["api.spotify.com", "relay.example.test"]);
 
 const stubSpotify = (
   respond: (request: { url: string; token: string }) => Response | Promise<Response>,
 ) => {
   const requests: { url: string; token: string }[] = [];
   globalThis.fetch = async (url, init = {}) => {
+    if (String(url) === "https://data.aurral.org/spotify/renew") {
+      return jsonResponse({ url: "https://relay.example.test/renew" });
+    }
     if (!SPOTIFY_HOSTS.has(new URL(String(url)).hostname)) return originalFetch(url, init);
     const request = {
       url: String(url),
@@ -298,7 +301,7 @@ test("a login renewal that times out holds back only that owner's playlists unti
   connectSpotify(8, "working-token");
   let relayAnswers = false;
   const requests = stubSpotify(({ url }) => {
-    if (!url.includes("/spotify/renew")) return jsonResponse(playlistPage(playlistItemsId(url)));
+    if (!url.includes("/renew")) return jsonResponse(playlistPage(playlistItemsId(url)));
     if (relayAnswers) return jsonResponse({ access_token: "renewed", expires_in: 3600 });
     throw new DOMException("Timed out", "TimeoutError");
   });
