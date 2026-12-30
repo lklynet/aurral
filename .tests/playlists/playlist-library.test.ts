@@ -1149,6 +1149,53 @@ test("releasing one copy of a doubled track keeps the download the other copy us
   assert.equal(downloadTracker.getJob(jobId)?.status, "pending");
 });
 
+test("blocking a video performer on sync hides the entry without deleting its file", async () => {
+  const owner = requireFixture(
+    userOps.createUser("listener", "hash", "user", { accessPlaylists: true, addAlbum: true }),
+  );
+  const video = {
+    artistName: "Radio Garden",
+    trackName: "Mira Dawn - Night Sky",
+    albumName: null,
+    sourceVideoId: "video000001",
+    sourceIsVideo: true,
+    durationMs: 200_000,
+  };
+  const removed = {
+    artistName: "Other Band",
+    trackName: "Leaving",
+    albumName: "Sea",
+    sourceVideoId: "video000002",
+    sourceIsVideo: true,
+  };
+  const { playlist, jobFor } = await createPlaylist([video, removed], {
+    ownerUserId: owner.id,
+    importSource: { ...synced, provider: "youtube-music-playlist", externalId: "PLabcdefghij_456" },
+  });
+  const job = jobFor(video);
+  downloadTracker.setDownloading(job.id);
+  const file = await writeAudio({
+    artistName: "Mira Dawn",
+    trackName: "Night Sky",
+    albumName: "Moon",
+  });
+  downloadTracker.setDone(job.id, file, "Moon");
+  const gone = await finishDownload(jobFor(removed));
+  db.prepare("UPDATE library_media_files SET duration_ms = ? WHERE path = ?").run(200_000, file);
+  addDiscoveryFeedback(owner.id, { action: "block_artist", artistName: "Mira Dawn" });
+  await operations.processPlaylistOperation({
+    kind: "static-playlist-update",
+    playlistId: playlist.id,
+    tracks: [video],
+    hasTracksUpdate: true,
+    mergeImportSource: true,
+  });
+  assert.equal(config.flowPlaylistConfig.getStaticPlaylist(playlist.id)?.tracks.length, 0);
+  await assert.rejects(fs.access(gone), { code: "ENOENT" });
+  await assertStillInLibrary(file);
+  assert.equal(downloadTracker.getJob(job.id)?.status, "done");
+});
+
 test("a synced playlist that drops a track deletes the file it downloaded only when removed tracks are not kept", async () => {
   const track = { artistName: "Sync Band", albumName: "Rotation", trackName: "Rotated Out" };
   const dropping = await createPlaylist([track], { importSource: synced });
@@ -1408,6 +1455,49 @@ test("a YouTube video can match a Library recording without changing its source 
   });
   assert.equal(config.flowPlaylistConfig.getStaticPlaylist(blocked.playlist.id)?.tracks.length, 0);
   assert.equal(downloadTracker.getPlaylistSummaries("library").length, 0);
+});
+
+test("a video uses the matching cut when the same album track has two files", async () => {
+  const song = { artistName: "Artist One", trackName: "Moonlight", albumName: "Moon" };
+  const file = await writeAudio(song);
+  const longer = path.join(path.dirname(file), "001.flac");
+  await fs.copyFile(file, longer);
+  await scan();
+  const duration = db.prepare("UPDATE library_media_files SET duration_ms = ? WHERE path = ?");
+  duration.run(200_000, file);
+  duration.run(350_000, longer);
+  const video = {
+    artistName: "Radio Garden",
+    trackName: "Artist One - Moonlight",
+    albumName: null,
+    sourceVideoId: "video000001",
+    sourceIsVideo: true,
+    durationMs: 200_000,
+  };
+  const { playlist, jobFor } = await createPlaylist([video]);
+  const {
+    resolveDirectLibraryPlaylistTrack,
+    staticPlaylistTrackSummaries,
+    staticPlaylistStatusCounts,
+    staticPlaylistJobs,
+  } = await import("../../backend/services/playlists/playlistJobs.ts");
+  const { collectPlaylistFileTracks } =
+    await import("../../backend/services/playlists/playlistFileTracks.ts");
+  const saved = requireFixture(config.flowPlaylistConfig.getStaticPlaylist(playlist.id, true));
+  const track = requireFixture(saved.tracks[0]);
+  const { pickPinnedLibraryPath, pinnedLibraryPaths } =
+    await import("../../backend/services/playlists/libraryTrackPin.ts");
+  assert.equal(jobFor(video).finalPath, file);
+  assert.equal(staticPlaylistTrackSummaries([saved]).get(playlist.id)?.[0]?.durationMs, 200_000);
+  assert.equal(resolveDirectLibraryPlaylistTrack(track.membershipId)?.finalPath, file);
+  assert.equal((await collectPlaylistFileTracks(playlist.id))[0]?.path, file);
+  assert.equal(pickPinnedLibraryPath(pinnedLibraryPaths(saved.tracks), track), file);
+
+  db.prepare("UPDATE library_media_files SET available = 0 WHERE path = ?").run(file);
+  assert.equal(resolveDirectLibraryPlaylistTrack(track.membershipId), null);
+  assert.deepEqual(await collectPlaylistFileTracks(playlist.id), []);
+  assert.deepEqual(staticPlaylistJobs(saved), []);
+  assert.equal(staticPlaylistStatusCounts([saved]).get(saved.id)?.done ?? 0, 0);
 });
 
 test("video titles alone cannot displace a song credit or identify another recording", async () => {

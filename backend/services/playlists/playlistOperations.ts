@@ -708,12 +708,28 @@ function assertStaticPlaylistUpdateAllowed(
   }
 }
 
+// A block hides a video locally. Only a removal at the source may delete its file.
+function blockedVideoJobs(
+  current: PlaylistTrack[],
+  incoming: PlaylistTrack[],
+  allowed: PlaylistTrack[],
+) {
+  if (incoming.length === allowed.length) return;
+  const blocked = new Set(incoming.map(sourceVideoKey).filter(Boolean));
+  for (const track of allowed) blocked.delete(sourceVideoKey(track));
+  return new Set(
+    current.flatMap((track) =>
+      track.canonicalJobId && blocked.has(sourceVideoKey(track)) ? [track.canonicalJobId] : [],
+    ),
+  );
+}
+
 async function applyStaticPlaylistUpdateInsideLock({
   safePlaylistId,
   safeName,
   description,
   recordHistory,
-  normalizedTracks,
+  incomingTracks,
   hasNameUpdate,
   hasTracksUpdate,
   hasImportSourceUpdate,
@@ -725,7 +741,7 @@ async function applyStaticPlaylistUpdateInsideLock({
   safeName: string;
   description?: string | null;
   recordHistory?: boolean;
-  normalizedTracks: PlaylistTrack[];
+  incomingTracks: PlaylistTrack[];
   hasNameUpdate: boolean;
   hasTracksUpdate: boolean;
   hasImportSourceUpdate: boolean;
@@ -755,6 +771,7 @@ async function applyStaticPlaylistUpdateInsideLock({
   if (!hasTracksUpdate) {
     return { playlist: flowPlaylistConfig.updateStaticPlaylist(safePlaylistId, metadata) };
   }
+  const normalizedTracks = filterBlockedPlaylistTracks(lockedPlaylist.ownerUserId, incomingTracks);
   const { assigned, unusedJobIds } = matchCurrentTracks(
     lockedPlaylist.tracks,
     normalizedTracks,
@@ -791,6 +808,7 @@ async function applyStaticPlaylistUpdateInsideLock({
     linked,
     tracksReused: assigned.size + linked.reusedCount,
     removedJobIds: unusedJobIds.filter((jobId) => !keptJobIds.has(jobId)),
+    keepFilesFor: blockedVideoJobs(lockedPlaylist.tracks, incomingTracks, normalizedTracks),
     dropFiles: Boolean(mergeImportSource && lockedImportSource?.keepRemovedTracks === false),
   };
 }
@@ -804,8 +822,15 @@ async function finalizeStaticPlaylistUpdate(
     >;
   },
 ) {
-  const { playlist, linked, tracksReused = 0, removedJobIds = [], dropFiles } = result;
-  await releaseLibraryJobs(safePlaylistId, removedJobIds, { dropFiles });
+  const {
+    playlist,
+    linked,
+    tracksReused = 0,
+    removedJobIds = [],
+    dropFiles,
+    keepFilesFor,
+  } = result;
+  await releaseLibraryJobs(safePlaylistId, removedJobIds, { dropFiles, keepFilesFor });
   const tracksQueued = linked?.queuedJobIds.length ?? 0;
   playlistManager.requestPlaylistSync([safePlaylistId]);
   if (tracksQueued > 0) recordPlaylistHistory(safePlaylistId, { tracksQueued });
@@ -823,12 +848,7 @@ async function updateStaticPlaylistLocked(payload: OperationPayload = {}) {
   const hasNameUpdate = Boolean(payload.hasNameUpdate);
   const hasTracksUpdate = Boolean(payload.hasTracksUpdate);
   const safeName = String((hasNameUpdate ? payload.name : currentPlaylist.name) || "").trim();
-  const normalizedTracks = hasTracksUpdate
-    ? filterBlockedPlaylistTracks(
-        currentPlaylist.ownerUserId,
-        normalizeTrackList(payload.tracks ?? []),
-      )
-    : [];
+  const incomingTracks = hasTracksUpdate ? normalizeTrackList(payload.tracks ?? []) : [];
   let createdJobIds: string[] = [];
   const result = await withPlaylistMutationLock(safePlaylistId, () =>
     applyStaticPlaylistUpdateInsideLock({
@@ -836,7 +856,7 @@ async function updateStaticPlaylistLocked(payload: OperationPayload = {}) {
       safeName,
       description: v.parse(v.nullish(v.string()), payload.description),
       recordHistory: v.parse(v.optional(v.boolean()), payload.recordHistory),
-      normalizedTracks,
+      incomingTracks,
       hasNameUpdate,
       hasTracksUpdate,
       hasImportSourceUpdate: Boolean(payload.hasImportSourceUpdate),

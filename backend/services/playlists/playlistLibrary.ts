@@ -205,7 +205,12 @@ async function findLibraryTrackMatch(track: PlaylistTrack, readOnlyFolders: read
       continue;
     }
     if (await fileExists(file.path)) {
-      return { libraryTrackId: trackId, libraryAlbumId: album.id, albumName: album.title || null };
+      return {
+        libraryTrackId: trackId,
+        libraryAlbumId: album.id,
+        albumName: album.title || null,
+        ...(track.sourceIsVideo && { matchedFileId: file.id }),
+      };
     }
   }
   return null;
@@ -231,6 +236,7 @@ export function keepSongsInLibrary(songKeys: string[]) {
 }
 
 type DirectLibraryMatch = {
+  matchedFileId?: number;
   libraryTrackId: number;
   libraryAlbumId?: number;
   albumName?: string | null;
@@ -245,6 +251,7 @@ async function resolvePinnedDirectMatches(tracks: PlaylistTrack[]) {
     if (pinned && (await fileExists(pinned))) {
       directLibraryByIndex.set(i, {
         libraryTrackId: track.libraryTrackId,
+        matchedFileId: track.matchedFileId,
         libraryAlbumId: track.libraryAlbumId,
       });
     }
@@ -383,6 +390,7 @@ function linkSingleTrackInTransaction(params: {
         canonicalJobId: undefined,
         libraryTrackId: directMatch.libraryTrackId,
         libraryAlbumId: directMatch.libraryAlbumId,
+        ...(directMatch.matchedFileId && { matchedFileId: directMatch.matchedFileId }),
       },
     };
   }
@@ -542,14 +550,18 @@ async function releaseSingleLibraryJob(job: DownloadJob, dropFiles: boolean) {
 export async function releaseLibraryJobs(
   playlistId: string,
   jobIds: Iterable<string | null | undefined>,
-  { dropFiles = false } = {},
+  {
+    dropFiles = false,
+    keepFilesFor,
+  }: { dropFiles?: boolean; keepFilesFor?: ReadonlySet<string> } = {},
 ) {
   let released = 0;
   for (const jobId of new Set(jobIds)) {
     const job = downloadTracker.getJob(jobId);
     if (!isLibraryJob(job) || wantedElsewhere(job, playlistId)) continue;
     try {
-      if (await releaseSingleLibraryJob(job, dropFiles)) released += 1;
+      if (await releaseSingleLibraryJob(job, dropFiles && !keepFilesFor?.has(job.id)))
+        released += 1;
     } catch (error) {
       logger.warn("playlists", "Kept a Library track a playlist no longer uses", {
         playlistId,
