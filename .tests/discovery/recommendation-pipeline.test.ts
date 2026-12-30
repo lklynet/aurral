@@ -8,6 +8,7 @@ import {
   serveRecommendations,
   mergeResolvedRecommendations,
   rerankRecommendations,
+  selectDiscoverySeeds,
 } from "../../backend/services/discovery/recommendationPipeline.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
 
@@ -41,6 +42,26 @@ test("buildDiscoverySeedList prefers listening-history weight when the same arti
   assert.equal(seeds[0]?.source, "listenbrainz");
   assert.ok(seeds[0].weight > 1.3);
   assert.equal(seeds[1]?.source, "koito");
+});
+
+test("repeated history artists leave room for other personal seeds before chart starters", () => {
+  const seeds = selectDiscoverySeeds({
+    limit: 3,
+    historyArtists: [
+      { artistName: "Shared", source: "local", playcount: 20 },
+      { artistName: "shared", source: "spotify", playcount: 100 },
+      { artistName: "Second", source: "local", playcount: 9 },
+      { artistName: "Third", source: "spotify", playcount: 8 },
+    ],
+    getStarterArtists: () => [{ artistName: "Chart starter" }],
+    getLibraryArtists: () => [],
+  });
+
+  assert.deepEqual(
+    seeds.map((seed) => seed.artistName),
+    ["Shared", "Second", "Third"],
+  );
+  assert.equal(seeds[0]?.playcount, 100);
 });
 
 test("recommendation candidates aggregate across multiple seeds", () => {
