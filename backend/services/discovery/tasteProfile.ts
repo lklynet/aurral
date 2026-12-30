@@ -226,7 +226,7 @@ export function collectTasteArtists(
 
 /** The artists someone listens to and how much, from what this server has stored. */
 export function getListeningArtists(userId: number, basedOn: DiscoveryBasedOn[]): TasteArtist[] {
-  // Stands in for plays on a linked account, which a refresh reads but doesn't keep.
+  // Stands in for plays on a linked account, whose saved history is too big to read every time.
   const externalHistory = basedOn.flatMap(({ name, artistName = name, id = null, source = "" }) =>
     artistName && hasPersonalSeeds([{ source }])
       ? [{ artistName, mbid: id, source, playcount: LIKED_PLAYS }]

@@ -43,6 +43,22 @@ const basedOnSchema = v.looseObject({
 
 export type DiscoveryBasedOn = v.InferOutput<typeof basedOnSchema>;
 
+const listenHistoryArtistSchema = v.object({
+  artistName: v.string(),
+  mbid: v.nullable(v.string()),
+  playcount: v.number(),
+});
+const linkedHistorySchema = v.object({
+  provider: v.picklist(["listenbrainz", "koito"]),
+  account: v.string(),
+  month: listOf(listenHistoryArtistSchema),
+  allTime: listOf(listenHistoryArtistSchema),
+});
+
+export type ListenHistoryArtist = v.InferOutput<typeof listenHistoryArtistSchema>;
+/** What a linked account last said someone played. */
+export type LinkedHistory = v.InferOutput<typeof linkedHistorySchema>;
+
 const recommendationsSchema = listOf(discoveryRecommendationSchema);
 
 export interface DiscoveryCache {
@@ -86,6 +102,8 @@ export interface DiscoveryCacheOps {
   getDiscoveryRefreshSource: (cacheNamespace?: string | null) => DiscoveryRefreshSource;
   getDiscoveryCache: (cacheNamespace?: string | null) => DiscoveryCache;
   updateDiscoveryCache: (discovery: DiscoveryCacheUpdate, cacheNamespace?: string | null) => void;
+  getLinkedHistory: (cacheNamespace: string) => LinkedHistory[];
+  saveLinkedHistory: (cacheNamespace: string, history: LinkedHistory[]) => void;
   invalidateDiscoveryCache: (cacheNamespace: string) => void;
   deleteDiscoveryCacheByPrefix: (prefix: string) => Database.RunResult;
 }
@@ -276,6 +294,18 @@ export const discoveryOps: DiscoveryCacheOps = {
       }
     });
     updateFn();
+  },
+
+  getLinkedHistory(cacheNamespace) {
+    return readCached(`${cacheNamespace}:linkedHistory`, listOf(linkedHistorySchema)) ?? [];
+  },
+
+  saveLinkedHistory(cacheNamespace, history) {
+    upsertDiscoveryCacheStmt.run(
+      `${cacheNamespace}:linkedHistory`,
+      dbHelpers.stringifyJSON(history),
+      new Date().toISOString(),
+    );
   },
 
   invalidateDiscoveryCache(cacheNamespace) {
