@@ -522,7 +522,7 @@ const insertTracksBatchStmt = db.prepare<[string, string]>(`
     canonical_job_id, artist_name, track_name, album_name, artist_mbid, album_mbid,
     track_mbid, release_mbid, release_year, duration_ms, track_number, disc_number,
     artist_aliases_json, reason, added_by_user_id, smart_pending, added_at,
-    source_video_id
+    source_video_id, source_is_video
   )
   SELECT
     json_extract(value, '$.membershipId'),
@@ -547,7 +547,8 @@ const insertTracksBatchStmt = db.prepare<[string, string]>(`
     json_extract(value, '$.addedByUserId'),
     json_extract(value, '$.smartPending'),
     json_extract(value, '$.addedAt'),
-    json_extract(value, '$.sourceVideoId')
+    json_extract(value, '$.sourceVideoId'),
+    json_extract(value, '$.sourceIsVideo')
   FROM json_each(?)
 `);
 const deletePlaylistStmt = db.prepare<[string]>("DELETE FROM playlists WHERE id = ?");
@@ -712,6 +713,7 @@ function rowToTrack(row: PlaylistTracksRow): PlaylistTrack & { membershipId: str
     reason: row.reason,
     membershipId: row.membership_id || randomUUID(),
     ...(row.source_video_id && { sourceVideoId: row.source_video_id }),
+    ...(row.source_is_video && { sourceIsVideo: true }),
     ...rowOptionalTrackFields(row),
   };
 }
@@ -906,6 +908,7 @@ function writeStaticPlaylistRow(playlist: StaticPlaylist, position: number, wasE
         addedByUserId: track.addedByUserId ?? null,
         addedAt: track.addedAt ?? null,
         sourceVideoId: track.sourceVideoId ?? null,
+        sourceIsVideo: Number(track.sourceIsVideo === true),
       };
     });
     insertTracksBatchStmt.run(playlist.id, JSON.stringify(batch));

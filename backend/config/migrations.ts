@@ -2328,6 +2328,14 @@ const storePlaylistSourceVideoIds: Migration = (db) => {
   }
 };
 
+const storePlaylistVideoKind: Migration = (db) => {
+  const hasKind = db.prepare(
+    "SELECT 1 FROM pragma_table_info('playlist_tracks') WHERE name = 'source_is_video'",
+  );
+  if (!hasKind.get())
+    db.exec("ALTER TABLE playlist_tracks ADD COLUMN source_is_video INTEGER NOT NULL DEFAULT 0");
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2425,6 +2433,7 @@ export const migrations: Migration[] = [
   indexLibraryDownloadTargets,
   storeLibraryReadRollups,
   storePlaylistSourceVideoIds,
+  storePlaylistVideoKind,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

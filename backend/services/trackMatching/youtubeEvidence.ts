@@ -1,5 +1,10 @@
 import { splitArtistTitleSegments } from "./candidateNormalizer.ts";
-import { isPromoGroup, stripPromoDescriptors, type NameList } from "./semanticPolicy.ts";
+import {
+  extractVariants,
+  isPromoGroup,
+  stripPromoDescriptors,
+  type NameList,
+} from "./semanticPolicy.ts";
 import {
   bestArtistSimilarity,
   isSameAlbumTitle,
@@ -21,6 +26,21 @@ function channelArtistName(channel: string | null | undefined) {
     .replace(/\s*vevo$/iu, "")
     .replace(/\s+official$/iu, "")
     .trim();
+}
+
+export function youtubeVideoCredit(title: string, channel: string) {
+  const parts = splitArtistTitleSegments(title);
+  if (parts?.length !== 2) return null;
+  const [artistName, trackName] = parts;
+  if (
+    !artistName ||
+    !trackName ||
+    channelArtistName(channel) !== channel ||
+    trackName.toLowerCase().includes(channel.toLowerCase()) ||
+    extractVariants(title).cover
+  )
+    return null;
+  return { artistName, trackName };
 }
 
 // An upload on the artist's channel that is not a music video is the release

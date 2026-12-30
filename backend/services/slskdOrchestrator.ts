@@ -4,6 +4,9 @@ import { asAppError } from "../../lib/errors.ts";
 import { isOwnKey } from "../../lib/ownKey.ts";
 import fs from "fs/promises";
 import { db } from "../config/db-sqlite.ts";
+import type { LibraryTracksRow, PlaylistsRow } from "../db/rows.ts";
+import { filterBlockedArtistsForUser } from "./discovery/feedback.ts";
+import { youtubeVideoCredit } from "./trackMatching/youtubeEvidence.ts";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
 import { wholePercent } from "./download/downloadSource.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
@@ -143,7 +146,12 @@ type SlskdPayload = PipelineStep & {
 
 type SlskdJob = HistoryJob &
   JobFields<
-    "remoteUsername" | "slskdSearchId" | "slskdBatchId" | "deniedRemoteSources" | "qualityTier"
+    | "sourceVideoId"
+    | "remoteUsername"
+    | "slskdSearchId"
+    | "slskdBatchId"
+    | "deniedRemoteSources"
+    | "qualityTier"
   > &
   PipelineSuccessJob;
 
@@ -1029,9 +1037,83 @@ type Selection = {
   context: Awaited<ReturnType<typeof prepareSlskdSearchContext>>;
 };
 
+// A job can serve several playlists. A mismatched row must veto the credit,
+// so keep it in the result with a null owner.
+const videoOwners = db.prepare<
+  [string, string, string, number, string],
+  Pick<PlaylistsRow, "owner_user_id">
+>(`
+  SELECT DISTINCT p.owner_user_id
+  FROM playlist_tracks t LEFT JOIN playlists p ON p.id = t.playlist_id
+    AND t.source_is_video = 1 AND t.source_video_id = ?
+    AND t.artist_name = ? AND t.track_name = ? AND t.duration_ms = ? AND t.duration_ms > 0
+    AND t.library_track_id IS NULL AND t.artist_mbid IS NULL AND t.track_mbid IS NULL
+    AND t.album_name IS NULL AND t.album_mbid IS NULL AND t.release_mbid IS NULL
+  WHERE t.canonical_job_id = ?
+`);
+
+const libraryPerformers = db.prepare<[string], Pick<LibraryTracksRow, "artist_mbid">>(`
+  SELECT DISTINCT t.artist_mbid FROM library_tracks t
+  JOIN library_media_files f ON f.track_id = t.id
+  WHERE t.artist_name = ? COLLATE NOCASE AND f.available = 1 AND f.source = 'readonly'
+    AND coalesce(nullif(f.artist_tag, ''), t.artist_name) = t.artist_name COLLATE NOCASE
+`);
+
+function videoPerformer(job: SlskdJob) {
+  if (!job.sourceVideoId || !job.artistName || !job.trackName || !job.durationMs) return null;
+  const credit = youtubeVideoCredit(job.trackName, job.artistName);
+  if (!credit) return null;
+  const owners = videoOwners.all(
+    job.sourceVideoId,
+    job.artistName,
+    job.trackName,
+    job.durationMs,
+    job.id,
+  );
+  if (!owners.length || libraryPerformers.get(job.artistName)) return null;
+  const known = libraryPerformers.all(credit.artistName);
+  if (!known.length) return null;
+  const artists = [
+    { artistName: credit.artistName },
+    ...known.map(({ artist_mbid }) => ({ artistMbid: artist_mbid })),
+  ];
+  for (const { owner_user_id } of owners) {
+    if (
+      !owner_user_id ||
+      filterBlockedArtistsForUser(owner_user_id, artists).length !== artists.length
+    )
+      return null;
+  }
+  return credit;
+}
+
+// Search and validate the same recording without changing the job's source credit.
+function slskdTrackRequest(
+  payload: SlskdPayload,
+  job: SlskdJob,
+  release: SlskdSearchOptions["manifest"],
+) {
+  const request = attemptTrackRequest(job, release, payload.track);
+  if (
+    release ||
+    payload.albumGrab ||
+    payload.manualSelection ||
+    payload.upgrade ||
+    job.playlistType !== "library" ||
+    job.requestKind !== "track" ||
+    job.requestGroupId ||
+    request.manualReplacementSearch ||
+    request.albumName ||
+    [request.trackMbid, request.artistMbid, request.albumMbid, request.releaseMbid].some(Boolean)
+  )
+    return request;
+  const credit = videoPerformer(job);
+  return credit ? { ...request, ...credit, artistAliases: [] } : request;
+}
+
 async function prepareSlskdSearchContext(payload: SlskdPayload, job: SlskdJob) {
   const release = await attemptRelease(payload, job);
-  const resolvedTrack = attemptTrackRequest(job, release, payload.track);
+  const resolvedTrack = slskdTrackRequest(payload, job, release);
   const albumJobs = payload.albumGrab === true ? albumGrabJobs(payload) : null;
   const tiers = albumJobs
     ? buildAlbumSearchTiers({ ...resolvedTrack, compilation: release?.compilation === true })
@@ -1812,7 +1894,7 @@ async function handleFinalize(step: Step) {
 async function validateTrackFile({ payload, job }: Step, filePath: string) {
   const candidate = getPayloadCandidate(payload);
   const request = {
-    ...attemptTrackRequest(job, await attemptRelease(payload, job), payload.track),
+    ...slskdTrackRequest(payload, job, await attemptRelease(payload, job)),
     upgradeForJobId: payload.upgradeForJobId || null,
   };
   const validation = await validateDownloadedTrackFile({

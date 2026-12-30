@@ -22,6 +22,7 @@ import {
   resetDatabase,
 } from "../helpers/backendTestHarness.ts";
 import { brainzmashGroup, serveGroups } from "../helpers/releaseFixture.ts";
+import { writeAudioFixture } from "../helpers/flacFixture.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
 
 const [
@@ -353,6 +354,101 @@ test("album requests and upgrades of several tracks of a release try sources in 
   assert.equal(firstSource({ phase: "search", jobId: whole, albumGrab: true }), "usenet");
   assert.equal(firstSource({ ...upgrade, albumGroupJobIds: [track, sibling] }), "usenet");
   assert.equal(firstSource({ ...upgrade, albumGroupJobIds: [track] }), "slskd");
+});
+
+async function videoJob(channel: string, song = false, known = true) {
+  const { flowPlaylistConfig } =
+    await import("../../backend/services/playlists/flowPlaylistConfig.ts");
+  const { userOps } = await import("../../backend/db/helpers/index.ts");
+  const owner = requireFixture(
+    userOps.createUser("owner", "hash", "user", { accessPlaylists: true, addAlbum: true }),
+  );
+  useSources({ slskd: { enabled: true, url: "http://127.0.0.1:9" } });
+  const video = {
+    artistName: channel,
+    trackName: "Nora Vale - Skyline (Elm Remix)",
+    sourceVideoId: "video000001",
+    sourceIsVideo: !song,
+    durationMs: 200_000,
+  };
+  const existing = libraryStore.upsertLibraryTrack({
+    identityKey: "name:nora-vale",
+    artistName: "Nora Vale",
+    title: "Another Song",
+  });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: existing.id,
+    source: known ? "readonly" : "aurral",
+    path: path.join(state.baseDir, "other.flac"),
+  });
+  const jobId = createTrackedJob(downloadTracker, video, "library");
+  flowPlaylistConfig.createStaticPlaylist({
+    name: "Videos",
+    ownerUserId: owner.id,
+    tracks: [{ ...video, canonicalJobId: jobId }],
+  });
+  return { jobId, video, owner, flowPlaylistConfig };
+}
+
+for (const reason of ["song", "unknown", "shared", "blocked", "manual"] as const) {
+  test(`Soulseek keeps the source credit for a ${reason} request`, async (t) => {
+    const { jobId, video, owner, flowPlaylistConfig } = await videoJob(
+      "Channel " + reason,
+      reason === "song",
+      reason !== "unknown",
+    );
+    if (reason === "shared") {
+      flowPlaylistConfig.createStaticPlaylist({
+        name: "Other",
+        ownerUserId: owner.id,
+        tracks: [{ ...video, canonicalJobId: jobId, sourceVideoId: "video000002" }],
+      });
+    }
+    if (reason === "blocked") {
+      const { addDiscoveryFeedback } = await import("../../backend/services/discovery/feedback.ts");
+      addDiscoveryFeedback(owner.id, { action: "block_artist", artistName: "Nora Vale" });
+    }
+    const created = mockSoulseekSearch(t, []);
+    await processPipelinePayload({
+      source: "slskd",
+      jobId,
+      phase: "search",
+      manualSelection: reason === "manual",
+    });
+    assert.ok(created.mock.calls[0]?.[0].includes(video.artistName));
+  });
+}
+
+test("Soulseek searches a corroborated video credit and leaves the source job alone", async (t) => {
+  const { jobId, video } = await videoJob("Radio Garden");
+  const created = mockSoulseekSearch(
+    t,
+    soulseekFolders("Nora Vale", "Mixes", ["Skyline (Elm Remix)"]),
+  );
+  let payload: PipelinePayload | null = { source: "slskd", jobId, phase: "search" };
+  while (payload?.phase === "search") payload = await processPipelinePayload(payload);
+  const queries = created.mock.calls.map(([query]) => query);
+  assert.match(requireFixture(queries[0]), /Nora Vale Skyline.*Elm Remix/i);
+  assert.ok(queries.every((query) => !query.includes("Radio Garden")));
+  assert.equal(payload?.phase, "download");
+  const file = await writeAudioFixture(path.join(state.baseDir, "slskd", "Skyline.flac"), {
+    seconds: 200,
+    tags: { artist: "Nora Vale", title: "Skyline (Elm Remix)" },
+  });
+  vi.spyOn(slskd, "getDownloadDirectory").mockResolvedValue(path.dirname(file));
+  assert.ok(isStepFrom(payload, "slskd"));
+  await processPipelinePayload({
+    ...payload,
+    phase: "finalize",
+    batch: { localFilename: file },
+    candidate: { raw: { user: "peer", file: "Skyline.flac" } },
+  });
+  assert.equal(trackedJob(downloadTracker, jobId).status, "done");
+  assert.partialDeepStrictEqual(trackedJob(downloadTracker, jobId), {
+    artistName: video.artistName,
+    trackName: video.trackName,
+    sourceVideoId: video.sourceVideoId,
+  });
 });
 
 test("an imported video is tried first, then every other source in its own order", () => {
