@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { beforeEach, test } from "vite-plus/test";
+import { beforeEach, test, vi } from "vite-plus/test";
 import { profileFromBeats } from "../../backend/services/audioProfiles/profile.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
 import { seedPlaylistOwner, testUser } from "../helpers/userFixtures.ts";
@@ -789,4 +789,74 @@ test("playlist and flow radio play Library songs that aren't in them, for people
   }
   assert.equal((await radio(playlist.id, testUser(2, { permissions }))).status, 404);
   assert.equal((await radio("missing")).status, 404);
+});
+
+test("every fifth radio song is new, more fill a small Library, and nothing blocked or owned comes back", async () => {
+  const metadata = await import("../../backend/services/providers/metadataProvider.ts");
+  const { getDownloadClient } =
+    await import("../../backend/services/download/downloadClientSettings.ts");
+  const ytdlp = vi.spyOn(getDownloadClient("ytdlp"), "isConfigured").mockReturnValue(true);
+  const uuid = (kind: number, n: number) =>
+    `${String(kind).padStart(8, "0")}-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const { tracks } = addArtist("Slowdive", 3, ["shoegaze"]);
+  const seed = String(tracks[0]!.id);
+  db.prepare("UPDATE library_tracks SET mbid = ? WHERE id = ?").run(uuid(1, 0), seed);
+  addDiscoveryFeedback(userId, { action: "block_artist", artistName: "Artist 1" });
+  const song = (n: number, artistName = `Artist ${n}`, title = `Song ${n}`) => ({
+    recordingId: uuid(2, n),
+    title,
+    artistId: uuid(3, n),
+    artistName,
+    albumId: uuid(4, n),
+    albumTitle: "Album",
+    durationMs: 200_000,
+    genres: [],
+    cover: null,
+  });
+  const related = vi
+    .spyOn(metadata, "getRelatedTracks")
+    .mockResolvedValue([
+      song(0, "Slowdive", tracks[1]!.title),
+      ...Array.from({ length: 30 }, (_, n) => song(n + 1)),
+      { ...song(40, "Artist 3", "Another"), artistId: uuid(3, 3) },
+    ]);
+  const play = async (body: object) => {
+    const response = await signedInAs(testUser(userId))
+      .route("/", api)
+      .request("/library/radio", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ trackIds: [seed], ...body }),
+      });
+    return (await response.json()) as {
+      tracks: { libraryTrackId: number }[];
+      newSongs: { artist: string; trackMbid: string; streamPath: string }[];
+    };
+  };
+
+  const small = await play({ limit: 10, newSongs: true, heard: [uuid(2, 2)] });
+  assert.equal(small.tracks.length, 2);
+  assert.equal(small.newSongs.length, 8);
+  const artists = small.newSongs.map(({ artist }) => artist);
+  assert.equal(new Set(artists).size, 8);
+  // Every song the station may offer, so a wrong one can't hide behind the draw.
+  const all = await play({ limit: 60, newSongs: true, heard: [uuid(2, 2)] });
+  assert.equal(all.newSongs.length, 28);
+  artists.push(...all.newSongs.map(({ artist }) => artist));
+  for (const name of ["Slowdive", "Artist 1", "Artist 2"]) assert.ok(!artists.includes(name));
+  assert.match(small.newSongs[0]!.streamPath, /^\/previews\?artistName=Artist.*trackMbid=/);
+
+  for (let n = 0; n < 8; n++) addArtist(`Band ${n}`, 6, ["shoegaze"]);
+  const full = await play({ newSongs: true });
+  assert.deepEqual([full.tracks.length, full.newSongs.length], [20, 5]);
+
+  related.mockRejectedValue(new Error("offline"));
+  const offline = await play({ newSongs: true });
+  assert.deepEqual([offline.tracks.length, offline.newSongs.length], [25, 0]);
+
+  related.mockClear();
+  assert.deepEqual((await play({})).newSongs, []);
+  ytdlp.mockReturnValue(false);
+  assert.deepEqual((await play({ newSongs: true })).newSongs, []);
+  assert.equal(related.mock.calls.length, 0);
 });

@@ -247,6 +247,18 @@ export const normalizeStreamQueueTrack = ({
     recordHistory: true,
   });
 
+/** Mixes the songs in evenly, so 5 in a list of 20 come after every fourth. */
+export function spreadThrough<T>(tracks: T[], songs: T[]) {
+  const total = tracks.length + songs.length;
+  const rest = [...tracks];
+  const mixed: T[] = [];
+  for (const [index, song] of songs.entries()) {
+    const position = Math.floor(((index + 1) * total) / songs.length) - 1;
+    mixed.push(...rest.splice(0, position - mixed.length), song);
+  }
+  return [...mixed, ...rest];
+}
+
 export type PlaylistOrigin = { provider: BrowseProvider; id: string };
 
 export function playlistPlaybackSource(

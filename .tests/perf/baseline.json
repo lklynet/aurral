@@ -12,7 +12,7 @@
       "cold": 1,
       "warm": 1
     },
-    "bytes": 2549,
+    "bytes": 2582,
     "scans": [
       "users"
     ]
@@ -1048,7 +1048,7 @@
       "cold": 2,
       "warm": 2
     },
-    "bytes": 1318,
+    "bytes": 1339,
     "scans": [
       "flows",
       "playlists"
@@ -1106,7 +1106,7 @@
       "cold": 4,
       "warm": 4
     },
-    "bytes": 1231,
+    "bytes": 1252,
     "scans": []
   },
   "listening history": {
@@ -1962,8 +1962,35 @@
       "cold": 41,
       "warm": 22
     },
-    "firstBytes": 12390,
-    "bytes": 12386,
+    "firstBytes": 12404,
+    "bytes": 12400,
+    "scans": [],
+    "calls": {
+      "metadata": {
+        "cold": 1,
+        "warm": 0
+      }
+    }
+  },
+  "song radio with new songs": {
+    "queries": {
+      "cold": 40,
+      "warm": 38
+    },
+    "rows": {
+      "cold": 3174,
+      "warm": 3157
+    },
+    "changes": {
+      "cold": 1,
+      "warm": 0
+    },
+    "sorts": {
+      "cold": 28,
+      "warm": 28
+    },
+    "firstBytes": 12503,
+    "bytes": 12476,
     "scans": [],
     "calls": {
       "metadata": {
@@ -1989,8 +2016,8 @@
       "cold": 43,
       "warm": 24
     },
-    "firstBytes": 12414,
-    "bytes": 12417,
+    "firstBytes": 12428,
+    "bytes": 12431,
     "scans": [],
     "calls": {
       "metadata": {
@@ -2057,8 +2084,8 @@
   },
   "track preview": {
     "queries": {
-      "cold": 3,
-      "warm": 3
+      "cold": 4,
+      "warm": 4
     },
     "rows": {
       "cold": 2,
@@ -2079,7 +2106,7 @@
   },
   "track download prepare": {
     "queries": {
-      "cold": 5,
+      "cold": 6,
       "warm": 4
     },
     "rows": {
@@ -2816,7 +2843,7 @@
       "cold": 4,
       "warm": 4
     },
-    "bytes": 12467,
+    "bytes": 12492,
     "scans": [
       "job_schedules",
       "jobs"
