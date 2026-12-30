@@ -715,12 +715,17 @@ function blockedVideoJobs(
   allowed: PlaylistTrack[],
 ) {
   if (incoming.length === allowed.length) return;
-  const blocked = new Set(incoming.map(sourceVideoKey).filter(Boolean));
-  for (const track of allowed) blocked.delete(sourceVideoKey(track));
+  const kept = new Set(allowed);
+  const blocked = incoming.filter((track) => track.sourceVideoId && !kept.has(track));
+  const ids = new Set(blocked.map(sourceVideoKey));
+  const legacy = new Set(blocked.map(buildCoreTrackIdentity));
   return new Set(
-    current.flatMap((track) =>
-      track.canonicalJobId && blocked.has(sourceVideoKey(track)) ? [track.canonicalJobId] : [],
-    ),
+    current.flatMap((track) => {
+      const hidden = track.sourceVideoId
+        ? ids.has(track.sourceVideoId)
+        : legacy.has(buildCoreTrackIdentity(track));
+      return hidden && track.canonicalJobId ? [track.canonicalJobId] : [];
+    }),
   );
 }
 

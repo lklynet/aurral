@@ -1324,6 +1324,8 @@ function toPlaylistSong(
       })
     : null;
   if (owned) {
+    // A Library song ID only identifies an album track, which may have other cuts.
+    const id = listed.matchedFileId ? playlistSongId("shared-song", playlist.id, job) : null;
     return {
       ...toSong(
         {
@@ -1333,9 +1335,15 @@ function toPlaylistSong(
           ratings: viewer.ratings,
           playStats: viewer.playStats,
         },
-        owned.track,
+        id
+          ? {
+              ...owned.track,
+              files: owned.track.files.filter((file) => file.path === job.finalPath),
+            }
+          : owned.track,
         playlistCopyAlbum(owned, listed),
       ),
+      ...(id && { id, path: id }),
       ...(customCoverArt && { coverArt: customCoverArt }),
     };
   }
@@ -1352,16 +1360,27 @@ function playlistOwnsJob(
   if (!playlist || !job) return false;
   if (String(job.playlistType || "") === String(playlist.id || "")) return true;
   return (playlist.tracks || []).some(
-    (track) => String(track.canonicalJobId || "") === String(job.id || ""),
+    (track) =>
+      track.canonicalJobId === job.id ||
+      (Boolean(track.matchedFileId) && track.membershipId === job.id),
   );
 }
+
+const matchedPlaylistTrack = (playlist: PlaylistOwner, key: string) =>
+  playlist.tracks?.find((track) => track.matchedFileId && track.membershipId === key);
 
 // A flow song id names the song, not the job that downloaded it, so look through
 // the flow's current jobs as well. Ids a client still holds from before are the
 // job id, and resolve directly for as long as that job exists.
 function jobForPlaylistSongKey(playlist: PlaylistOwner, songKind: string, key: string) {
   const direct = downloadTracker.getJob(key);
-  if (direct || songKind !== "flow-song") return direct ?? null;
+  if (direct) return direct;
+  if (songKind === "shared-song") {
+    const track = matchedPlaylistTrack(playlist, key);
+    return track
+      ? (playlistJobEntries({ id: playlist.id, tracks: [track] })[0]?.job ?? null)
+      : null;
+  }
   return playlistJobs(playlist).find((job) => flowSongIdentity(job) === key) ?? null;
 }
 
@@ -1604,7 +1623,7 @@ function resolvePlaylistSongEntry(
     viewerForTargets(user, targets, Boolean(owned)),
     owned,
     customArtwork.get(String(job.id)) || null,
-    job,
+    matchedPlaylistTrack(playlist, job.id) ?? job,
     owned ? null : singlePathLoudness(job.finalPath),
   );
   return {

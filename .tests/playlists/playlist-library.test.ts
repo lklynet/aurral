@@ -1149,52 +1149,59 @@ test("releasing one copy of a doubled track keeps the download the other copy us
   assert.equal(downloadTracker.getJob(jobId)?.status, "pending");
 });
 
-test("blocking a video performer on sync hides the entry without deleting its file", async () => {
-  const owner = requireFixture(
-    userOps.createUser("listener", "hash", "user", { accessPlaylists: true, addAlbum: true }),
-  );
-  const video = {
-    artistName: "Radio Garden",
-    trackName: "Mira Dawn - Night Sky",
-    albumName: null,
-    sourceVideoId: "video000001",
-    sourceIsVideo: true,
-    durationMs: 200_000,
-  };
-  const removed = {
-    artistName: "Other Band",
-    trackName: "Leaving",
-    albumName: "Sea",
-    sourceVideoId: "video000002",
-    sourceIsVideo: true,
-  };
-  const { playlist, jobFor } = await createPlaylist([video, removed], {
-    ownerUserId: owner.id,
-    importSource: { ...synced, provider: "youtube-music-playlist", externalId: "PLabcdefghij_456" },
+for (const legacy of [false, true]) {
+  test(`blocking a video performer hides the entry without deleting its file ${legacy ? "before video IDs were stored" : "on sync"}`, async () => {
+    const owner = requireFixture(
+      userOps.createUser("listener", "hash", "user", { accessPlaylists: true, addAlbum: true }),
+    );
+    const video = {
+      artistName: "Radio Garden",
+      trackName: "Mira Dawn - Night Sky",
+      albumName: null,
+      sourceVideoId: "video000001",
+      sourceIsVideo: true,
+      durationMs: 200_000,
+    };
+    const removed = {
+      artistName: "Other Band",
+      trackName: "Leaving",
+      albumName: "Sea",
+      sourceVideoId: "video000002",
+      sourceIsVideo: true,
+    };
+    const original = legacy ? { ...video, sourceVideoId: undefined } : video;
+    const { playlist, jobFor } = await createPlaylist([original, removed], {
+      ownerUserId: owner.id,
+      importSource: {
+        ...synced,
+        provider: "youtube-music-playlist",
+        externalId: "PLabcdefghij_456",
+      },
+    });
+    const job = jobFor(video);
+    downloadTracker.setDownloading(job.id);
+    const file = await writeAudio({
+      artistName: "Mira Dawn",
+      trackName: "Night Sky",
+      albumName: "Moon",
+    });
+    downloadTracker.setDone(job.id, file, "Moon");
+    const gone = await finishDownload(jobFor(removed));
+    db.prepare("UPDATE library_media_files SET duration_ms = ? WHERE path = ?").run(200_000, file);
+    addDiscoveryFeedback(owner.id, { action: "block_artist", artistName: "Mira Dawn" });
+    await operations.processPlaylistOperation({
+      kind: "static-playlist-update",
+      playlistId: playlist.id,
+      tracks: [video],
+      hasTracksUpdate: true,
+      mergeImportSource: true,
+    });
+    assert.equal(config.flowPlaylistConfig.getStaticPlaylist(playlist.id)?.tracks.length, 0);
+    await assert.rejects(fs.access(gone), { code: "ENOENT" });
+    await assertStillInLibrary(file);
+    assert.equal(downloadTracker.getJob(job.id)?.status, "done");
   });
-  const job = jobFor(video);
-  downloadTracker.setDownloading(job.id);
-  const file = await writeAudio({
-    artistName: "Mira Dawn",
-    trackName: "Night Sky",
-    albumName: "Moon",
-  });
-  downloadTracker.setDone(job.id, file, "Moon");
-  const gone = await finishDownload(jobFor(removed));
-  db.prepare("UPDATE library_media_files SET duration_ms = ? WHERE path = ?").run(200_000, file);
-  addDiscoveryFeedback(owner.id, { action: "block_artist", artistName: "Mira Dawn" });
-  await operations.processPlaylistOperation({
-    kind: "static-playlist-update",
-    playlistId: playlist.id,
-    tracks: [video],
-    hasTracksUpdate: true,
-    mergeImportSource: true,
-  });
-  assert.equal(config.flowPlaylistConfig.getStaticPlaylist(playlist.id)?.tracks.length, 0);
-  await assert.rejects(fs.access(gone), { code: "ENOENT" });
-  await assertStillInLibrary(file);
-  assert.equal(downloadTracker.getJob(job.id)?.status, "done");
-});
+}
 
 test("a synced playlist that drops a track deletes the file it downloaded only when removed tracks are not kept", async () => {
   const track = { artistName: "Sync Band", albumName: "Rotation", trackName: "Rotated Out" };
@@ -1458,7 +1465,12 @@ test("a YouTube video can match a Library recording without changing its source 
 });
 
 test("a video uses the matching cut when the same album track has two files", async () => {
-  const song = { artistName: "Artist One", trackName: "Moonlight", albumName: "Moon" };
+  const song = {
+    artistName: "Artist One",
+    trackName: "Moonlight",
+    albumName: "Moon",
+    tags: recordingTag(studioId),
+  };
   const file = await writeAudio(song);
   const longer = path.join(path.dirname(file), "001.flac");
   await fs.copyFile(file, longer);
@@ -1474,7 +1486,11 @@ test("a video uses the matching cut when the same album track has two files", as
     sourceIsVideo: true,
     durationMs: 200_000,
   };
-  const { playlist, jobFor } = await createPlaylist([video]);
+  const owner = requireFixture(
+    userOps.createUser("owner", "hash", "user", { accessPlaylists: true }),
+  );
+  const user = testUser(owner.id, { permissions: { accessPlaylists: true } });
+  const { playlist, jobFor } = await createPlaylist([video], { ownerUserId: owner.id });
   const {
     resolveDirectLibraryPlaylistTrack,
     staticPlaylistTrackSummaries,
@@ -1493,7 +1509,32 @@ test("a video uses the matching cut when the same album track has two files", as
   assert.equal((await collectPlaylistFileTracks(playlist.id))[0]?.path, file);
   assert.equal(pickPinnedLibraryPath(pinnedLibraryPaths(saved.tracks), track), file);
 
+  const { resolveQueueTracks } = await import("../../backend/services/queueResolution.ts");
+  const refs = [{ jobId: track.membershipId, songId: "song:recording:" + studioId }];
+  const restored = requireFixture(resolveQueueTracks(user, refs)[0]);
+  assert.equal(restored.durationMs, 200_000);
+  assert.equal(restored.streamPath, "/playlists/stream/" + track.membershipId);
+  const response = await signedInAs(user)
+    .route("/", api)
+    .request("/playlists/jobs/" + playlist.id);
+  assert.equal(response.status, 200);
+  assert.partialDeepStrictEqual(await response.json(), [
+    {
+      id: track.membershipId,
+      usePlaylistStream: true,
+      libraryTrackId: track.libraryTrackId,
+      libraryAlbumId: track.libraryAlbumId,
+    },
+  ]);
+  const item = requireFixture(
+    subsonic.getSubsonicPlaylist(subsonic.idFor("shared", playlist.id), user)?.entry[0],
+  );
+  assert.equal(subsonic.resolveStreamPath(item.id, user), file);
+  assert.equal(item.duration, 200);
+  assert.equal(subsonic.resolveStreamPath(item.id, testUser(owner.id + 1)), null);
   db.prepare("UPDATE library_media_files SET available = 0 WHERE path = ?").run(file);
+  assert.equal(subsonic.resolveStreamPath(item.id, user), null);
+  assert.deepEqual(resolveQueueTracks(user, refs), [null]);
   assert.equal(resolveDirectLibraryPlaylistTrack(track.membershipId), null);
   assert.deepEqual(await collectPlaylistFileTracks(playlist.id), []);
   assert.deepEqual(staticPlaylistJobs(saved), []);

@@ -160,8 +160,17 @@ export function queueTrackLookup(trackIds: number[], source?: "local") {
   const artists = new Map(library.artists.map((artist) => [artist.id, artist]));
   const albums = new Map(library.albums.map((album) => [album.id, album]));
   const tracks = new Map(library.tracks.map((track) => [track.id, track]));
-  return (trackId: number, preferredAlbum?: number | null, fileId?: number) => {
-    const track = tracks.get(trackId);
+  return (
+    trackId: number,
+    preferredAlbum?: number | null,
+    fileId?: number,
+    matchedFileId?: number | null,
+  ) => {
+    const original = tracks.get(trackId);
+    const track =
+      original && matchedFileId
+        ? { ...original, files: original.files.filter((file) => file.id === matchedFileId) }
+        : original;
     const match = selectPlayableQueueTrack(track, albums, preferredAlbum);
     if (!track || !match || (fileId !== undefined && fileId !== match.file.id)) return null;
     return buildQueueTrackFromLibraryEntry(
