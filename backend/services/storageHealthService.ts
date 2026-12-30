@@ -543,7 +543,11 @@ type DownloadClientConnection = {
   serverState?: string;
   downloadPath?: string | null;
   downloadPathDenied?: boolean;
-  directories?: { completedPath?: string | null; destDir?: string | null };
+  directories?: {
+    completedPath?: string | null;
+    destDir?: string | null;
+    categoryDestDir?: string | null;
+  };
 };
 type DownloadClientSectionOptions = {
   client: {
@@ -727,8 +731,22 @@ async function checkSabnzbdSection() {
     title: "SABnzbd downloads",
     isEnabled: (config) => config.enabled === true,
     skipReason: "SABnzbd is not enabled.",
-    resolveCompletedPath: (_config, connection) =>
-      String(connection.downloadPath || connection.directories?.destDir || "").trim(),
+    resolveCompletedPath: (_config, connection) => {
+      const completedDir = String(
+        connection.downloadPath || connection.directories?.destDir || "",
+      ).trim();
+      const categoryDir = connection.directories?.categoryDestDir?.replace(/\*$/, "");
+      if (!categoryDir) return completedDir;
+      if (path.posix.isAbsolute(categoryDir) || looksLikeExternalOnlyPath(categoryDir)) {
+        return categoryDir;
+      }
+      if (!completedDir) return "";
+      const remotePath =
+        looksLikeExternalOnlyPath(completedDir) || completedDir.startsWith("//")
+          ? path.win32
+          : path.posix;
+      return remotePath.join(completedDir, categoryDir);
+    },
     missingPathFix:
       "Configure SABnzbd's Completed Download Folder, then make that reported path readable and writable by Aurral through a shared mount or a SABnzbd remote path mapping.",
     pathFix: () =>

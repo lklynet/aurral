@@ -106,8 +106,12 @@ export const getAlbumMonitoredState = (album: AlbumMonitoredRef | null) => {
   return monitored === true && album.monitorMode !== "unmonitored";
 };
 
+// Downloading is how missing music starts being watched, so it is never marked as not watched.
+export const isUnwatched = (watching: boolean | null, hasMissing: boolean) =>
+  watching === false && !hasMissing;
+
 export function watchMenuAction(kind: "album" | "track", watching: boolean, hasMissing: boolean) {
-  if (!watching && hasMissing) return null;
+  if (!watching && !isUnwatched(watching, hasMissing)) return null;
   if (watching)
     return {
       label: `Stop watching ${kind}`,

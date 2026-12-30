@@ -7,6 +7,7 @@ import {
   describeAlbumMonitoringResult,
   describeMonitoringError,
   getAlbumMonitoredState,
+  isUnwatched,
   watchMenuAction,
   shouldConfirmUnmonitor,
   summarizeMonitoring,
@@ -189,6 +190,13 @@ test("missing music uses the download action to start watching", () => {
   assert.equal(watchMenuAction("track", false, false)?.label, "Watch track");
   assert.equal(watchMenuAction("album", true, true)?.label, "Stop watching album");
   assert.equal(watchMenuAction("track", true, false)?.label, "Stop watching track");
+});
+
+test("only music in the Library is marked as not watched", () => {
+  assert.equal(isUnwatched(false, false), true);
+  assert.equal(isUnwatched(false, true), false);
+  assert.equal(isUnwatched(true, false), false);
+  assert.equal(isUnwatched(null, false), false);
 });
 
 test("the album download is offered for unmonitored Aurral albums with missing tracks", () => {

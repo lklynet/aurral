@@ -50,7 +50,7 @@ import {
   TRACK_PLAY_COUNT,
   trackGenrePredicate,
 } from "./pageSql.ts";
-import { getLibraryGenreStats } from "./genres.ts";
+import { getLibraryGenreStats, getLibraryPageGenres } from "./genres.ts";
 import { indexedGenresSelectSql, toIndexedEntityGenres } from "./effectiveGenres.ts";
 import {
   artistAlbumIdsSql,
@@ -625,7 +625,7 @@ function getAlbumTrackPage(
     genres:
       options.includeGenres === false
         ? []
-        : getLibraryGenreStats({ sourceFilter, availableOnly: false }),
+        : getLibraryPageGenres({ sourceFilter, availableOnly: false }),
   };
 }
 
@@ -1113,7 +1113,7 @@ function hydrateAlbumPage(
       }).artists,
     );
   }
-  const genres = includeGenres ? getLibraryGenreStats({ sourceFilter, availableOnly }) : [];
+  const genres = includeGenres ? getLibraryPageGenres({ sourceFilter, availableOnly }) : [];
   return {
     kind: "albums",
     page: currentPage,
@@ -1234,7 +1234,7 @@ function hydrateAlbumOrTrackPage(
       }).artists,
     );
   }
-  const genres = includeGenres ? getLibraryGenreStats({ sourceFilter, availableOnly }) : [];
+  const genres = includeGenres ? getLibraryPageGenres({ sourceFilter, availableOnly }) : [];
   return {
     kind: "tracks",
     page: currentPage,
@@ -1433,7 +1433,7 @@ function hydrateEntityPage(
       albums: [],
       tracks: [],
       genres: req.includeGenres
-        ? getLibraryGenreStats({ sourceFilter: req.sourceFilter, availableOnly: req.availableOnly })
+        ? getLibraryPageGenres({ sourceFilter: req.sourceFilter, availableOnly: req.availableOnly })
         : [],
     };
   }
@@ -2055,7 +2055,7 @@ export function getLibraryHome({
 
   const uniqueAlbumIds = [...new Set([...plays, ...random, ...newest, ...played, ...released])];
   const { artists, albums } = hydrateAlbumCards(uniqueAlbumIds, sourceFilter);
-  const genres = compact ? [] : getLibraryGenreStats({ sourceFilter, availableOnly: LIBRARY_VIEW });
+  const genres = compact ? [] : getLibraryPageGenres({ sourceFilter, availableOnly: LIBRARY_VIEW });
   const { total, trackTotal } = getHomeTotals(sourceFilter, revision);
   const hasItems = total > 0 || uniqueAlbumIds.length > 0 || genres.length > 0;
 

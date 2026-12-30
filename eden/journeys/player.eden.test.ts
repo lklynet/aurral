@@ -176,6 +176,18 @@ async function sortSurvivesRemoval(page: Page, { path, titles }: Playlist) {
   assert.equal(await heading.getAttribute("aria-sort"), "ascending");
 }
 
+async function optionalColumnsAreRemembered(page: Page, { path }: Playlist) {
+  await page.goto(web + path);
+  const added = page.getByRole("columnheader", { name: "Date added" });
+  await page.getByRole("columnheader", { name: "Title" }).waitFor();
+  assert.equal(await added.count(), 0);
+  await button(page, "Columns").click();
+  await page.getByRole("menuitemcheckbox", { name: "Date added" }).click();
+  await added.waitFor();
+  await page.reload();
+  await added.waitFor();
+}
+
 async function titleFindsPlayingSong(page: Page, { path, titles }: Playlist) {
   const title = titles.at(-1) ?? "";
   await page.goto(web + path);
@@ -349,6 +361,7 @@ test("a listener keeps control of the queue, player and playlists in a real brow
       await missingSongsDownloadOneByOne(page);
       await mixedSelectionReachesPlaylist(page, playlist);
       await sortSurvivesRemoval(page, playlist);
+      await optionalColumnsAreRemembered(page, playlist);
       await titleFindsPlayingSong(page, playlist);
       await panelKeepsItsWidth(page);
       await dialogsOpenAboveThePlayer(page, playlist);

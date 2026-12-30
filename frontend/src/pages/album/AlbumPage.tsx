@@ -85,7 +85,8 @@ import {
 } from "../library/libraryShared.tsx";
 
 import { albumDiscHeadings, mergeAlbumTracks, type MergedAlbumTrack } from "./mergeAlbumTracks.ts";
-import { OwnedTrackMark, useReleasePreviewQueue, useReleaseTracks } from "./releaseTracks.tsx";
+import { getAlbumMonitoredState, isUnwatched } from "../../utils/monitoring.ts";
+import { useReleasePreviewQueue, useReleaseTracks } from "./releaseTracks.tsx";
 import { useAlbumDownload } from "./useAlbumDownload.ts";
 import { useLibraryAlbumState } from "./useLibraryAlbumState.ts";
 import { useReleaseCover } from "./useReleaseCover.ts";
@@ -281,7 +282,6 @@ function buildLibraryAlbumRow(params: {
   previewRelease: string | undefined;
   tracksPlaceholder: boolean;
   splitEditions: boolean;
-  hasMissingTracks: boolean;
   creditFor: (track: ReleaseGroupTrack) => string | null;
 }): TrackListRow {
   const { track, entry } = params;
@@ -314,10 +314,10 @@ function buildLibraryAlbumRow(params: {
     params.tracksPlaceholder,
     releaseTrack,
   );
-  const showOwnedMark = [hasFile, params.hasMissingTracks, !row.trailing].every(Boolean);
 
   return {
     ...row,
+    badge: getAlbumMonitoredState(params.libraryAlbum) ? row.badge : null,
     ...(hasFile && params.preview.hasPreviews && params.preview.libraryPlayback(track)),
     ...(overrideTitle && { title: overrideTitle }),
     section: params.section,
@@ -332,7 +332,6 @@ function buildLibraryAlbumRow(params: {
       rowSubtitle: row.subtitle,
       creditFor: params.creditFor,
     }),
-    ...(showOwnedMark && { trailing: <OwnedTrackMark /> }),
     time: resolveLibraryTrackTime(hasFile, row.time, track, releaseTrack),
     timeMissing: false,
     ...previewPlayback,
@@ -356,7 +355,6 @@ function buildAlbumTrackRow(params: {
   previewRelease: string | undefined;
   tracksPlaceholder: boolean;
   splitEditions: boolean;
-  hasMissingTracks: boolean;
   creditFor: (track: ReleaseGroupTrack) => string | null;
 }): TrackListRow {
   const { entry, section } = params;
@@ -1538,7 +1536,6 @@ function useAlbumPresentation(params: {
       previewRelease: rel.editions.previewRelease,
       tracksPlaceholder,
       splitEditions,
-      hasMissingTracks,
       creditFor,
     }),
     ...override,
@@ -1560,6 +1557,7 @@ function useAlbumPresentation(params: {
       status,
     }),
     status,
+    unwatched: isUnwatched(lib.albumState.albumMonitored, hasMissingTracks),
     libraryCover,
     cover,
     artwork,
@@ -1702,7 +1700,7 @@ function AlbumPage() {
             albumFriend={view.friendCtx.albumFriend}
             meta={view.meta}
             editionSelect={rel.editions.select}
-            unmonitored={Boolean(lib.libraryAlbum && lib.albumState.albumMonitored === false)}
+            unmonitored={view.unwatched}
           />
         }
         status={
