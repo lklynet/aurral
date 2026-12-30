@@ -7,7 +7,13 @@ import { getPathMappings, resolveLocalPath } from "./pathMappings.ts";
 import type { NzbgetClient } from "./nzbgetClient.ts";
 
 const isPresent = (value: string | null): value is string => Boolean(value);
-const realpathOr = (dir: string) => fs.realpath(dir).catch(() => dir);
+// A missing path resolves through its nearest folder that exists, so it still
+// compares with resolved paths when a link leads there.
+const realpathOr = (dir: string): Promise<string> =>
+  fs.realpath(dir).catch(async () => {
+    const parent = path.dirname(dir);
+    return parent === dir ? dir : path.join(await realpathOr(parent), path.basename(dir));
+  });
 
 function safePathParts(value: unknown) {
   const parts = String(value || "").split(/[\\/]/);
@@ -260,24 +266,45 @@ function assertSafeAncestryMatch({
   }
 }
 
+async function checkMissingSabnzbdStorage(
+  target: string,
+  parents: string[],
+  client: string,
+  status?: string | null,
+) {
+  if (client !== "sabnzbd" || status !== "Completed") return;
+  // A reachable download root does not imply its separately mounted category is reachable.
+  const missing = await realpathOr(target);
+  const [parent] = parents
+    .filter((candidate) => isPathInsideRoot(missing, candidate))
+    .sort((a, b) => b.length - a.length);
+  if (!parent || !(await lstatIfExists(parent))?.isDirectory())
+    throw new Error("SABnzbd completed download path is unavailable");
+}
+
 export async function removeSabnzbdDownloadFolder(
-  historyItem: { storage?: string | null; name?: string | null } | null | undefined,
+  historyItem:
+    | { storage?: string | null; name?: string | null; status?: string | null }
+    | null
+    | undefined,
   directories: SabnzbdDirectories,
   category: unknown,
   client: { key: string; name: string },
   otherStorages: string[] = [],
 ) {
-  const storage = String(historyItem?.storage || "").trim();
+  const { storage: reportedStorage, name, status } = historyItem ?? {};
+  const storage = String(reportedStorage || "").trim();
   if (!storage) return;
 
   const toLocal = buildExternalLocalMapper(client.key);
   const target = toLocal(storage);
   if (!target) throw new Error(`${client.name} download folder is missing or unmapped`);
 
-  const stat = await lstatIfExists(target);
-  if (!stat) return;
-
   const parents = await resolveSabnzbdAllowedParents(directories, category, client.name, toLocal);
+  if (!(await lstatIfExists(target))) {
+    await checkMissingSabnzbdStorage(target, parents, client.key, status);
+    return;
+  }
   const { download, below, realTarget } = await locateSabnzbdJobFolder({
     target,
     parents,
@@ -287,7 +314,7 @@ export async function removeSabnzbdDownloadFolder(
   assertSafeAncestryMatch({
     below,
     download,
-    jobName: String(historyItem?.name || "").trim(),
+    jobName: String(name || "").trim(),
     otherStorages,
     toLocal,
     clientName: client.name,
