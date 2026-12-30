@@ -6,6 +6,7 @@ import { fetchAudioRange } from "./ytdlpFast.ts";
 import { clearAudioLinks, linkExpiresAt, type DirectAudio } from "./ytdlpProcess.ts";
 import {
   deniedVideos,
+  firstFound,
   resolvePreviewHere,
   resolvePreviewUrlHere,
   type FastYtdlpPrepareTrack,
@@ -44,7 +45,7 @@ function resolve(
   if (cached && (purpose === "hover" || cached.purpose === "preview")) return cached.promise;
   const id = expired?.info.id ?? undefined;
   const lookup = () => resolvePreviewHere(track, id, purpose);
-  const work = cached ? cached.promise.then((audio) => audio ?? lookup()) : lookup();
+  const work = cached ? firstFound([cached.promise, lookup()]) : lookup();
   return remember(key, purpose, work);
 }
 
@@ -54,8 +55,10 @@ function remember(key: string, purpose: Resolution["purpose"], work: Resolution[
     .catch(() => null)
     .then((audio) => {
       if (resolutions.get(key)?.promise !== promise) return audio;
-      if (audio) resolutions.set(key, entry, (linkExpiresAt(audio.url) - Date.now()) / 1000);
-      else resolutions.delete(key);
+      if (audio) {
+        entry.purpose = "preview";
+        resolutions.set(key, entry, (linkExpiresAt(audio.url) - Date.now()) / 1000);
+      } else resolutions.delete(key);
       return audio;
     });
   const entry = { purpose, promise };

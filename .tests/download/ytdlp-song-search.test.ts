@@ -1131,15 +1131,18 @@ test("a found song plays again without a search, until YouTube removes it", asyn
 
   const audio = vi.spyOn(client, "audio").mockImplementation(async (url) => audioFor(url));
   const found = vi.spyOn(youtubeSongSearch, "search").mockResolvedValue([songOf("NewaeB0jZAs")]);
-  const downloads = async () => {
+  const downloads = async (from = track) => {
     const results = await ytdlpSource.tracks.search(
-      { ...flowDreams, artistMbid: null, albumMbid: null, ...track },
+      { ...flowDreams, artistMbid: null, albumMbid: null, ...from },
       { upgrade: null, denied: new Set(), ephemeral: false },
     );
     return results.map(({ id }) => id);
   };
   assert.deepEqual(await downloads(), ["AbaeB0jZAso"]);
   assert.equal(found.mock.calls.length, 0);
+  // Another album's copy is fine to hear, but a download looks for the right one.
+  const other = { ...track, albumName: "Berth" };
+  assert.deepEqual(await downloads(other), ["NewaeB0jZAs"]);
   audio.mockResolvedValue(null);
   assert.deepEqual(await downloads(), ["NewaeB0jZAs"]);
 
@@ -1258,6 +1261,18 @@ test("a preview uses the official video when YouTube Music only has a longer ver
   assert.equal((await play)?.status, 206);
   assert.equal(videos.mock.calls.length, 2);
   assert.deepEqual(preview.mock.calls, [[url, { refresh: false }]]);
+
+  // A hover still busy with a published video doesn't hold up playing the official one.
+  const metadata = await import("../../backend/services/providers/metadataProvider.ts");
+  vi.spyOn(metadata, "getRecordingVideos").mockResolvedValue(["SlowVideo11"]);
+  const slow = Promise.withResolvers<null>();
+  vi.spyOn(client, "audio").mockReturnValue(slow.promise);
+  const recording = { ...track, trackMbid: "0f0b6b0e-6a10-4c8d-9d0c-0d1a3a0b7c15" };
+  const slowHover = previewStream(recording, request, "resolve");
+  assert.equal((await previewStream(recording, request))?.status, 206);
+  slow.resolve(null);
+  assert.equal(await slowHover, null);
+
   preview.mockResolvedValue({ ...audio, info: { ...audio.info, id: "IOqXiyqNAnU" } });
   assert.equal(await resolvePreviewHere(track), null);
 });

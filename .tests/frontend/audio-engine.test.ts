@@ -850,6 +850,17 @@ test("full previews count at the listening threshold and clip fallback never cou
   }
 });
 
+test("a song that fails says whether the listener wanted it to play", () => {
+  for (const wanted of [true, false]) {
+    const { engine, nodes } = setup();
+    const failed = vi.fn();
+    engine.load({ src: "/restored", autoplay: false, onLoadError: failed });
+    if (wanted) engine.play();
+    nodes[0]!.dispatchEvent(new Event("error"));
+    assert.deepEqual(failed.mock.calls, [[null, wanted]]);
+  }
+});
+
 test("a failed clip falls through to the second provider once before reporting a missing track", () => {
   for (const fullPreviewSrc of [undefined, "/full"]) {
     const { engine, nodes } = setup();

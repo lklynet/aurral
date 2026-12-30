@@ -221,14 +221,21 @@ async function searchSourceVideo(
   }
 }
 
-const couldBeTrack = async (track: ResolvedTrack, results: YtdlpResult[]) =>
+const couldBeTrack = async (
+  track: ResolvedTrack,
+  results: YtdlpResult[],
+  decisions = ["accept", "verify"],
+) =>
   (await buildSourceCandidates({ source: "ytdlp", results, request: track })).evaluations.some(
-    ({ decision }) => decision === "accept" || decision === "verify",
+    ({ decision }) => decisions.includes(decision),
   );
 
 async function knownSong(track: ResolvedTrack, denied: ReadonlySet<string>, ephemeral: boolean) {
+  // A search may still find a better copy than one that only could be the track.
   const fits = async (song: YoutubeSong) =>
-    !denied.has(song.id) && Boolean(song.cover || !ephemeral) && couldBeTrack(track, [song]);
+    !denied.has(song.id) &&
+    Boolean(song.cover || !ephemeral) &&
+    couldBeTrack(track, [song], ["accept"]);
   // YouTube may have removed the saved video. The download uses the same link right after.
   const saved = await savedYoutubeSong(track, fits);
   const playable = saved && (await videoAudio(saved.url)) ? saved : null;

@@ -748,7 +748,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         fullPreviewSrc: fullPreviews ? fullPreviewUrl(track) : undefined,
         autoplay,
         startAt,
-        onLoadError: async (error) => {
+        onLoadError: async (error, askedToPlay) => {
           loadedSignatureRef.current = null;
           // The saved stream may have moved. Wait for the fresh one before giving up on the song.
           const pending = pendingResolveRef.current;
@@ -763,7 +763,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
           if (missing) {
             resumeAtRef.current = null;
             noteFullSong(track, false);
-            dispatch({ type: "REMOVE_MISSING", entryId: track.entryId, autoplay });
+            dispatch({ type: "REMOVE_MISSING", entryId: track.entryId, autoplay: askedToPlay });
             if (skipsQuietly(track, cur)) return;
             showInfo(
               track.isPreview
@@ -773,7 +773,10 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
             return;
           }
           if (!flac && undecodable(error) && flacFallback(original)) {
-            loadTrackRef.current(stateRef.current, playbackIndex, { flac: true, autoplay });
+            loadTrackRef.current(stateRef.current, playbackIndex, {
+              flac: true,
+              autoplay: askedToPlay,
+            });
             return;
           }
           resumeAtRef.current = null;

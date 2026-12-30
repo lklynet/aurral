@@ -171,7 +171,7 @@ async function searchYoutube(
   return pickSong(request, videos, purpose, purpose === "prefetch");
 }
 
-const firstFound = <Found>(lookups: Promise<Found | null>[]) =>
+export const firstFound = <Found>(lookups: Promise<Found | null>[]) =>
   Promise.any(lookups.map(async (lookup) => (await lookup) ?? Promise.reject(new Error()))).catch(
     () => null,
   );

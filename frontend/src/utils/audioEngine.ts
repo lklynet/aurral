@@ -34,7 +34,7 @@ type AudioHandlers = {
   onEnd?: () => void;
   onStart?: () => void;
   onPlayed?: () => void;
-  onLoadError?: (error: MediaError | null) => void;
+  onLoadError?: (error: MediaError | null, askedToPlay: boolean) => void;
   onPlayBlocked?: () => void;
 };
 
@@ -71,6 +71,8 @@ type AudioEntry = {
   src: string;
   duration: number;
   wantsPlay: boolean;
+  /** Browsers can clear `wantsPlay` by refusing to play just before they report the error. */
+  askedToPlay: boolean;
   startAt: number;
   loaded: boolean;
   loading: boolean;
@@ -343,7 +345,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     entry.wantsPlay = false;
     if (entry.clip) node.pause();
     emit();
-    entry.handlers?.onLoadError?.(error);
+    entry.handlers?.onLoadError?.(error, entry.askedToPlay);
   }
 
   function bindAudio() {
@@ -529,6 +531,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
         ...sources,
         duration: options.duration ?? 0,
         wantsPlay: autoplay,
+        askedToPlay: autoplay,
         startAt,
         loaded: false,
         loading: autoplay,
@@ -578,6 +581,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
         return;
       }
       current.wantsPlay = true;
+      current.askedToPlay = true;
       current.loading = !current.loaded;
       if (current.finding) return emit();
       if (!node.src) return loadStream(current);
@@ -590,6 +594,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     pause() {
       if (!current) return;
       current.wantsPlay = false;
+      current.askedToPlay = false;
       current.playing = false;
       smart.restore(false);
       node.pause();
