@@ -445,7 +445,7 @@ test("recent picks follow the last artists played while the main list keeps to t
   assert.equal(picks().recent?.includes("Jazz Close"), false);
 });
 
-test("plays made while linked history is down are picked up by the next check", async () => {
+test("new plays update the picks from saved linked history without asking for it again", async () => {
   respond = () => new Response(JSON.stringify(RECENT_FILE), { headers: { ETag: '"outage"' } });
   useMirror("outage");
   const { updateListenHistory } = await import("../../backend/services/listeningHistory.ts");
@@ -454,7 +454,9 @@ test("plays made while linked history is down are picked up by the next check", 
   assert.ok(user);
   updateListenHistory(user.id, { listenbrainz: "listener" });
   const history = {
-    payload: { artists: [{ artist_name: "Metal Played", artist_mbid: mbid(1), listen_count: 50 }] },
+    payload: {
+      artists: [{ artist_name: "Metal Played", artist_mbid: mbid(1), listen_count: 5000 }],
+    },
   };
   const request = vi.spyOn(client, "listenbrainzRequest").mockResolvedValue(history);
   const check = async () => {
@@ -478,11 +480,13 @@ test("plays made while linked history is down are picked up by the next check", 
         source: "native-player",
       });
     }
+    request.mockClear();
     request.mockRejectedValue(new Error("Offline"));
-    assert.deepEqual(await check(), { skipped: true, reason: "history_unavailable" });
-    request.mockResolvedValue(history);
     assert.ok("refreshed" in ((await check()) ?? {}));
-    assert.equal(names(getUserDiscovery(user.id, 0).body.recentPicks)?.[0], "Jazz Close");
+    assert.equal(request.mock.calls.length, 0);
+    const { body } = getUserDiscovery(user.id, 0);
+    assert.equal(names(body.recommendations)?.[0], "Metal Close");
+    assert.equal(names(body.recentPicks)?.[0], "Jazz Close");
     assert.equal(await check(), null);
   } finally {
     request.mockRestore();
