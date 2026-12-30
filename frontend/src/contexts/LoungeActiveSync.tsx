@@ -328,7 +328,9 @@ export default function LoungeActiveSync({
       if (isFullSong(track)) audio.removeFromQueue(track.entryId);
       return !isFullSong(track);
     });
-    if (next.length > 0 && audio.currentTrack && isFullSong(audio.currentTrack)) audio.playNext();
+    const playing = audio.isPlaying || audio.isStarting;
+    if (playing && next.length > 0 && audio.currentTrack && isFullSong(audio.currentTrack))
+      audio.playNext();
   }, [audio, hostSyncReady]);
 
   useEffect(() => {

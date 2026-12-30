@@ -5,6 +5,7 @@ import { db } from "../config/db-sqlite.ts";
 import { youtubeLimited } from "./apiClients/youtubeLimit.ts";
 import { getBlockedTagKeys, hasBlockedTag } from "./discovery/blockedTags.ts";
 import { getBlockedArtistKeys } from "./discovery/feedback.ts";
+import { favoriteSongKey } from "./flows/favoriteTracks.ts";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
 import { buildImageProxyUrl } from "./imageProxyService.ts";
 import { resolveLibraryTracks } from "./libraryTrackLookup.ts";
@@ -48,8 +49,20 @@ async function similarSongs(seeds: string[], random: () => number) {
     .map(({ song }) => song);
 }
 
-function withoutUnwanted(songs: RelatedTrack[], userId: number | null, heard: string[]) {
-  const seen = new Set(heard.map((id) => id.toLowerCase()));
+type KnownSong = { artistName: string; trackName: string; trackMbid?: string | null };
+
+function withoutUnwanted(
+  songs: RelatedTrack[],
+  userId: number | null,
+  heard: string[],
+  avoid: KnownSong[],
+) {
+  const seen = new Set(
+    [...heard, ...avoid.map(({ trackMbid }) => trackMbid ?? "")].map((id) => id.toLowerCase()),
+  );
+  const avoided = new Set(
+    avoid.map(({ artistName, trackName }) => favoriteSongKey(artistName, trackName)),
+  );
   const blockedArtists = userId ? getBlockedArtistKeys(userId) : new Set<string>();
   const blockedTags = getBlockedTagKeys(userId);
   const wanted = songs
@@ -64,7 +77,11 @@ function withoutUnwanted(songs: RelatedTrack[], userId: number | null, heard: st
       durationMs: song.durationMs,
       cover: song.cover,
     }))
-    .filter((song) => !matchesArtistKeys(song, blockedArtists));
+    .filter(
+      (song) =>
+        !matchesArtistKeys(song, blockedArtists) &&
+        !avoided.has(favoriteSongKey(song.artistName, song.trackName)),
+    );
   // The same song on another album isn't new either, so its name alone also counts.
   const owned = resolveLibraryTracks(
     [...wanted, ...wanted.map(({ artistName, trackName }) => ({ artistName, trackName }))],
@@ -112,8 +129,9 @@ function pickNewSongs(songs: NewSong[], picked: NewSong[], count: number) {
  */
 export async function radioWithNewSongs({
   heard = [],
+  avoid = [],
   ...options
-}: RadioOptions & { heard?: string[] }) {
+}: RadioOptions & { heard?: string[]; avoid?: KnownSong[] }) {
   const limit = options.limit ?? DEFAULT_LIMIT;
   if (!canPlayNewSongs()) {
     return { tracks: toQueueTracks(await buildRadio(options)), newSongs: [] };
@@ -131,7 +149,7 @@ export async function radioWithNewSongs({
     () => similarSongs(seedRecordings(fitting.map(String)), random),
   ]) {
     if (picked.length >= wanted) break;
-    const songs = withoutUnwanted(await nearby(), options.userId, heard);
+    const songs = withoutUnwanted(await nearby(), options.userId, heard, avoid);
     picked = pickNewSongs(songs, picked, wanted);
   }
   const room = limit - picked.length;

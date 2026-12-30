@@ -8,7 +8,10 @@ import { bridgeSongs, songBridge } from "../../../services/songBridge.ts";
 import { shuffle } from "../../../../lib/shuffle.ts";
 import { canAccessCollections } from "../../../../lib/permissions.ts";
 import { canAccessPlaylistType } from "../../../services/downloadJobs/jobAccess.ts";
-import { playlistLibraryTrackIds } from "../../../services/playlists/playlistFileTracks.ts";
+import {
+  playlistLibraryTrackIds,
+  playlistSongs,
+} from "../../../services/playlists/playlistFileTracks.ts";
 import { buildRadio } from "../../../services/radio.ts";
 import { radioWithNewSongs } from "../../../services/radioNewSongs.ts";
 import { toQueueTracks } from "../../../services/queueTracks.ts";
@@ -74,6 +77,9 @@ export default new Hono<AppEnv>()
     }
     const userId = c.var.user.id > 0 ? c.var.user.id : null;
     const options = { userId, user: c.var.user, seed, exclude, limit };
-    if (newSongs) return c.json(await radioWithNewSongs({ ...options, heard }), 200);
+    if (newSongs) {
+      const avoid = playlistId ? playlistSongs(playlistId) : [];
+      return c.json(await radioWithNewSongs({ ...options, heard, avoid }), 200);
+    }
     return c.json({ tracks: toQueueTracks(await buildRadio(options)), newSongs: [] }, 200);
   });

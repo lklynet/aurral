@@ -820,8 +820,8 @@ test("every fifth radio song is new, more fill a small Library, and nothing bloc
       ...Array.from({ length: 30 }, (_, n) => song(n + 1)),
       { ...song(40, "Artist 3", "Another"), artistId: uuid(3, 3) },
     ]);
-  const play = async (body: object) => {
-    const response = await signedInAs(testUser(userId))
+  const play = async (body: object, user = testUser(userId)) => {
+    const response = await signedInAs(user)
       .route("/", api)
       .request("/library/radio", {
         method: "POST",
@@ -854,6 +854,34 @@ test("every fifth radio song is new, more fill a small Library, and nothing bloc
     exclude: tracks.map(({ id }) => String(id)),
   });
   assert.deepEqual([unrelated.tracks.length, unrelated.newSongs.length], [2, 8]);
+
+  // A playlist or flow has its missing songs and temporary files already.
+  const owner = testUser(userId, { permissions: { accessPlaylists: true, accessFlows: true } });
+  const saved = { artistName: "Slowdive", trackName: tracks[0]!.title };
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "Shoegaze",
+    ownerUserId: userId,
+    tracks: [
+      { ...saved, libraryTrackId: tracks[0]!.id },
+      { artistName: "Artist 5", trackName: "Song 5" },
+    ],
+  });
+  const flow = flowPlaylistConfig.createFlow({ name: "Flow", size: 5, ownerUserId: userId });
+  for (const [track, file] of [
+    [saved, "/music/Slowdive/0.flac"],
+    [{ artistName: "Someone", trackName: "Else", trackMbid: uuid(2, 6) }, "/flow/6.flac"],
+  ] as const) {
+    downloadTracker.setDone(String(downloadTracker.addJob(track, flow.id)), file);
+  }
+  for (const [playlistId, missing] of [
+    [playlist.id, "Artist 5"],
+    [flow.id, "Artist 6"],
+  ] as const) {
+    const { newSongs } = await play({ playlistId, limit: 60, newSongs: true }, owner);
+    const offered = newSongs.map(({ artist }) => artist);
+    assert.ok(offered.includes("Artist 7"));
+    assert.ok(!offered.includes(missing), missing);
+  }
 
   for (let n = 0; n < 8; n++) addArtist(`Band ${n}`, 6, ["shoegaze"]);
   const full = await play({ newSongs: true });
