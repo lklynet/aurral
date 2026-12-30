@@ -213,9 +213,17 @@ test("a nightly backup is skipped when it could fill the disk", async () => {
   const folder = path.join(state.dataDir, "backups");
   await fs.rm(folder, { recursive: true, force: true });
   const stats = await fs.statfs(state.dataDir);
-  const statfs = vi.spyOn(fs, "statfs").mockResolvedValue({ ...stats, bavail: 0 });
-  await runLocalBackup();
-  assert.deepEqual(await fs.readdir(folder), []);
+  const MB = 1024 ** 2;
+  const artwork = path.join(artworkDir, "large.image");
+  await fs.mkdir(artworkDir, { recursive: true });
+  await fs.writeFile(artwork, Buffer.alloc(4 * MB));
+  const database = Number(db.pragma("page_count", { simple: true })) * 4096;
+  const statfs = vi.spyOn(fs, "statfs");
+  for (const free of [0, 1024 * MB + database + MB]) {
+    statfs.mockResolvedValue({ ...stats, bsize: 1, bavail: free });
+    await runLocalBackup();
+    assert.deepEqual(await fs.readdir(folder), []);
+  }
   statfs.mockRestore();
   await runLocalBackup();
   assert.equal((await fs.readdir(folder)).length, 1);

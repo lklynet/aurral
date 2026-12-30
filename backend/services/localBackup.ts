@@ -15,14 +15,14 @@ const KEEP = 3;
 // A full disk stops Aurral from saving anything, so a backup never uses the last of it.
 const SPARE_BYTES = 1024 ** 3;
 
-async function hasRoom() {
+async function requireRoom(bytes: number) {
   const { bavail, bsize } = await fs.statfs(BACKUPS_DIR);
-  const database =
-    Number(db.pragma("page_size", { simple: true })) *
-    Number(db.pragma("page_count", { simple: true }));
-  // The snapshot and the zip made from it exist at the same time.
-  return bavail * bsize >= 2 * database + SPARE_BYTES;
+  if (bavail * bsize < bytes + SPARE_BYTES) throw new Error("Not enough disk space");
 }
+
+const databaseBytes = () =>
+  Number(db.pragma("page_size", { simple: true })) *
+  Number(db.pragma("page_count", { simple: true }));
 
 async function savedBackups() {
   return (await fs.readdir(BACKUPS_DIR)).filter((name) => NIGHTLY.test(name)).sort();
@@ -33,13 +33,11 @@ async function save(now: Date) {
   const newest = (await savedBackups()).at(-1);
   const savedAt = newest ? (await fs.stat(path.join(BACKUPS_DIR, newest))).mtimeMs : 0;
   if (!isBackupDue(savedAt, now)) return;
-  if (!(await hasRoom())) {
-    logger.warn("system", "Not enough disk space for a nightly backup", { folder: BACKUPS_DIR });
-    return;
-  }
+  await requireRoom(databaseBytes());
   const partial = path.join(BACKUPS_DIR, "nightly.partial");
   const { plan, release } = await createBackup("nightly");
   try {
+    await requireRoom(plan.totalSize);
     await pipeline(zipStream(plan), createWriteStream(partial));
     await fs.rename(partial, path.join(BACKUPS_DIR, `nightly-${now.toLocaleDateString("sv")}.zip`));
   } finally {
