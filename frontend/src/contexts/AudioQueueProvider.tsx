@@ -774,6 +774,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         },
         onStart: () => {
           if (stateRef.current.missingStreak > 0) dispatch({ type: "CLEAR_ERROR" });
+          noteFullSong(track, true);
           sendNowPlaying(track);
         },
         onPlayed: () =>
@@ -841,7 +842,14 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         if (controller.signal.aborted || !isFullSong(upcomingTrack)) return;
         noteFullSong(upcomingTrack, playable);
         // Radio moves on to the next song instead of playing half a minute of this one.
-        if (!playable) dispatch({ type: "REMOVE_ENTRY", entryId: upcomingTrack.entryId });
+        if (playable) return;
+        const failed =
+          failedSongsRef.current.inARow < MISSING_FULL_SONGS
+            ? [upcomingTrack]
+            : getUpcomingTracks(stateRef.current)
+                .map(({ track }) => track)
+                .filter(isFullSong);
+        for (const { entryId } of failed) dispatch({ type: "REMOVE_ENTRY", entryId });
       },
       controller.signal,
     );
@@ -1009,9 +1017,9 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       };
       refillRef.current = null;
       const request = ++radioRequestRef.current;
+      failedSongsRef.current = { ids: [], inARow: 0 };
       if (first && playQueue([first], { source })) return true;
       const revision = stateRef.current.queueRevision;
-      failedSongsRef.current.inARow = 0;
       const tracks = await fetchRadio(seed, {
         newSongs: wantsNewSongs(),
         failed: failedSongsRef.current.ids,

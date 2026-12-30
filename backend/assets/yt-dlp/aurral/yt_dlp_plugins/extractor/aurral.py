@@ -95,7 +95,7 @@ class AurralIE(InfoExtractor):
                 reply = {'ok': False, 'error': str(error)}
             send(reply)
             # An old session still works, so the song above did not wait for a new one.
-            if self._session_at and time.monotonic() - self._session_at > SESSION_SECONDS:
+            if reply['ok'] and self._session_at and time.monotonic() - self._session_at > SESSION_SECONDS:
                 try:
                     self._start_session()
                 except Exception:

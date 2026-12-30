@@ -203,7 +203,7 @@ async function findYoutubeAudio(
   const stop = new AbortController();
   const loadFound = async (lookup: Promise<YoutubeSong | null>) => {
     const song = await lookup;
-    return song && load(song);
+    return song && !stop.signal.aborted ? load(song) : null;
   };
   const published = loadFound(publishedYoutubeSong(track, fits, stop.signal));
   const searched = () => loadFound(searchYoutube(request, query, purpose, denied, stop.signal));
