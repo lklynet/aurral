@@ -36,6 +36,7 @@ export interface PlaylistTrackInput {
   addedAt?: unknown;
   sourceAddedAt?: unknown;
   sourceVideoId?: unknown;
+  sourceIsVideo?: unknown;
 }
 
 /** Date an import source reports for a track, or "unknown" when the source knows none. */
@@ -88,7 +89,10 @@ const normalizeOptionalTrackExtras = (track: PlaylistTrackInput) => {
     ...(libraryAlbumId && { libraryAlbumId }),
     ...(membershipId && { membershipId }),
     ...(addedByUserId && { addedByUserId }),
-    ...(sourceVideoId && { sourceVideoId }),
+    ...(sourceVideoId && {
+      sourceVideoId,
+      ...(track.sourceIsVideo === true && { sourceIsVideo: true }),
+    }),
     ...normalizeAddedDates(track),
   };
 };

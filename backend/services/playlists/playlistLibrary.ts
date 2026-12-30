@@ -15,6 +15,7 @@ import {
   reuseTrackForPlaylist,
 } from "../downloadJobs/fileReuse.ts";
 import { isPathWithin, readOnlyFolderPaths } from "../libraryFolders.ts";
+import { youtubeVideoCredit } from "../trackMatching/youtubeEvidence.ts";
 import { findLibraryCopies } from "../libraryTrackLookup.ts";
 import { removeLibraryMediaFiles } from "../libraryMediaStore.ts";
 import { removeSidecars } from "../libraryFiles/fileTransfer.ts";
@@ -164,8 +165,39 @@ const requeue = (job: DownloadJob, cause: JobCause) =>
   (job.status === "failed" &&
     downloadTracker.setPending(job.id, "Requested again", { asRetryCycle: true, cause }));
 
+// Video authors can be uploaders. Only trust a title credit when the Library
+// independently confirms the performer, full version title and length.
+function videoLibraryCopies(track: PlaylistTrack) {
+  if (
+    !track.sourceIsVideo ||
+    !track.durationMs ||
+    track.artistMbid ||
+    track.trackMbid ||
+    track.albumName ||
+    track.albumMbid
+  )
+    return [];
+  const credit = youtubeVideoCredit(track.trackName, track.artistName);
+  if (!credit) return [];
+  const matches = findLibraryCopies({ ...credit, durationMs: track.durationMs }).filter(
+    ({ copy, lengthGap }) =>
+      copy.artistName.toLowerCase() === credit.artistName.toLowerCase() &&
+      copy.trackName.toLowerCase() === credit.trackName.toLowerCase() &&
+      lengthGap <= MATCH_POLICY.selectedDurationGapMs,
+  );
+  const first = matches[0];
+  if (!first || matches.some(({ trackId }) => trackId !== first.trackId)) return [];
+  const channelCopies = findLibraryCopies({ ...track, trackName: credit.trackName });
+  return channelCopies.length ? [] : matches;
+}
+
+export function playlistLibraryCopies(track: PlaylistTrack) {
+  const copies = findLibraryCopies(track);
+  return copies.length ? copies : videoLibraryCopies(track);
+}
+
 async function findLibraryTrackMatch(track: PlaylistTrack, readOnlyFolders: readonly string[]) {
-  for (const { trackId, file, album } of findLibraryCopies(track)) {
+  for (const { trackId, file, album } of playlistLibraryCopies(track)) {
     if (
       file.source === "readonly" &&
       !readOnlyFolders.some((folder) => isPathWithin(folder, file.path))

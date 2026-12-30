@@ -191,6 +191,8 @@ test("client follows continuations, normalizes songs and videos, and reuses one 
   );
   assert.equal(result.tracks[0]?.sourceVideoId, "song0000001");
   assert.equal(result.tracks[1]?.sourceVideoId, "video000001");
+  assert.equal(result.tracks[0]?.sourceIsVideo, undefined);
+  assert.equal(result.tracks[1]?.sourceIsVideo, true);
   assert.deepEqual(result.stats, {
     sourceItems: 7,
     unavailable: 1,

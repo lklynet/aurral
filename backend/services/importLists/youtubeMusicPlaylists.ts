@@ -186,6 +186,7 @@ type ParsedYoutubeTrack = {
   albumName: string | null;
   durationMs: number | null;
   sourceVideoId: string;
+  sourceIsVideo?: boolean;
 };
 
 const youtubeRowMetadata = (row: YTNodes.MusicResponsiveListItem) => {
@@ -226,6 +227,7 @@ const parseYoutubeRow = (
       albumName,
       durationMs: normalizeDuration(row.duration),
       sourceVideoId: row.id,
+      ...(row.item_type === "video" && { sourceIsVideo: true }),
     },
   };
 };

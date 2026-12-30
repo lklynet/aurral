@@ -45,11 +45,11 @@ import { withPlaylistMutation } from "../downloadJobs/mutationGuards.ts";
 import { withLock } from "../jobs/queue.ts";
 import { flowRunSpec } from "../flows/flowTrackSource.ts";
 import type { DownloadJob } from "../downloadJobs/downloadTracker.ts";
-import type { ArtistMatchFields } from "../../../lib/artistMatch.ts";
+import { matchesArtistKeys } from "../../../lib/artistMatch.ts";
 import type { FlowConfig, StaticPlaylist } from "./flowPlaylistConfig.ts";
 import type { PlaylistTrack, PlaylistTrackInput } from "./playlistTracks.ts";
 import { schedulePlaylistMbidEnrichment } from "../playlistMbidEnrichmentService.ts";
-import { filterBlockedArtistsForUser } from "../discovery/feedback.ts";
+import { getBlockedArtistKeys } from "../discovery/feedback.ts";
 import {
   activatePlaylistDownloadGeneration,
   restoreDownloadJobCancellations,
@@ -65,6 +65,7 @@ import {
   jobAlbumConflicts,
   jobFitsPlaylistTrack,
   linkTracksToLibrary,
+  playlistLibraryCopies,
   releaseLibraryJobs,
 } from "./playlistLibrary.ts";
 import { unknownList } from "../../../lib/unknownList.ts";
@@ -118,12 +119,18 @@ function normalizeTrackList(value: unknown): PlaylistTrack[] {
     .filter((track): track is NonNullable<typeof track> => Boolean(track));
 }
 
-const filterBlockedPlaylistTracks = <T extends ArtistMatchFields>(
-  ownerUserId: unknown,
-  tracks: T[],
-) => {
+const filterBlockedPlaylistTracks = (ownerUserId: unknown, tracks: PlaylistTrack[]) => {
   if (ownerUserId == null) return tracks;
-  return filterBlockedArtistsForUser(String(ownerUserId), tracks);
+  const blocked = getBlockedArtistKeys(String(ownerUserId));
+  if (!blocked.size) return tracks;
+  return tracks.filter((track) => {
+    if (matchesArtistKeys(track, blocked)) return false;
+    // A blocked recording must not fall through to a new job under the channel name.
+    return (
+      !track.sourceIsVideo ||
+      !playlistLibraryCopies(track).some(({ copy }) => matchesArtistKeys(copy, blocked))
+    );
+  });
 };
 
 type OperationPayload = Record<string, unknown>;

@@ -151,6 +151,7 @@ async function createPlaylist(
   extra: {
     name?: string;
     playlistId?: string;
+    ownerUserId?: number;
     importSource?: typeof synced;
     downloadMissing?: boolean;
   } = {},
@@ -1358,6 +1359,93 @@ test("an imported YouTube song uses the copy already in the Library", async () =
   const { jobFor } = await createPlaylist([imported]);
   assert.equal(jobFor(imported).status, "done");
   assert.equal(jobFor(imported).finalPath, file);
+});
+
+test("a YouTube video can match a Library recording without changing its source credit", async () => {
+  const song = { artistName: "Nora Vale", trackName: "Skyline (Elm Remix)", albumName: "City" };
+  const file = await addLibraryFile(song);
+  db.prepare("UPDATE library_media_files SET duration_ms = ? WHERE path = ?").run(200_500, file);
+  const video = {
+    artistName: "Radio Garden",
+    trackName: "Nora Vale - Skyline (Elm Remix)",
+    sourceVideoId: "video000001",
+    sourceIsVideo: true,
+    albumName: null,
+    durationMs: 200_000,
+  };
+  const { playlist, jobFor } = await createPlaylist([video], {
+    importSource: { ...synced, provider: "youtube-music-playlist", externalId: "PLabcdefghij_123" },
+  });
+  assert.equal(jobFor(video).finalPath, file);
+  const saved = requireFixture(playlist.tracks[0]);
+  assert.equal(saved.artistName, video.artistName);
+  assert.equal(saved.trackName, video.trackName);
+  assert.equal(saved.sourceVideoId, video.sourceVideoId);
+  assert.equal(saved.durationMs, video.durationMs);
+  await operations.processPlaylistOperation({
+    kind: "static-playlist-update",
+    playlistId: playlist.id,
+    tracks: [video],
+    hasTracksUpdate: true,
+    mergeImportSource: true,
+  });
+  assert.equal(jobFor(video).finalPath, file);
+  const owner = requireFixture(
+    userOps.createUser("listener", "hash", "user", { accessPlaylists: true, addAlbum: true }),
+  );
+  addDiscoveryFeedback(owner.id, { action: "block_artist", artistName: song.artistName });
+  const blocked = await createPlaylist([video], {
+    ownerUserId: owner.id,
+    importSource: { ...synced, provider: "youtube-music-playlist", externalId: "PLabcdefghij_456" },
+  });
+  assert.equal(blocked.playlist.tracks.length, 0);
+  await operations.processPlaylistOperation({
+    kind: "static-playlist-update",
+    playlistId: blocked.playlist.id,
+    tracks: [video],
+    hasTracksUpdate: true,
+    mergeImportSource: true,
+  });
+  assert.equal(config.flowPlaylistConfig.getStaticPlaylist(blocked.playlist.id)?.tracks.length, 0);
+  assert.equal(downloadTracker.getPlaylistSummaries("library").length, 0);
+});
+
+test("video titles alone cannot displace a song credit or identify another recording", async () => {
+  const file = await addLibraryFile({
+    artistName: "Nora Vale",
+    trackName: "Skyline",
+    albumName: "City",
+  });
+  const cover = await addLibraryFile({
+    artistName: "Ada",
+    trackName: "Skyline",
+    albumName: "Covers",
+  });
+  db.prepare("UPDATE library_media_files SET duration_ms = ? WHERE path IN (?, ?)").run(
+    200_000,
+    file,
+    cover,
+  );
+  const video = {
+    artistName: "Radio Garden",
+    trackName: "Nora Vale - Skyline",
+    sourceIsVideo: true,
+    albumName: null,
+    durationMs: 200_000,
+  };
+  const rows = [
+    { sourceIsVideo: false },
+    { artistName: "Ada - Topic" },
+    { artistName: "Ada" },
+    { trackName: "Nora Vale - Skyline (Elm Remix)" },
+    { trackName: "Nora Vale - Skyline (Cover)" },
+    { trackName: "Nora Vale - Other song" },
+    { durationMs: null },
+    { durationMs: 220_000 },
+  ].map((change, i) => ({ ...video, ...change, sourceVideoId: `video00000${i}` }));
+  const { playlist } = await createPlaylist(rows, { downloadMissing: false });
+  assert.equal(playlist.tracks.length, rows.length);
+  for (const track of playlist.tracks) assert.ok(track.canonicalJobId, track.sourceVideoId);
 });
 
 test("an imported YouTube song shares the download another playlist already asked for", async () => {
