@@ -511,6 +511,55 @@ test("status waits for the torrent, signs in again when its session ends, then l
   assert.equal((await qbittorrentClient.testConnection()).connected, false);
 });
 
+test.for(["stoppedUP", "pausedUP"])(
+  "a %s torrent with every file skipped wakes its job and lets it try another release",
+  async (state) => {
+    const id = "aurral-1";
+    const directory = path.join(folder, "staging");
+    const torrent = {
+      hash: "h1",
+      name: "Lowlands",
+      state,
+      progress: 0,
+      time_active: 69,
+      tags: id,
+      save_path: "/downloads",
+      files: [{ name: "Tide.flac", size: 5, priority: 0 }],
+    };
+    fake.torrents = [torrent];
+    assert.deepEqual(await qbittorrentSource.inFlight([id]), new Map());
+    await assert.rejects(qbittorrentSource.status({ id, directory }), /no selected files/);
+    torrent.files[0]!.priority = 1;
+    assert.deepEqual(await qbittorrentSource.status({ id, directory }), { done: false });
+  },
+);
+
+test("a second track selection cannot disable every file of an already narrowed torrent", async () => {
+  const id = "aurral-1";
+  const torrent = {
+    hash: "h1",
+    name: "Lowlands",
+    state: "downloading",
+    progress: 0,
+    tags: id,
+    save_path: "/downloads",
+    files: [
+      { name: "Tide.flac", size: 5, priority: 0 },
+      { name: "Night Drive.flac", size: 5, priority: 1 },
+    ],
+  };
+  fake.torrents = [torrent];
+  await assert.rejects(
+    qbittorrentSource.albums.files.keep({ id, paths: ["Missing.flac"] }),
+    /no selected files/,
+  );
+  assert.deepEqual(
+    torrent.files.map((file) => file.priority),
+    [0, 1],
+  );
+  assert.equal(torrent.state, "downloading");
+});
+
 test("status fails a torrent qBittorrent has kept active for an hour without receiving data, and lets a queued one wait", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 11, 7, 9, 0, 0) });
   const now = Date.UTC(2026, 11, 7, 9, 0, 0) / 1000;

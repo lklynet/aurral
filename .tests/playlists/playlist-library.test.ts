@@ -2,7 +2,7 @@ import "../helpers/unpacedMetadata.ts";
 import * as v from "valibot";
 import { requireFixture } from "./fixtures.ts";
 import { localDownloadWorker } from "../download/fixtures.ts";
-import { test, beforeEach, afterAll, vi } from "vite-plus/test";
+import { test, beforeEach, afterAll, vi, type TestContext } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 import type { DownloadJob } from "../../backend/services/downloadJobs/downloadTracker.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
 import { serveGroups } from "../helpers/releaseFixture.ts";
+import { json, stubFetch } from "../helpers/stubFetch.ts";
 import { testUser } from "../helpers/userFixtures.ts";
 import { VARIOUS_ARTISTS_MBID } from "../../lib/artistCredit.ts";
 import { parseM3u } from "../../lib/m3u.ts";
@@ -44,6 +45,8 @@ const [
   { enrichStaticPlaylistMbids },
   { reuseTrackForPlaylist },
   { scanConfiguredLibrary },
+  { creditVideoPerformers },
+  { clearDeezerCaches },
 ] = await setupIsolatedBackend(
   "playlist-library",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -67,6 +70,8 @@ const [
   () => import("../../backend/services/playlistMbidEnrichmentService.ts"),
   () => import("../../backend/services/downloadJobs/fileReuse.ts"),
   () => import("../../backend/services/libraryIndexService.ts"),
+  () => import("../../backend/services/importLists/youtubeVideoCredits.ts"),
+  () => import("../../backend/services/apiClients/deezer.ts"),
 );
 beforeEach(() => {
   resetDatabase(db);
@@ -1373,4 +1378,81 @@ test("an imported YouTube song shares the download another playlist already aske
   assert.equal(first?.sourceVideoId, "aaaaaaaaaaa");
   assert.notEqual(second?.id, first?.id);
   assert.equal(second?.sourceVideoId, "bbbbbbbbbbb");
+});
+
+const remix = { artistName: "Nora Vale", albumName: "Skyline", trackName: "Skyline (Elm Remix)" };
+const remixVideo = {
+  artistName: "Radio Garden",
+  trackName: "Nora Vale - Skyline (Elm Remix)",
+  albumName: null,
+  durationMs: 200_000,
+  sourceVideoId: "aaaaaaaaaaa",
+};
+
+function stubDeezer(
+  t: TestContext,
+  answer = () =>
+    json({
+      data: [{ id: 1, title: remix.trackName, artist: { name: "Nora Vale" }, duration: 201 }],
+    }),
+) {
+  clearDeezerCaches();
+  const searches: (string | null)[] = [];
+  stubFetch(t, (url) => {
+    if (url.hostname !== "api.deezer.com") return json({}, 404);
+    searches.push(url.searchParams.get("q"));
+    return answer();
+  });
+  return searches;
+}
+
+test("a video imported from another channel uses the performer's copy in the Library", async (t) => {
+  const file = await addLibraryFile(remix);
+  db.prepare("UPDATE library_media_files SET duration_ms = 200000 WHERE path = ?").run(file);
+  const searches = stubDeezer(t);
+  const { jobFor } = await createPlaylist([
+    { ...remixVideo, trackName: `${remixVideo.trackName} [Official Audio]` },
+  ]);
+  assert.equal(jobFor(remix).finalPath, file);
+  assert.deepEqual(searches, ["Nora Vale Skyline (Elm Remix)"]);
+});
+
+test("an imported video keeps its channel as the artist unless the title's credit is confirmed", async (t) => {
+  const searches = stubDeezer(t);
+  const kept = [
+    { ...remixVideo, trackName: "Nora Vale - Skyline" },
+    { ...remixVideo, trackName: "Nora Vale - Skyline (Elm Remix) (Cover)" },
+    { ...remixVideo, trackName: "Star Game - Skyline (Elm Remix)" },
+    { ...remixVideo, durationMs: 220_000 },
+    { ...remixVideo, durationMs: null },
+    { ...remixVideo, trackName: "Skyline (Elm Remix)" },
+    { ...remixVideo, albumName: "Garden Hits" },
+    { ...remixVideo, sourceVideoId: undefined },
+  ];
+  const names = async (tracks: typeof kept) =>
+    (await creditVideoPerformers(tracks)).map((track) => [track.artistName, track.trackName]);
+  const unchanged = kept.map((track) => [track.artistName, track.trackName]);
+  assert.deepEqual(await names(kept), unchanged);
+  assert.equal(searches.length, 4);
+
+  stubDeezer(t, () => json({}, 500));
+  assert.deepEqual(await names([remixVideo]), [[remixVideo.artistName, remixVideo.trackName]]);
+});
+
+test("syncing a playlist looks up only the videos that are new to it", async (t) => {
+  const searches = stubDeezer(t);
+  const unconfirmed = {
+    ...remixVideo,
+    trackName: "Star Game - Theme",
+    sourceVideoId: "bbbbbbbbbbb",
+  };
+  const source = [remixVideo, unconfirmed];
+  const first = await creditVideoPerformers(source);
+  assert.equal(searches.length, 2);
+  clearDeezerCaches();
+  const added = { ...remixVideo, sourceVideoId: "ccccccccccc" };
+  const second = await creditVideoPerformers([...source, added], first);
+  assert.deepEqual(second.slice(0, 2), first);
+  assert.equal(second[2]?.artistName, "Nora Vale");
+  assert.equal(searches.length, 3);
 });

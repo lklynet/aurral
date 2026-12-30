@@ -10,7 +10,12 @@ import { Select } from "../../components/Select";
 import { useAuth } from "../../contexts/AuthContext";
 import { useToast } from "../../contexts/ToastContext";
 import { useClampPage } from "../../hooks/usePageParam.ts";
-import { activityView, activityViews, activityPath } from "../../navigation/activityNavConfig";
+import {
+  activityPath,
+  activityView,
+  activityViews,
+  reviewTrack,
+} from "../../navigation/activityNavConfig";
 import ActivityLink from "../../navigation/ActivityLink";
 import { queryKeys } from "../../queryClient";
 import { getActivityPollIntervalMs } from "../../utils/requestScheduling";
@@ -240,11 +245,6 @@ function PageControls({
   );
 }
 
-function reviewTrack(view: Screen["view"], state: unknown) {
-  if (view !== "review" || !state || typeof state !== "object" || !("reviewTrack" in state))
-    return "";
-  return typeof state.reviewTrack === "string" ? state.reviewTrack.slice(0, 200) : "";
-}
 function useActivityList(
   screen: Screen,
   page: number,
@@ -289,7 +289,7 @@ function ActivityList({
   const [page, setPage] = useState(0);
   const defaultFilter = screen.view === "group" ? "remaining" : "all";
   const [filter, setFilter] = useState<Filter>(defaultFilter);
-  const q = reviewTrack(screen.view, useLocation().state);
+  const q = reviewTrack(screen.view, useLocation().search);
   const { data, isError, refetch } = useActivityList(screen, page, q, filter, isConnected);
   const total = data?.total ?? 0;
   useClampPage(page, data ? Math.max(0, Math.ceil(total / pageSize) - 1) : undefined, setPage);

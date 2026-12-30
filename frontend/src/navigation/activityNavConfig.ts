@@ -10,6 +10,12 @@ export function activityView(path: string, search: string): ActivityView {
   return activityViews.find((view) => path === activityPath(view)) ?? "queue";
 }
 
+export const reviewPath = (track: string | null | undefined) =>
+  activityPath("review") + (track ? "?" + new URLSearchParams({ track }).toString() : "");
+
+export const reviewTrack = (view: string, search: string) =>
+  (view === "review" && new URLSearchParams(search).get("track")?.slice(0, 200)) || "";
+
 export function activitySearch(search: string, view: "overview" | null) {
   const params = new URLSearchParams(search);
   if (view) params.set("activity", view);
