@@ -306,14 +306,14 @@ function profileCopy(username?: string | null) {
       url: "https://listenbrainz.org/user/" + encodeURIComponent(username) + "/",
       title: "Discovery for @" + username,
       link: "View profile",
-      intro: "Your top artists shape For you. Mixes and music neighbors appear when available.",
+      intro: "Your top artists shape For you. Weekly mixes appear when available.",
     };
   return {
     url: "https://musicbrainz.org/register",
     title: "Use a public profile",
     link: "Create account",
     intro:
-      "Bring your top artists, weekly mixes and music neighbors into For you. This won’t send plays to ListenBrainz.",
+      "Bring your top artists and weekly mixes into For you. This won’t send plays to ListenBrainz.",
   };
 }
 

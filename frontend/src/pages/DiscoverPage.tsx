@@ -1,7 +1,6 @@
 import { GUEST } from "../utils/server.ts";
 import { lazy, Suspense, useEffect, useMemo, useRef, type RefObject } from "react";
 import { usePlaylistShelf } from "./usePlaylistShelf";
-import { MusicNeighbor } from "./MusicNeighbor";
 import { DiscoverMixes } from "./DiscoverMixes";
 import { useCatalogColumns } from "../hooks/useCatalogColumns";
 import { DotLoader } from "../components/DotLoader";
@@ -246,7 +245,6 @@ function HomeSections({ afterPaint }: { afterPaint: boolean }) {
           <NewReleases />
           {!GUEST && <DiscoverMixes />}
           <PlaylistsForYou forYou={forYou} />
-          {!GUEST && <MusicNeighbor />}
           <Suspense fallback={null}>
             <PluginContextualSections placement="discover" />
           </Suspense>

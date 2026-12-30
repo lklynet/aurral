@@ -12,7 +12,7 @@ import {
   getPlaylistShelf,
   saveBrowsePlaylist,
 } from "../../../services/discovery/browsePlaylists.ts";
-import { weeklyCards, musicNeighbor } from "../../../services/discovery/listenBrainz.ts";
+import { weeklyCards } from "../../../services/discovery/listenBrainz.ts";
 import { getExplorePage } from "../../../services/discovery/explore.ts";
 import { browseCoverFile } from "../../../services/discovery/browseCovers.ts";
 import {
@@ -70,17 +70,8 @@ export default new Hono<AppEnv>()
       return c.json({ playlists: [] }, 200);
     }
   })
-  .get("/music-neighbor", requireAuth, async (c) => {
-    c.header("Cache-Control", "no-store");
-    try {
-      return c.json({ neighbor: await musicNeighbor(c.var.user.id) }, 200);
-    } catch (error) {
-      logger.warn("discovery", "Failed to load ListenBrainz music neighbor", {
-        reason: safeLogDiagnostic(error),
-      });
-      return c.json({ neighbor: null }, 200);
-    }
-  })
+  // Removed from Aurral. Existing apps read a null neighbor as nothing to show.
+  .get("/music-neighbor", requireAuth, (c) => c.json({ neighbor: null }, 200))
   .get("/playlists", requireAuth, validate("query", shelfQuery), async (c) => {
     try {
       const { scope, catalog, category } = c.req.valid("query");

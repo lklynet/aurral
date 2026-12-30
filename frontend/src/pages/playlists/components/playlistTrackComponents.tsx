@@ -410,7 +410,6 @@ export function usePlaylistTrackPlayback<T extends PlaylistPanelTrack>({
 }
 
 interface PlaylistTracksPanelProps<T extends PlaylistPanelTrack> {
-  compactLimit?: number;
   playlistCounts?: ReturnType<typeof playlistPlaybackCounts>;
   label?: string;
   tracks: T[];
@@ -1189,7 +1188,7 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
       props,
       trackNumbers: view.trackNumbers,
       reasonsVary: view.reasonsVary,
-      showDownload: !touch && !props.compactLimit,
+      showDownload: !touch,
       activeReplacementTrackIds: view.activeReplacementTrackIds,
       playback: row,
       sourceTrack,
@@ -1246,11 +1245,11 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
         </>
       ) : (
         <TrackList
-          toolbar={props.compactLimit ? undefined : toolbar}
-          variant={props.compactLimit ? "compact" : "collection"}
+          toolbar={toolbar}
+          variant="collection"
           label={props.label}
           highlightKey={searchParams.get("track")}
-          rows={props.compactLimit ? rows.slice(0, props.compactLimit) : rows}
+          rows={rows}
           showYear={showYear}
           showReason={view.reasonsVary}
           showAddedBy={view.showAddedBy}
