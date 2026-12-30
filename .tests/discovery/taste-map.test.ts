@@ -2,7 +2,7 @@ import { stat, writeFile, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import * as v from "valibot";
-import { afterAll, beforeEach, test } from "vite-plus/test";
+import { afterAll, beforeEach, test, vi } from "vite-plus/test";
 import {
   parseTasteMap,
   recommendFromTasteMap,
@@ -393,4 +393,98 @@ test("an update rebuilds older picks and playlists once, then picks follow every
   play(1, heard + 3);
   assert.equal(await refresh(), "followed listening");
   assert.equal(await refresh(), null);
+});
+
+const JAZZ_NIGHT = Array.from({ length: 5 }, (_, index) =>
+  artist(20 + index, `Jazz Tonight ${index}`, [0, 100 - index], ["Jazz"]),
+);
+const RECENT_FILE = tasteMapFile([
+  artist(1, "Metal Played", [100, 0], ["Heavy-Metal"]),
+  artist(3, "Metal Close", [90, 5], ["Heavy-Metal"]),
+  artist(4, "Jazz Close", [5, 90], ["Jazz"]),
+  ...JAZZ_NIGHT,
+]);
+
+test("recent picks follow the last artists played while the main list keeps to the whole history", async () => {
+  respond = () => new Response(JSON.stringify(RECENT_FILE), { headers: { ETag: '"recent"' } });
+  useMirror("recent");
+  const user = userOps.createUser("evening", "hash");
+  assert.ok(user);
+  let plays = 0;
+  const play = (artistName: string, playedAt: number) =>
+    playEvents.recordPlayEvent(user.id, {
+      trackId: `track:${(plays += 1)}`,
+      title: `Song ${plays}`,
+      artist: artistName,
+      playedAt,
+      source: "native-player",
+    });
+  const picks = () => {
+    const { body } = getUserDiscovery(user.id, 0);
+    return { main: names(body.recommendations)?.[0], recent: names(body.recentPicks) };
+  };
+  const lastWeek = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  db.transaction(() => {
+    for (let index = 0; index < 100; index += 1) play("Metal Played", lastWeek + index);
+  })();
+
+  await discovery.updateUserDiscoveryCache(user.id);
+  assert.deepEqual(picks(), { main: "Metal Close", recent: [] });
+
+  for (const { name } of JAZZ_NIGHT) play(name, Date.now());
+  await discovery.updateUserDiscoveryCache(user.id);
+  assert.equal(picks().main, "Metal Close");
+  assert.equal(picks().recent?.[0], "Jazz Close");
+  assert.equal(picks().recent?.includes("Metal Played"), false);
+
+  discovery.addDiscoveryFeedback(user.id, {
+    artistId: mbid(4),
+    artistName: "Jazz Close",
+    action: "block_artist",
+  });
+  assert.equal(picks().recent?.includes("Jazz Close"), false);
+});
+
+test("plays made while linked history is down are picked up by the next check", async () => {
+  respond = () => new Response(JSON.stringify(RECENT_FILE), { headers: { ETag: '"outage"' } });
+  useMirror("outage");
+  const { updateListenHistory } = await import("../../backend/services/listeningHistory.ts");
+  const client = await import("../../backend/services/apiClients/listenbrainz.ts");
+  const user = userOps.createUser("linked", "hash");
+  assert.ok(user);
+  updateListenHistory(user.id, { listenbrainz: "listener" });
+  const history = {
+    payload: { artists: [{ artist_name: "Metal Played", artist_mbid: mbid(1), listen_count: 50 }] },
+  };
+  const request = vi.spyOn(client, "listenbrainzRequest").mockResolvedValue(history);
+  const check = async () => {
+    enqueueUserDiscoveryRefreshes("scheduled");
+    const job = discoveryUserRefreshQueue.list().find(({ payload }) => payload?.userId === user.id);
+    if (!job?.payload) return null;
+    discoveryUserRefreshQueue.cancel(job.id);
+    const { listeningSince } = v.parse(discoveryUserRefreshSchema, job.payload);
+    return discovery.updateUserDiscoveryCache(user.id, { listeningSince });
+  };
+  try {
+    await discovery.updateUserDiscoveryCache(user.id);
+    const heard = Date.now() - 1000;
+    dbOps.updateDiscoveryCache({ metadata: { listeningThrough: heard } }, `user:${user.id}`);
+    for (const [index, { name }] of JAZZ_NIGHT.entries()) {
+      playEvents.recordPlayEvent(user.id, {
+        trackId: `track:${index}`,
+        title: `Song ${index}`,
+        artist: name,
+        playedAt: heard + 1 + index,
+        source: "native-player",
+      });
+    }
+    request.mockRejectedValue(new Error("Offline"));
+    assert.deepEqual(await check(), { skipped: true, reason: "history_unavailable" });
+    request.mockResolvedValue(history);
+    assert.ok("refreshed" in ((await check()) ?? {}));
+    assert.equal(names(getUserDiscovery(user.id, 0).body.recentPicks)?.[0], "Jazz Close");
+    assert.equal(await check(), null);
+  } finally {
+    request.mockRestore();
+  }
 });

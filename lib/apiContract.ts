@@ -43,6 +43,7 @@ export const API_FEATURES = [
   "showLocation",
   "activityProgress",
   "discoveryPosition",
+  "recentPicks",
   "discoverSongRadio",
   "managedSlskdApiKey",
   "queueResolution",
