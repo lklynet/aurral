@@ -4,7 +4,7 @@ import { asAppError } from "../../lib/errors.ts";
 import { isOwnKey } from "../../lib/ownKey.ts";
 import fs from "fs/promises";
 import { db } from "../config/db-sqlite.ts";
-import type { LibraryTracksRow, PlaylistsRow } from "../db/rows.ts";
+import type { LibraryMediaFilesRow, LibraryTracksRow, PlaylistsRow } from "../db/rows.ts";
 import { filterBlockedArtistsForUser } from "./discovery/feedback.ts";
 import { youtubeVideoCredit } from "./trackMatching/youtubeEvidence.ts";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
@@ -1052,10 +1052,13 @@ const videoOwners = db.prepare<
   WHERE t.canonical_job_id = ?
 `);
 
-const libraryPerformers = db.prepare<[string], Pick<LibraryTracksRow, "artist_mbid">>(`
-  SELECT DISTINCT t.artist_mbid FROM library_tracks t
+const libraryPerformers = db.prepare<
+  [string],
+  Pick<LibraryTracksRow, "artist_mbid"> & Pick<LibraryMediaFilesRow, "source">
+>(`
+  SELECT DISTINCT t.artist_mbid, f.source FROM library_tracks t
   JOIN library_media_files f ON f.track_id = t.id
-  WHERE t.artist_name = ? COLLATE NOCASE AND f.available = 1 AND f.source = 'readonly'
+  WHERE t.artist_name = ? COLLATE NOCASE AND f.available = 1
     AND coalesce(nullif(f.artist_tag, ''), t.artist_name) = t.artist_name COLLATE NOCASE
 `);
 
@@ -1070,9 +1073,13 @@ function videoPerformer(job: SlskdJob) {
     job.durationMs,
     job.id,
   );
-  if (!owners.length || libraryPerformers.get(job.artistName)) return null;
+  if (
+    !owners.length ||
+    libraryPerformers.all(job.artistName).some((file) => file.source === "readonly")
+  )
+    return null;
   const known = libraryPerformers.all(credit.artistName);
-  if (!known.length) return null;
+  if (!known.some((file) => file.source === "readonly")) return null;
   const artists = [
     { artistName: credit.artistName },
     ...known.map(({ artist_mbid }) => ({ artistMbid: artist_mbid })),

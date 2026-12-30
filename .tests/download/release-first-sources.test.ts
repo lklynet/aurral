@@ -28,7 +28,7 @@ import { requireFixture } from "../playlists/fixtures.ts";
 const [
   state,
   { db },
-  { dbOps },
+  { dbOps, userOps },
   { downloadTracker, NO_RELEASE_REASON, OFF_RELEASE_REASON },
   { getDownloadClient },
   {
@@ -359,7 +359,7 @@ test("album requests and upgrades of several tracks of a release try sources in 
 async function videoJob(channel: string, song = false, known = true) {
   const { flowPlaylistConfig } =
     await import("../../backend/services/playlists/flowPlaylistConfig.ts");
-  const { userOps } = await import("../../backend/db/helpers/index.ts");
+
   const owner = requireFixture(
     userOps.createUser("owner", "hash", "user", { accessPlaylists: true, addAlbum: true }),
   );
@@ -381,16 +381,18 @@ async function videoJob(channel: string, song = false, known = true) {
     source: known ? "readonly" : "aurral",
     path: path.join(state.baseDir, "other.flac"),
   });
-  const jobId = createTrackedJob(downloadTracker, video, "library");
-  flowPlaylistConfig.createStaticPlaylist({
+  const result = await processPlaylistOperation({
+    kind: "static-playlist-create",
     name: "Videos",
     ownerUserId: owner.id,
-    tracks: [{ ...video, canonicalJobId: jobId }],
+    tracks: [video],
   });
+  assert.ok(result && typeof result === "object" && "playlist" in result);
+  const jobId = requireFixture(result.playlist?.tracks[0]?.canonicalJobId);
   return { jobId, video, owner, flowPlaylistConfig };
 }
 
-for (const reason of ["song", "unknown", "shared", "blocked", "manual"] as const) {
+for (const reason of ["song", "unknown", "shared", "blocked", "blocked ID", "manual"] as const) {
   test(`Soulseek keeps the source credit for a ${reason} request`, async (t) => {
     const { jobId, video, owner, flowPlaylistConfig } = await videoJob(
       "Channel " + reason,
@@ -404,9 +406,24 @@ for (const reason of ["song", "unknown", "shared", "blocked", "manual"] as const
         tracks: [{ ...video, canonicalJobId: jobId, sourceVideoId: "video000002" }],
       });
     }
+    const { addDiscoveryFeedback } = await import("../../backend/services/discovery/feedback.ts");
     if (reason === "blocked") {
-      const { addDiscoveryFeedback } = await import("../../backend/services/discovery/feedback.ts");
       addDiscoveryFeedback(owner.id, { action: "block_artist", artistName: "Nora Vale" });
+    }
+    if (reason === "blocked ID") {
+      const artistId = "22bb806d-784a-4a69-9083-42c5f8631b45";
+      const other = libraryStore.upsertLibraryTrack({
+        identityKey: "name:another",
+        artistName: "Nora Vale",
+        artistMbid: artistId,
+        title: "Another",
+      });
+      libraryStore.upsertLibraryMediaFile({
+        trackId: other.id,
+        source: "aurral",
+        path: path.join(state.baseDir, "another.flac"),
+      });
+      addDiscoveryFeedback(owner.id, { action: "block_artist", artistId });
     }
     const created = mockSoulseekSearch(t, []);
     await processPipelinePayload({
