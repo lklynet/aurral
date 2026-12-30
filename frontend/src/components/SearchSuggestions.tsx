@@ -9,7 +9,6 @@ import { SearchAlbumCard, isSearchAlbum } from "./SearchAlbumResults";
 import { SearchArtistCard } from "./SearchArtistResults";
 import { useSearchSongRow } from "./SearchSongList";
 import { TrackCard } from "./TrackCard";
-import { PreviewChip } from "./TrackList";
 
 const PlaylistCards = lazy(async () => ({
   default: (await import("../pages/SearchUnifiedResults")).PlaylistCards,
@@ -83,10 +82,7 @@ export default function SearchSuggestions({
       track && (
         <TrackCard
           list={!featured}
-          trailing={
-            !featured &&
-            (track.previewOnly ? <PreviewChip waveform unavailable={!track.onPlay} /> : track.time)
-          }
+          trailing={!featured && (track.previewOnly && !track.onPlay ? "No preview" : track.time)}
           featured={featured}
           track={{ ...track, subtitle: item.artistName, favorite: favoriteFor(track) }}
         />

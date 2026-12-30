@@ -1,6 +1,6 @@
 import { trackAudioTransfer } from "./playbackActivity.ts";
 import { createWriteStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import type { Readable } from "node:stream";
@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { asAppError } from "../../lib/errors.ts";
 import { sendAudioFile } from "./audioFileStream.ts";
 import { convertedAudioCache } from "./convertedAudioCache.ts";
+import { respondToUnavailableFile } from "./fileResponses.ts";
 import { flacCopy } from "./flacCache.ts";
 import { logger } from "./logger.ts";
 
@@ -72,7 +73,7 @@ async function shouldStreamRawForBitrate(
 
 async function isRegularAudioFile(filePath: string): Promise<boolean> {
   try {
-    return (await stat(filePath)).isFile();
+    return (await fs.stat(filePath)).isFile();
   } catch (error) {
     if (isMissing(error)) return false;
     throw error;
@@ -139,14 +140,18 @@ export async function streamSubsonicAudio(
   filePath: string,
   options: StreamOptions,
 ) {
-  const plan = await planAudio(filePath, options);
-  if (res.destroyed) return true;
+  const plan = await planAudio(filePath, options).catch((error: unknown) => {
+    if (respondToUnavailableFile(res, error)) return null;
+    throw error;
+  });
+  if (plan === null || res.destroyed) return true;
   if (plan === "missing") return false;
   trackAudioTransfer(res);
   if (plan === "raw") return sendAudioFile(req, res, filePath);
   if (plan === "flac" || plan === "mp4") {
     const copy = await flacCopy(filePath, plan).catch((error: unknown) => error);
     if (typeof copy !== "string") {
+      if (respondToUnavailableFile(res, copy)) return true;
       logger.warn("library", "Could not convert a track for playback", {
         path: filePath,
         format: plan,

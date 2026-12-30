@@ -326,6 +326,10 @@
   justify-content: flex-end;
 }
 
+.plugin-row__tail > svg {
+  flex-shrink: 0;
+}
+
 .plugin-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
@@ -608,14 +612,26 @@
   }
 
   .plugin-row {
-    flex-wrap: wrap;
     padding: 10px 6px;
   }
 
   .plugin-row__tail {
+    max-width: 45%;
+    flex-wrap: nowrap;
+    text-align: right;
+  }
+
+  .plugin-row:has(.plugin-row__tail .btn) {
+    flex-wrap: wrap;
+  }
+
+  .plugin-row__tail:has(.btn) {
     width: 100%;
+    max-width: none;
+    flex-wrap: wrap;
     justify-content: flex-start;
     padding-left: 48px;
+    text-align: left;
   }
 
   .plugin-preview__grid {
