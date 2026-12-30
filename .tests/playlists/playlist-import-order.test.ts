@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { playlistTrack, requireFixture } from "./fixtures.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
+import { json, stubFetch } from "../helpers/stubFetch.ts";
 import { seedPlaylistOwner, testUser } from "../helpers/userFixtures.ts";
 import { test, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
@@ -35,6 +36,7 @@ const [
   { staticPlaylistJobs },
   { orderJobsByPlaylistTracks },
   { playlistOperationQueue: playlistOperationJobs },
+  { clearDeezerCaches },
 ] = await setupIsolatedBackend(
   "playlist-import-order",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -57,6 +59,7 @@ const [
   () => import("../../backend/services/playlists/playlistJobs.ts"),
   () => import("../../backend/services/playlists/playlistTracks.ts"),
   () => import("../../backend/services/jobs/queues.ts"),
+  () => import("../../backend/services/apiClients/deezer.ts"),
 );
 
 const { downloadTracker } = trackerModule;
@@ -1458,6 +1461,55 @@ test("YouTube Music sync uses the shared import path without logging its externa
     downloadWorker.start = originalStart;
     downloadWorker.stop();
   }
+});
+
+test("YouTube Music sync credits a new video to its performer and keeps the credit", async (t) => {
+  clearDeezerCaches();
+  const searches: (string | null)[] = [];
+  stubFetch(t, (url) => {
+    if (url.hostname !== "api.deezer.com") return json({}, 404);
+    searches.push(url.searchParams.get("q"));
+    return json({
+      data: [{ id: 1, title: "Skyline", artist: { name: "Nora Vale" }, duration: 200 }],
+    });
+  });
+  vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});
+  vi.spyOn(youtubeMusicPlaylistClient, "getPlaylist").mockImplementation(async () => ({
+    id: "PLvideoCredit1",
+    artworkUrl: null,
+    name: "Uploads",
+    tracks: [
+      playlistTrack({
+        artistName: "Radio Garden",
+        trackName: "Nora Vale - Skyline",
+        durationMs: 200_000,
+        sourceVideoId: "aaaaaaaaaaa",
+      }),
+    ],
+    stats: { sourceItems: 1, unavailable: 0, podcast: 0, incomplete: 0, duplicate: 0 },
+    excluded: [],
+  }));
+  const { id } = flowPlaylistConfig.createStaticPlaylist({
+    name: "Uploads",
+    ownerUserId: 7,
+    tracks: [],
+    importSource: {
+      provider: "youtube-music-playlist",
+      externalId: "PLvideoCredit1",
+      syncEnabled: true,
+      syncIntervalHours: 24,
+    },
+  });
+  for (let run = 0; run < 2; run += 1) {
+    clearDeezerCaches();
+    await syncStaticPlaylistImport({ playlistId: id, user: { id: 7 }, force: true });
+    const [track] = requireFixture(flowPlaylistConfig.getStaticPlaylist(id)).tracks;
+    assert.equal(track?.artistName, "Nora Vale");
+    assert.equal(track?.trackName, "Skyline");
+    assert.equal(track?.sourceVideoId, "aaaaaaaaaaa");
+    assert.equal(downloadTracker.getJob(track?.canonicalJobId)?.artistName, "Nora Vale");
+  }
+  assert.deepEqual(searches, ["Nora Vale Skyline"]);
 });
 
 test("YouTube Music sync gives an earlier import and its download their video ID", async () => {
