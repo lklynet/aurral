@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import * as v from "valibot";
 import { db, dbHelpers } from "../config/db-sqlite.ts";
 import type { SettingsRow } from "../db/rows.ts";
@@ -46,6 +47,7 @@ const downloading = (torrent: { progress: number; state: string }) =>
 const REJECTED_TAG = "aurral-rejected";
 const STALL_SECONDS = 60 * 60;
 const MANUAL_RESULTS = 100;
+const REOPEN_WAIT_MS = 5000;
 
 // `time_active` doesn't count time in qBittorrent's queue, so a queued torrent waits for a slot.
 // A torrent that seeded before a job asked for more of its files counts from `since`.
@@ -257,6 +259,18 @@ async function hasUnfinishedFiles(hash: string) {
   return files.some((file) => file.priority > 0 && file.progress < 1);
 }
 
+// qBittorrent's seeding limit can stop a finished torrent again right after a
+// start, which leaves a file that was just turned back on unfinished for good.
+// Waiting until qBittorrent counts the torrent as unfinished prevents that.
+async function waitUntilReopened(id: string) {
+  const deadline = Date.now() + REOPEN_WAIT_MS;
+  while (Date.now() < deadline) {
+    const torrent = await taggedTorrent(id);
+    if (torrent.progress < 1 || !(await hasUnfinishedFiles(torrent.hash))) return;
+    await delay(250);
+  }
+}
+
 async function linkCompletedTorrentFiles(
   id: string,
   torrent: Awaited<ReturnType<typeof taggedTorrent>>,
@@ -375,11 +389,10 @@ export const qbittorrentSource = {
         const imported = tagList(torrent.tags).includes(IMPORTED_TAG);
         if (torrent.private === true || imported) saveKeptFiles(id, paths);
         const files = await qbittorrentClient.torrentFiles(torrent.hash);
+        const reopened = files.filter((file) => file.priority === 0 && paths.includes(file.name));
         await qbittorrentClient.wantFiles(
           torrent.hash,
-          files
-            .filter((file) => file.priority === 0 && paths.includes(file.name))
-            .map((file) => file.index),
+          reopened.map((file) => file.index),
         );
         if (torrent.private !== true && !shared && !imported) {
           await qbittorrentClient.skipFiles(
@@ -387,6 +400,7 @@ export const qbittorrentSource = {
             files.filter((file) => !paths.includes(file.name)).map((file) => file.index),
           );
         }
+        if (reopened.length > 0) await waitUntilReopened(id);
         await qbittorrentClient.startTorrent(torrent.hash);
       },
     },

@@ -15,11 +15,20 @@ import { buildImageProxyUrl } from "../imageProxyService.ts";
 import { releaseGroupCoverImageUrl } from "../releaseGroupCoverService.ts";
 import { resolveLibraryTracks } from "../libraryTrackLookup.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
-import { getFreshReleasesByArtists, refreshFreshReleases } from "./freshReleases.ts";
+import {
+  fetchFreshReleases,
+  getFreshReleasesByArtists,
+  refreshFreshReleases,
+} from "./freshReleases.ts";
 import { interleaveLists, mapWithConcurrency } from "./helpers.ts";
+import { leadTrack } from "./leadTrack.ts";
 import { seededRandom } from "./mixes.ts";
+import { getSongFit, rankSongs } from "./songPicks.ts";
 import { isChartPick } from "./recommendationPipeline.ts";
 import { getUserDiscovery } from "./userDiscovery.ts";
+import { playlistTaste } from "./playlistTaste.ts";
+import { artistProbeKeys, matchesArtistKeys } from "../../../lib/artistMatch.ts";
+import { titleMatchText } from "../trackMatching/nativeMatcher.ts";
 import type { DiscoveryPlaylistsRow } from "../../db/rows.ts";
 import type { NormalizedArtist, RelatedTrack } from "../providers/metadataMappers.ts";
 
@@ -28,13 +37,15 @@ const PLAYLIST_SIZE = 30;
 const NEW_TO_YOU_POOL = PLAYLIST_SIZE * 4;
 const MIN_TRACKS = 10;
 const CONCURRENCY = 3;
-const NEW_TO_YOU_PICKS = 5;
+const NEW_TO_YOU_PICKS = 10;
 const REPEAT_ARTIST_PENALTY = 4;
 const DEEP_CUT_ARTISTS = 10;
 const DEEP_CUT_SKIP = 5;
 const DEEP_CUTS_PER_ARTIST = 3;
 const DEEP_CUT_TOP_TRACKS = 20;
-const MIN_LEAD_TRACK_MS = 60_000;
+const RELEASES_PER_ARTIST = 2;
+const RELEASE_FADE_DAYS = 14;
+const LEAD_SINGLE_DAYS = 90;
 
 const catalogTrackSchema = v.object({
   artistName: v.string(),
@@ -86,6 +97,8 @@ const PLAYLISTS = [
   },
 ] as const;
 
+type FreshRelease = ReturnType<typeof getFreshReleasesByArtists>[number];
+type Taste = ReturnType<typeof playlistTaste>;
 type PlaylistId = (typeof PLAYLISTS)[number]["id"];
 
 const isPresent = <T>(value: T | null): value is T => value !== null;
@@ -189,7 +202,8 @@ async function newToYou(
   if (!personalized) return [];
   const eligible = body.recommendations
     .filter((artist) => !isChartPick(artist))
-    .slice(0, NEW_TO_YOU_POOL);
+    .slice(0, NEW_TO_YOU_POOL)
+    .map(({ id, mbid, name }) => ({ mbid: id || mbid || null, name }));
   if (eligible.length < MIN_TRACKS) return [];
   const prev = previousKeys(previous);
   const recommendations =
@@ -207,20 +221,42 @@ async function newToYou(
           .sort((left, right) => left.score - right.score)
           .slice(0, PLAYLIST_SIZE)
           .map(({ artist }) => artist);
+  const songFit = await getSongFit(userId);
   const picks = await forEachArtist(recommendations, async (artist) => {
-    const tracks = await topTracks(
-      { name: artist.name, mbid: artist.mbid || null },
-      NEW_TO_YOU_PICKS,
-    );
-    if (!tracks.length) return [];
+    const tracks = await topTracks(artist, NEW_TO_YOU_PICKS);
     const fresh = tracks.filter((track) => !prev.songs.has(songIdentity(track)));
-    const pool = fresh.length ? fresh : tracks;
-    return pool.slice(Math.floor(random() * pool.length)).slice(0, 1);
+    return rankSongs(
+      fresh.length ? fresh : tracks,
+      (track) => track.trackMbid,
+      songFit,
+      random,
+    ).slice(0, 1);
   });
   return picks.flat();
 }
 
-async function newReleases(now: number) {
+// A favorite's two-week-old album outranks today's release by someone never played.
+function rankReleases(releases: FreshRelease[], taste: Taste, now: number) {
+  const perArtist = new Map<string, number>();
+  return releases
+    .map((release) => {
+      const weights = artistProbeKeys({ mbid: release.artistMbid, name: release.artistName }).map(
+        (key) => taste.artistWeights.get(key) ?? 0,
+      );
+      const age = (now - Date.parse(release.releaseDate)) / DAY_MS;
+      return { release, score: 2 * Math.log1p(Math.max(0, ...weights)) - age / RELEASE_FADE_DAYS };
+    })
+    .sort((left, right) => right.score - left.score)
+    .map(({ release }) => {
+      const nth = perArtist.get(release.artistMbid) ?? 0;
+      perArtist.set(release.artistMbid, nth + 1);
+      return { release, spare: nth >= RELEASES_PER_ARTIST };
+    })
+    .sort((left, right) => Number(left.spare) - Number(right.spare))
+    .map(({ release }) => release);
+}
+
+async function newReleases(userId: number, now: number) {
   const mbids = db
     .prepare<[], { mbid: string }>(
       "SELECT DISTINCT mbid FROM library_artists WHERE mbid IS NOT NULL AND mbid != ''",
@@ -231,17 +267,27 @@ async function newReleases(now: number) {
   await refreshFreshReleases();
   const releases = getFreshReleasesByArtists(mbids);
   const today = new Date(now).toISOString().slice(0, 10);
-  const recent = releases
-    .filter((release) => release.releaseDate <= today)
-    .sort((left, right) => right.releaseDate.localeCompare(left.releaseDate))
-    .slice(0, PLAYLIST_SIZE);
+  const taste = playlistTaste(userId, now);
+  const out = releases.filter(
+    (release) =>
+      release.releaseDate <= today &&
+      !matchesArtistKeys({ mbid: release.artistMbid, name: release.artistName }, taste.blocked),
+  );
+  const recent = rankReleases(out, taste, now).slice(0, PLAYLIST_SIZE);
+  // Singles often come out weeks before the album they lead.
+  const singles = (await fetchFreshReleases(LEAD_SINGLE_DAYS).catch(() => [])).filter(
+    (release) => release.type === "Single",
+  );
   const picks = await mapWithConcurrency(recent, CONCURRENCY, async (release) => {
     const albumMbid = release.releaseGroupMbid.trim();
     if (!albumMbid) return null;
     const tracks = await getAlbumTracksByAlbumMbid(albumMbid).catch(() => []);
-    const pick =
-      tracks.find((track) => track.title.trim() && (track.durationMs ?? 0) >= MIN_LEAD_TRACK_MS) ??
-      tracks.find((track) => track.title.trim());
+    const ownSingles = singles.filter((single) => single.artistMbids.includes(release.artistMbid));
+    const pick = leadTrack(
+      tracks,
+      release.albumName,
+      new Set(ownSingles.map((single) => titleMatchText(single.title))),
+    );
     if (!pick) return null;
     const trackName = pick.title.trim();
     return {
@@ -259,7 +305,11 @@ async function newReleases(now: number) {
   });
   const found = picks.filter(isPresent);
   if (recent.length && !found.length) throw new Error("No new release tracks could be loaded");
-  return found;
+  // A single and its album often lead with the same song.
+  const songs = new Map(
+    found.map((track) => [`${track.artistMbid}\0${titleMatchText(track.trackName)}`, track]),
+  );
+  return [...songs.values()];
 }
 
 async function deepCuts(
@@ -343,7 +393,7 @@ export async function buildDiscoveryPlaylists(userId: number, now = Date.now()) 
     );
   const built = [
     await settle("new-to-you", newToYou(userId, random("new-to-you"), existing.get("new-to-you"))),
-    await settle("new-releases", newReleases(now)),
+    await settle("new-releases", newReleases(userId, now)),
     await settle("deep-cuts", deepCuts(userId, random("deep-cuts"), existing.get("deep-cuts"))),
   ];
   replacePlaylists(userId, built, now);

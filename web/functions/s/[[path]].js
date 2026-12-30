@@ -684,6 +684,12 @@ function renderListenSection(item, deezerLink) {
       </section>`;
 }
 
+const PITCH = `<aside class="pitch" data-pitch aria-labelledby="pitch-title">
+        <p class="pitch-title" id="pitch-title">Get your own Aurral</p>
+        <p class="pitch-text">The free Spotify replacement that runs on your own computer.</p>
+        <a class="button primary" href="/get">Get Aurral free</a>
+      </aside>`;
+
 function sharePage(item, deezer, url, nonce, listen, segment, catalogPreviews) {
   const { heading, kicker, byline } = describe(item);
   const { covers, image } = resolveShareCoverMedia(item, deezer);
@@ -715,6 +721,7 @@ function sharePage(item, deezer, url, nonce, listen, segment, catalogPreviews) {
       </div></div>
       ${unavailable}
       ${preview}
+      ${PITCH}
       ${renderListenSection(item, deezer.link)}
     </article>`,
   });

@@ -8,6 +8,7 @@ import {
   matchesArtistKeys,
 } from "../../../lib/artistMatch.ts";
 import { shuffle } from "../../../lib/shuffle.ts";
+import { recommendFromTasteMap } from "../../../lib/tasteMap.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { deezerGetArtistTopTrackList, normalizeTitle } from "../apiClients/index.ts";
 import createCache from "../apiClients/simpleCache.ts";
@@ -19,6 +20,7 @@ import {
   type CatalogTrack,
 } from "../discovery/discoveryPlaylists.ts";
 import { getBlockedArtistKeys } from "../discovery/feedback.ts";
+import { getStoredTasteMap } from "../discovery/tasteMap.ts";
 import { interleaveLists, mapWithConcurrency } from "../discovery/helpers.ts";
 import { seededRandom } from "../discovery/mixes.ts";
 import { getUserDiscovery } from "../discovery/userDiscovery.ts";
@@ -26,12 +28,7 @@ import { buildImageProxyUrl } from "../imageProxyService.ts";
 import { getSimilarArtists } from "../musicDataSource/index.ts";
 import { getTopPlayedArtists } from "../playEventService.ts";
 import { getLinkedDeezerArtistId } from "../providers/metadataMappers.ts";
-import {
-  getArtistByMbid,
-  getRecordingAudioHints,
-  getRelatedTracks,
-} from "../providers/metadataProvider.ts";
-import { rerankByCatalogAudioHints } from "../discovery/catalogAudioHints.ts";
+import { getArtistByMbid, getRelatedTracks } from "../providers/metadataProvider.ts";
 import { readProfiles } from "../audioProfiles/readProfiles.ts";
 import { addLibrarySample, soundMatches } from "../soundGroups/neighbors.ts";
 import { closeDistance, nearestDistance, normalize } from "../soundGroups/profile.ts";
@@ -43,7 +40,13 @@ const CACHE_MAX_ENTRIES = 200;
 const DEFAULT_POOL_LIMIT = 30;
 const MAX_POOL_LIMIT = 50;
 const MAX_SEED_ARTISTS = 6;
-const MAX_SEED_RECORDINGS = 3;
+const MAX_SEED_RECORDINGS = 10;
+const CLOSE_ARTISTS = 300;
+const PICKED_ARTISTS = 20;
+// Set against 1 / (5 + rank) for a song people play alongside the playlist's.
+const TOP_SONG_SCORE = 0.15;
+const PLAYLIST_ARTIST_FIT = 0.7;
+const DISTANT_ARTIST_FIT = 0.05;
 const MAX_CANDIDATE_ARTISTS = 12;
 const SIMILAR_PER_SEED = 10;
 const TOP_TRACKS_PER_ARTIST = 10;
@@ -131,10 +134,7 @@ function buildPlaylistSignature(
   return hash.digest("hex");
 }
 
-function extractPlaylistArtistSeeds(
-  tracks: PlaylistRecommendationInput["tracks"],
-  refresh: boolean,
-): ArtistSeed[] {
+function groupPlaylistArtists(tracks: PlaylistRecommendationInput["tracks"]) {
   const grouped = new Map<string, ArtistSeed>();
   for (const track of tracks) {
     const name = track.artistName.trim();
@@ -149,8 +149,14 @@ function extractPlaylistArtistSeeds(
       grouped.set(key, { name, mbid, weight: 1 });
     }
   }
+  return grouped;
+}
 
-  const all = [...grouped.values()].map((seed) => ({
+function extractPlaylistArtistSeeds(
+  tracks: PlaylistRecommendationInput["tracks"],
+  refresh: boolean,
+): ArtistSeed[] {
+  const all = [...groupPlaylistArtists(tracks).values()].map((seed) => ({
     ...seed,
     mbid: quickResolveArtistMbid(seed.name, seed.mbid),
   }));
@@ -327,31 +333,95 @@ function recordingSeeds(playlist: PlaylistRecommendationInput, refresh: boolean)
   return [...seeds, ...repeats].slice(0, MAX_SEED_RECORDINGS);
 }
 
-async function relatedRecommendations(
+/** The artists that sit closest to the whole playlist, or null without a taste map. */
+async function closestArtists(
   playlist: PlaylistRecommendationInput,
+  blockedArtists: ReadonlySet<string>,
+  blockedTags: ReadonlySet<string>,
+) {
+  const map = await getStoredTasteMap();
+  if (!map) return null;
+  const artists = [...groupPlaylistArtists(playlist.tracks).values()].map((artist) => ({
+    artistName: artist.name,
+    mbid: artist.mbid,
+    source: "playlist",
+    weight: Math.log1p(artist.weight),
+  }));
+  const picks = recommendFromTasteMap(map, artists, {
+    excludedKeys: new Set([...blockedArtists, ...buildArtistMatchKeySet(artists)]),
+    topGenres: [],
+    limit: CLOSE_ARTISTS,
+  });
+  const best = picks?.[0]?.scoreSimilarity;
+  if (!picks || !best) return null;
+  return picks.flatMap(({ id, name, tags, scoreSimilarity }): CandidateArtist[] =>
+    id && name && !hasBlockedTag(tags, blockedTags)
+      ? [{ name, mbid: id, score: (scoreSimilarity ?? 0) / best, fromPlaylist: false }]
+      : [],
+  );
+}
+
+async function closestTopSongs(
+  close: CandidateArtist[],
+  blockedTags: ReadonlySet<string>,
+  refresh: boolean,
+) {
+  const artists = refresh ? shuffle(close.slice(0, PICKED_ARTISTS * 3)) : close;
+  const songs = await mapWithConcurrency(
+    artists.slice(0, PICKED_ARTISTS),
+    TRACKS_CONCURRENCY,
+    async (artist) => {
+      const top = await fetchCandidateTopTracks(artist, blockedTags);
+      return (refresh ? shuffle(top.slice(0, 5)) : top).slice(0, 1);
+    },
+  );
+  return songs.flat();
+}
+
+async function catalogRecommendations(
+  playlist: PlaylistRecommendationInput,
+  blockedArtists: ReadonlySet<string>,
   blockedTags: ReadonlySet<string>,
   refresh: boolean,
 ) {
   const seeds = recordingSeeds(playlist, refresh);
-  const lists = await Promise.all(seeds.map((id) => getRelatedTracks(id).catch(() => [])));
+  const close = await closestArtists(playlist, blockedArtists, blockedTags);
+  const [related, topSongs] = await Promise.all([
+    Promise.all(seeds.map((id) => getRelatedTracks(id).catch(() => []))),
+    closestTopSongs(close ?? [], blockedTags, refresh),
+  ]);
+
+  const playlistArtists = buildArtistMatchKeySet(playlist.tracks);
+  const fits = new Map(close?.map(({ mbid, score }) => [mbid, score]));
+  const fit = (track: CatalogTrack) => {
+    if (!close) return 1;
+    if (matchesArtistKeys(track, playlistArtists)) return PLAYLIST_ARTIST_FIT;
+    return Math.max(DISTANT_ARTIST_FIT, fits.get(normalizeMbid(track.artistMbid)) ?? 0);
+  };
   const ranked = new Map<string, { track: CatalogTrack; score: number }>();
-  for (const list of lists) {
+  const add = (track: CatalogTrack, weight: number) => {
+    const key = track.trackMbid ?? trackDedupKey(track.artistName, track.trackName);
+    const score = weight * fit(track);
+    const existing = ranked.get(key);
+    if (existing) existing.score += score;
+    else ranked.set(key, { track, score });
+  };
+  for (const list of related) {
     const seen = new Set<string>();
     for (const [rank, song] of list.entries()) {
       if (seen.has(song.recordingId) || hasBlockedTag(song.genres, blockedTags)) continue;
       seen.add(song.recordingId);
-      const weight = 1 / (5 + rank);
-      const existing = ranked.get(song.recordingId);
-      if (existing) existing.score += weight;
-      else ranked.set(song.recordingId, { track: toCatalogTrack(song), score: weight });
+      add(toCatalogTrack(song), 1 / (5 + rank));
     }
   }
-  const tracks = [...ranked.values()].sort((a, b) => b.score - a.score).map(({ track }) => track);
-  if (refresh) return shuffle(tracks);
-  if (tracks.length < 2 || seeds.length === 0) return tracks;
-  const candidateMbids = tracks.flatMap((track) => (track.trackMbid ? [track.trackMbid] : []));
-  const hints = await getRecordingAudioHints([...seeds, ...candidateMbids]).catch(() => new Map());
-  return rerankByCatalogAudioHints(tracks, seeds, hints);
+  for (const track of topSongs) add(track, TOP_SONG_SCORE);
+
+  // A refresh draws again, still leaning to the closest songs.
+  const order = (score: number) => (refresh ? -Math.log(1 - Math.random()) / score ** 2 : -score);
+  return [...ranked.values()]
+    .map(({ track, score }) => ({ track, order: order(score) }))
+    .sort((a, b) => a.order - b.order)
+    .map(({ track }) => track);
 }
 
 function libraryRecommendations(
@@ -445,7 +515,12 @@ export async function getStaticPlaylistRecommendations(
   const pool = recommendationPool(playlist.tracks, blockedArtists, safeLimit);
   if (source === "playlist") {
     const local = libraryRecommendations(playlist.tracks, blockedArtists, blockedTags);
-    pool.add(interleaveLists(local, await relatedRecommendations(playlist, blockedTags, refresh)));
+    pool.add(
+      interleaveLists(
+        local,
+        await catalogRecommendations(playlist, blockedArtists, blockedTags, refresh),
+      ),
+    );
   }
   if (pool.selected.length < safeLimit) {
     const artists =

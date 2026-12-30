@@ -68,6 +68,10 @@ if (args.includes("--flat-playlist")) {
   for (const song of search(plain ?? "", Number(count) || 10))
     console.log(JSON.stringify(describe(song)));
 } else if (args.includes("--dump-json")) {
+  if (!found && watched !== "jNQXAC9IVRw") {
+    console.error(`ERROR: [youtube] ${watched}: Video unavailable`);
+    process.exit(1);
+  }
   // Aurral tests yt-dlp with a fixed video that Eden has no song for.
   console.log(
     JSON.stringify(

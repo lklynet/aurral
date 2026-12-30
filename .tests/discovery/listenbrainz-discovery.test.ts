@@ -264,6 +264,9 @@ test("each user gets personal recommendations from ListenBrainz", async () => {
 test("a history outage keeps personal picks until the listener disconnects the service", async () => {
   const { updateListenHistory } = await import("../../backend/services/listeningHistory.ts");
   const client = await import("../../backend/services/apiClients/listenbrainz.ts");
+  const { enqueueUserDiscoveryRefreshes } =
+    await import("../../backend/services/discovery/userRefreshRequests.ts");
+  const { discoveryUserRefreshQueue } = await import("../../backend/services/jobs/queues.ts");
   const user = userOps.createUser("external", "hash");
   assert.ok(user);
   updateListenHistory(user.id, { listenbrainz: "listener" });
@@ -277,8 +280,12 @@ test("a history outage keeps personal picks until the listener disconnects the s
   try {
     await discovery.updateUserDiscoveryCache(user.id);
     assert.deepEqual(picks(), [CLOSE_PICK.name, SHARED_PICK.name, LIBRARY.name]);
+    const beforeTasteMap = { metadata: { fromTasteMap: undefined } };
+    dbOps.updateDiscoveryCache(beforeTasteMap, `user:${user.id}`);
     await assert.rejects(discovery.updateUserDiscoveryCache(user.id), /Offline/);
     assert.deepEqual(picks(), [CLOSE_PICK.name, SHARED_PICK.name, LIBRARY.name]);
+    enqueueUserDiscoveryRefreshes("scheduled");
+    assert.ok(!discoveryUserRefreshQueue.list().some(({ payload }) => payload?.userId === user.id));
     updateListenHistory(user.id, { listenbrainz: null });
     await discovery.updateUserDiscoveryCache(user.id);
     assert.deepEqual(picks(), [SHARED_PICK.name]);

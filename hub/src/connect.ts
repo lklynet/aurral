@@ -1,4 +1,4 @@
-import type { D1Database } from "@cloudflare/workers-types/index.ts";
+import type { D1Database, D1Result } from "@cloudflare/workers-types/index.ts";
 import * as v from "valibot";
 import {
   CONNECT_ASSERTION_TTL_MS,
@@ -15,9 +15,107 @@ import {
   toBase64Url,
   type ConnectPublicJwk,
 } from "../../lib/connectTokens.ts";
-import { allowedText, handleOf } from "./handles.ts";
+import { isRecord } from "../../lib/isRecord.ts";
+import { allowedText } from "./handles.ts";
 import { sha256Hex } from "./instances.ts";
+import { ACCOUNT_LINKS_SQL, type LinkSummary } from "./links.ts";
 import type { PolarBillingInterval, PolarSubscriptionEvent } from "./polar.ts";
+
+let cachedSigningKey: {
+  raw: string;
+  parsed: NonNullable<Awaited<ReturnType<typeof parseEd25519PrivateJwk>>>;
+} | null = null;
+
+async function getParsedSigningKey(signingKey: string) {
+  if (cachedSigningKey?.raw === signingKey) return cachedSigningKey.parsed;
+  const parsed = await parseEd25519PrivateJwk(signingKey);
+  if (parsed) cachedSigningKey = { raw: signingKey, parsed };
+  return parsed;
+}
+
+const strOrNull = (row: Record<string, unknown>, key: string): string | null =>
+  typeof row[key] === "string" ? row[key] : null;
+
+const numOrNull = (row: Record<string, unknown>, key: string): number | null =>
+  typeof row[key] === "number" ? row[key] : null;
+
+function firstBatchRecord(result: D1Result<unknown> | undefined): Record<string, unknown> | null {
+  const row = result?.results[0];
+  return isRecord(row) ? row : null;
+}
+
+function batchString(result: D1Result<unknown> | undefined, key: string): string | null {
+  const row = firstBatchRecord(result);
+  return row ? strOrNull(row, key) : null;
+}
+
+function batchNumber(result: D1Result<unknown> | undefined, key: string): number | null {
+  const row = firstBatchRecord(result);
+  return row ? numOrNull(row, key) : null;
+}
+
+function parseEntitlementRecord(row: Record<string, unknown> | null): EntitlementRow | null {
+  if (!row) return null;
+  const accountId = strOrNull(row, "account_id");
+  const status = strOrNull(row, "status");
+  const maxServers = numOrNull(row, "max_servers");
+  const updatedAt = numOrNull(row, "updated_at");
+  if (!accountId || !status || maxServers === null || updatedAt === null) return null;
+  return {
+    account_id: accountId,
+    status,
+    max_servers: maxServers,
+    current_period_end: numOrNull(row, "current_period_end"),
+    trial_used_at: numOrNull(row, "trial_used_at"),
+    updated_at: updatedAt,
+    polar_customer_id: strOrNull(row, "polar_customer_id"),
+    polar_subscription_id: strOrNull(row, "polar_subscription_id"),
+    cancel_at_period_end: numOrNull(row, "cancel_at_period_end") ?? 0,
+    billing_interval: strOrNull(row, "billing_interval"),
+    polar_event_at: numOrNull(row, "polar_event_at"),
+  };
+}
+
+function parseOwnedServerRecords(result: D1Result<unknown> | undefined): OwnedServerRow[] {
+  const out: OwnedServerRow[] = [];
+  for (const raw of result?.results ?? []) {
+    if (!isRecord(raw)) continue;
+    const instanceId = strOrNull(raw, "instance_id");
+    const name = strOrNull(raw, "name");
+    const online = numOrNull(raw, "online");
+    const slug = strOrNull(raw, "slug");
+    if (!instanceId || !name || online === null || !slug) continue;
+    out.push({
+      instance_id: instanceId,
+      name,
+      online,
+      last_seen_at: numOrNull(raw, "last_seen_at"),
+      slug,
+    });
+  }
+  return out;
+}
+
+function parseLinkSummaryRecords(result: D1Result<unknown> | undefined): LinkSummary[] {
+  const out: LinkSummary[] = [];
+  for (const raw of result?.results ?? []) {
+    if (!isRecord(raw)) continue;
+    const id = strOrNull(raw, "id");
+    const instanceId = strOrNull(raw, "instance_id");
+    const userName = strOrNull(raw, "user_name");
+    const linkedAt = numOrNull(raw, "linked_at");
+    const publicCount = numOrNull(raw, "public_count");
+    if (!id || !instanceId || !userName || linkedAt === null || publicCount === null) continue;
+    out.push({
+      id,
+      instance_id: instanceId,
+      user_name: userName,
+      linked_at: linkedAt,
+      public_count: publicCount,
+    });
+  }
+  return out;
+}
 
 const CONNECT_AUTH_CODE_MS = 2 * 60 * 1000;
 const CONNECT_CLIENT_TOKEN_MS = 30 * 24 * 60 * 60 * 1000;
@@ -152,17 +250,10 @@ function isEntitlementActive(
   return row.current_period_end === null || row.current_period_end > now;
 }
 
-export async function getEntitlement(
-  db: D1Database,
-  accountId: string,
-  now = Date.now(),
-): Promise<ConnectEntitlementSummary> {
-  const row = await db
-    .prepare(
-      "SELECT account_id, status, max_servers, current_period_end, trial_used_at, updated_at FROM connect_entitlements WHERE account_id = ?",
-    )
-    .bind(accountId)
-    .first<EntitlementRow>();
+function toEntitlementSummary(
+  row: EntitlementRow | null | undefined,
+  now: number,
+): ConnectEntitlementSummary {
   if (!row) {
     return {
       status: "none",
@@ -181,6 +272,20 @@ export async function getEntitlement(
   };
 }
 
+export async function getEntitlement(
+  db: D1Database,
+  accountId: string,
+  now = Date.now(),
+): Promise<ConnectEntitlementSummary> {
+  const row = await db
+    .prepare(
+      "SELECT account_id, status, max_servers, current_period_end, trial_used_at, updated_at FROM connect_entitlements WHERE account_id = ?",
+    )
+    .bind(accountId)
+    .first<EntitlementRow>();
+  return toEntitlementSummary(row, now);
+}
+
 function baseSlugFromHandle(handle: string | null): string {
   const cleaned = (handle ?? "")
     .toLowerCase()
@@ -192,12 +297,12 @@ function baseSlugFromHandle(handle: string | null): string {
   return cleaned.length >= 3 ? cleaned : "home";
 }
 
-async function suggestConnectSlug(
+async function suggestConnectSlugForHandle(
   db: D1Database,
+  handle: string | null,
   claimant: SlugClaimant,
   now: number,
 ): Promise<string | null> {
-  const handle = await handleOf(db, claimant.ownerAccountId);
   const base = baseSlugFromHandle(handle);
   const candidates = [base, `${base}-2`, `${base}-3`, `${base}-4`, `${base}-5`];
   const rows = (
@@ -231,37 +336,45 @@ export async function getConnectAccountSummary(
   instanceId?: string,
   now = Date.now(),
 ) {
-  const [entitlement, count, suggestedSlug] = await Promise.all([
-    getEntitlement(db, accountId, now),
+  const statements = [
+    db
+      .prepare(
+        "SELECT account_id, status, max_servers, current_period_end, trial_used_at, updated_at FROM connect_entitlements WHERE account_id = ?",
+      )
+      .bind(accountId),
     db
       .prepare("SELECT COUNT(*) AS count FROM connect_servers WHERE owner_account_id = ?")
-      .bind(accountId)
-      .first<number>("count"),
-    instanceId
-      ? suggestConnectSlug(db, { instanceId, ownerAccountId: accountId }, now)
-      : Promise.resolve(null),
-  ]);
-  return { entitlement, serverCount: count ?? 0, suggestedSlug };
+      .bind(accountId),
+  ];
+  if (instanceId) {
+    statements.push(db.prepare("SELECT handle FROM handles WHERE account_id = ?").bind(accountId));
+  }
+  const results = await db.batch(statements);
+  const entitlementRow = parseEntitlementRecord(firstBatchRecord(results[0]));
+  const serverCount = batchNumber(results[1], "count") ?? 0;
+  const suggestedSlug = instanceId
+    ? await suggestConnectSlugForHandle(
+        db,
+        batchString(results[2], "handle"),
+        { instanceId, ownerAccountId: accountId },
+        now,
+      )
+    : null;
+  return {
+    entitlement: toEntitlementSummary(entitlementRow, now),
+    serverCount,
+    suggestedSlug,
+  };
 }
 
 function normalizeBillingInterval(value: string | null | undefined): PolarBillingInterval | null {
   return value === "month" || value === "year" ? value : null;
 }
 
-export async function getConnectBillingSummary(
-  db: D1Database,
-  accountId: string,
-  now = Date.now(),
-): Promise<ConnectBillingSummary> {
-  const row = await db
-    .prepare(
-      `SELECT account_id, status, max_servers, current_period_end, trial_used_at, updated_at,
-              polar_customer_id, polar_subscription_id, cancel_at_period_end, billing_interval, polar_event_at
-       FROM connect_entitlements
-       WHERE account_id = ?`,
-    )
-    .bind(accountId)
-    .first<EntitlementRow>();
+function toBillingSummary(
+  row: EntitlementRow | null | undefined,
+  now: number,
+): ConnectBillingSummary {
   if (!row) {
     return {
       status: "none",
@@ -288,6 +401,85 @@ export async function getConnectBillingSummary(
   };
 }
 
+const BILLING_ENTITLEMENT_SQL = `SELECT account_id, status, max_servers, current_period_end, trial_used_at, updated_at,
+              polar_customer_id, polar_subscription_id, cancel_at_period_end, billing_interval, polar_event_at
+       FROM connect_entitlements
+       WHERE account_id = ?`;
+
+const OWNED_SERVERS_SQL = `SELECT s.instance_id, s.name, s.online, s.last_seen_at, sl.slug
+       FROM connect_servers s
+       JOIN connect_slugs sl ON sl.instance_id = s.instance_id
+       WHERE s.owner_account_id = ?
+       ORDER BY s.created_at ASC`;
+
+type OwnedServerRow = {
+  instance_id: string;
+  name: string;
+  online: number;
+  last_seen_at: number | null;
+  slug: string;
+};
+
+function toOwnedConnectServer(row: OwnedServerRow, connectDomain: string): OwnedConnectServer {
+  return {
+    instanceId: row.instance_id,
+    name: row.name,
+    slug: row.slug,
+    connectUrl: connectOriginFor(row.slug, connectDomain),
+    online: row.online === 1,
+    lastSeenAt: row.last_seen_at,
+  };
+}
+
+export async function getConnectBillingSummary(
+  db: D1Database,
+  accountId: string,
+  now = Date.now(),
+): Promise<ConnectBillingSummary> {
+  const row = await db.prepare(BILLING_ENTITLEMENT_SQL).bind(accountId).first<EntitlementRow>();
+  return toBillingSummary(row, now);
+}
+
+export async function getConnectAccountIdentity(db: D1Database, accountId: string) {
+  const [handleRes, providerRes, emailRes] = await db.batch([
+    db.prepare("SELECT handle FROM handles WHERE account_id = ?").bind(accountId),
+    db.prepare("SELECT provider FROM identities WHERE account_id = ?").bind(accountId),
+    db.prepare("SELECT email FROM accounts WHERE id = ?").bind(accountId),
+  ]);
+  return {
+    handle: batchString(handleRes, "handle"),
+    provider: batchString(providerRes, "provider"),
+    email: batchString(emailRes, "email"),
+  };
+}
+
+export async function getConnectProfileData(
+  db: D1Database,
+  accountId: string,
+  connectDomain: string,
+  now = Date.now(),
+) {
+  const [handleRes, providerRes, emailRes, linksRes, billingRes, ownedRes] = await db.batch([
+    db.prepare("SELECT handle FROM handles WHERE account_id = ?").bind(accountId),
+    db.prepare("SELECT provider FROM identities WHERE account_id = ?").bind(accountId),
+    db.prepare("SELECT email FROM accounts WHERE id = ?").bind(accountId),
+    db.prepare(ACCOUNT_LINKS_SQL).bind(accountId),
+    db.prepare(BILLING_ENTITLEMENT_SQL).bind(accountId),
+    db.prepare(OWNED_SERVERS_SQL).bind(accountId),
+  ]);
+  const entitlementRow = parseEntitlementRecord(firstBatchRecord(billingRes));
+  return {
+    handle: batchString(handleRes, "handle"),
+    provider: batchString(providerRes, "provider"),
+    email: batchString(emailRes, "email"),
+    links: parseLinkSummaryRecords(linksRes),
+    entitlement: toBillingSummary(entitlementRow, now),
+    ownedServers: parseOwnedServerRecords(ownedRes).map((row) =>
+      toOwnedConnectServer(row, connectDomain),
+    ),
+  };
+}
+
 export function hasManagedPolarSubscription(entitlement: ConnectBillingSummary): boolean {
   return Boolean(
     entitlement.polarSubscriptionId &&
@@ -295,37 +487,6 @@ export function hasManagedPolarSubscription(entitlement: ConnectBillingSummary):
       entitlement.status === "trial" ||
       entitlement.status === "past_due"),
   );
-}
-
-export async function getOwnedConnectServers(
-  db: D1Database,
-  accountId: string,
-  connectDomain: string,
-): Promise<OwnedConnectServer[]> {
-  const rows = await db
-    .prepare(
-      `SELECT s.instance_id, s.name, s.online, s.last_seen_at, sl.slug
-       FROM connect_servers s
-       JOIN connect_slugs sl ON sl.instance_id = s.instance_id
-       WHERE s.owner_account_id = ?
-       ORDER BY s.created_at ASC`,
-    )
-    .bind(accountId)
-    .all<{
-      instance_id: string;
-      name: string;
-      online: number;
-      last_seen_at: number | null;
-      slug: string;
-    }>();
-  return rows.results.map((row) => ({
-    instanceId: row.instance_id,
-    name: row.name,
-    slug: row.slug,
-    connectUrl: connectOriginFor(row.slug, connectDomain),
-    online: row.online === 1,
-    lastSeenAt: row.last_seen_at,
-  }));
 }
 
 export async function getOwnedConnectServer(
@@ -884,7 +1045,7 @@ export async function disableConnectServer(
 
 export async function connectJwks(signingKey: string | undefined): Promise<ConnectPublicJwk[]> {
   if (!signingKey) return [];
-  const parsed = await parseEd25519PrivateJwk(signingKey);
+  const parsed = await getParsedSigningKey(signingKey);
   return parsed ? [parsed.publicJwk] : [];
 }
 
@@ -904,7 +1065,7 @@ export async function issueTunnelTicket(
   const now = params.now ?? Date.now();
   const row = await db
     .prepare(
-      `SELECT s.instance_id, s.owner_account_id, sl.slug, e.status, e.current_period_end
+      `SELECT s.instance_id, s.owner_account_id, s.lan_hints, sl.slug, e.status, e.current_period_end
        FROM connect_servers s
        JOIN connect_slugs sl ON sl.instance_id = s.instance_id
        LEFT JOIN connect_entitlements e ON e.account_id = s.owner_account_id
@@ -914,6 +1075,7 @@ export async function issueTunnelTicket(
     .first<{
       instance_id: string;
       owner_account_id: string;
+      lan_hints: string;
       slug: string;
       status: string | null;
       current_period_end: number | null;
@@ -928,15 +1090,19 @@ export async function issueTunnelTicket(
     return { ok: false as const, error: "subscription_required" as const };
   }
   if (params.lanHints !== undefined) {
-    await db
-      .prepare("UPDATE connect_servers SET lan_hints = ?, updated_at = ? WHERE instance_id = ?")
-      .bind(JSON.stringify(normalizeLanHints(params.lanHints)), now, params.instanceId)
-      .run();
+    const normalizedHintsJson = JSON.stringify(normalizeLanHints(params.lanHints));
+    if (normalizedHintsJson !== row.lan_hints) {
+      await db
+        .prepare("UPDATE connect_servers SET lan_hints = ?, updated_at = ? WHERE instance_id = ?")
+        .bind(normalizedHintsJson, now, params.instanceId)
+        .run();
+    }
   }
   const connectOrigin = connectOriginFor(row.slug, params.connectDomain);
   const iat = Math.floor(now / 1000);
   const exp = Math.floor((now + CONNECT_TICKET_TTL_MS) / 1000);
-  const ticket = await signConnectToken(params.signingKey, {
+  const parsedKey = await getParsedSigningKey(params.signingKey);
+  const ticket = await signConnectToken(parsedKey ? parsedKey.privateJwk : params.signingKey, {
     typ: "aurral-connect-tunnel" as const,
     iss: params.hubOrigin,
     aud: "aurral-relay" as const,
@@ -1158,25 +1324,108 @@ export async function revokeConnectClientToken(db: D1Database, token: string) {
     .run();
 }
 
-async function isWithinHouseholdCap(
-  db: D1Database,
-  instanceId: string,
-  ownerAccountId: string,
-  accountId: string,
-): Promise<boolean> {
-  if (accountId === ownerAccountId) return true;
-  const allowed = await db
-    .prepare(
-      `SELECT account_id
+const HOUSEHOLD_CAP_SQL = `SELECT account_id
        FROM links
        WHERE instance_id = ? AND account_id IS NOT NULL AND account_id != ?
        GROUP BY account_id
        ORDER BY MIN(linked_at) ASC, account_id ASC
-       LIMIT ?`,
-    )
-    .bind(instanceId, ownerAccountId, CONNECT_MAX_USERS_PER_SERVER - 1)
-    .all<{ account_id: string }>();
-  return allowed.results.some((entry) => entry.account_id === accountId);
+       LIMIT ?`;
+
+type DiscoveredServerRow = {
+  instance_id: string;
+  owner_account_id: string;
+  name: string;
+  lan_hints: string;
+  online: number;
+  last_seen_at: number | null;
+  slug: string;
+  owner_status: string | null;
+  owner_period_end: number | null;
+  user_name: string;
+  linked_at: number;
+};
+
+function parseDiscoveredServerRecord(raw: unknown): DiscoveredServerRow | null {
+  if (!isRecord(raw)) return null;
+  const instanceId = strOrNull(raw, "instance_id");
+  const ownerAccountId = strOrNull(raw, "owner_account_id");
+  const name = strOrNull(raw, "name");
+  const lanHints = strOrNull(raw, "lan_hints");
+  const online = numOrNull(raw, "online");
+  const slug = strOrNull(raw, "slug");
+  const userName = strOrNull(raw, "user_name");
+  const linkedAt = numOrNull(raw, "linked_at");
+  if (
+    !instanceId ||
+    !ownerAccountId ||
+    !name ||
+    lanHints === null ||
+    online === null ||
+    !slug ||
+    !userName ||
+    linkedAt === null
+  ) {
+    return null;
+  }
+  return {
+    instance_id: instanceId,
+    owner_account_id: ownerAccountId,
+    name,
+    lan_hints: lanHints,
+    online,
+    last_seen_at: numOrNull(raw, "last_seen_at"),
+    slug,
+    owner_status: strOrNull(raw, "owner_status"),
+    owner_period_end: numOrNull(raw, "owner_period_end"),
+    user_name: userName,
+    linked_at: linkedAt,
+  };
+}
+
+function collectActiveDiscoveryCandidates(
+  result: D1Result<unknown> | undefined,
+  now: number,
+): DiscoveredServerRow[] {
+  const seen = new Set<string>();
+  const candidates: DiscoveredServerRow[] = [];
+  for (const raw of result?.results ?? []) {
+    const row = parseDiscoveredServerRecord(raw);
+    if (!row || seen.has(row.instance_id)) continue;
+    seen.add(row.instance_id);
+    const active = isEntitlementActive(
+      row.owner_status
+        ? { status: row.owner_status, current_period_end: row.owner_period_end }
+        : null,
+      now,
+    );
+    if (active) candidates.push(row);
+  }
+  return candidates;
+}
+
+async function resolveAllowedNonOwnerServers(
+  db: D1Database,
+  candidates: readonly DiscoveredServerRow[],
+  accountId: string,
+): Promise<Set<string>> {
+  const nonOwners = candidates.filter((row) => row.owner_account_id !== accountId);
+  const allowed = new Set<string>();
+  if (nonOwners.length === 0) return allowed;
+  const capResults = await db.batch<{ account_id: string }>(
+    nonOwners.map((row) =>
+      db
+        .prepare(HOUSEHOLD_CAP_SQL)
+        .bind(row.instance_id, row.owner_account_id, CONNECT_MAX_USERS_PER_SERVER - 1),
+    ),
+  );
+  for (let index = 0; index < nonOwners.length; index += 1) {
+    const candidate = nonOwners[index];
+    const entries = capResults[index]?.results ?? [];
+    if (candidate && entries.some((entry) => entry.account_id === accountId)) {
+      allowed.add(candidate.instance_id);
+    }
+  }
+  return allowed;
 }
 
 export async function discoverConnectServers(
@@ -1184,10 +1433,14 @@ export async function discoverConnectServers(
   params: { accountId: string; connectDomain: string; now?: number },
 ) {
   const now = params.now ?? Date.now();
-  const [handle, entitlement, hasLink, rows] = await Promise.all([
-    handleOf(db, params.accountId),
-    getEntitlement(db, params.accountId, now),
-    db.prepare("SELECT 1 FROM links WHERE account_id = ? LIMIT 1").bind(params.accountId).first(),
+  const [handleRes, entitlementRes, hasLinkRes, serversRes] = await db.batch([
+    db.prepare("SELECT handle FROM handles WHERE account_id = ?").bind(params.accountId),
+    db
+      .prepare(
+        "SELECT account_id, status, max_servers, current_period_end, trial_used_at, updated_at FROM connect_entitlements WHERE account_id = ?",
+      )
+      .bind(params.accountId),
+    db.prepare("SELECT 1 AS ok FROM links WHERE account_id = ? LIMIT 1").bind(params.accountId),
     db
       .prepare(
         `SELECT s.instance_id, s.owner_account_id, s.name, s.lan_hints, s.online, s.last_seen_at,
@@ -1200,43 +1453,27 @@ export async function discoverConnectServers(
          WHERE l.account_id = ?
          ORDER BY l.linked_at DESC`,
       )
-      .bind(params.accountId)
-      .all<{
-        instance_id: string;
-        owner_account_id: string;
-        name: string;
-        lan_hints: string;
-        online: number;
-        last_seen_at: number | null;
-        slug: string;
-        owner_status: string | null;
-        owner_period_end: number | null;
-        user_name: string;
-        linked_at: number;
-      }>(),
+      .bind(params.accountId),
   ]);
 
-  const seen = new Set<string>();
-  const servers = [];
-  for (const row of rows.results) {
-    if (seen.has(row.instance_id)) continue;
-    seen.add(row.instance_id);
-    if (
-      !isEntitlementActive(
-        row.owner_status
-          ? { status: row.owner_status, current_period_end: row.owner_period_end }
-          : null,
-        now,
-      )
-    ) {
-      continue;
-    }
-    if (
-      !(await isWithinHouseholdCap(db, row.instance_id, row.owner_account_id, params.accountId))
-    ) {
-      continue;
-    }
-    servers.push({
+  const handle = batchString(handleRes, "handle");
+  const entitlement = toEntitlementSummary(
+    parseEntitlementRecord(firstBatchRecord(entitlementRes)),
+    now,
+  );
+  const hasLinkedServers = (hasLinkRes?.results.length ?? 0) > 0;
+  const activeCandidates = collectActiveDiscoveryCandidates(serversRes, now);
+  const allowedNonOwners = await resolveAllowedNonOwnerServers(
+    db,
+    activeCandidates,
+    params.accountId,
+  );
+
+  const servers = activeCandidates
+    .filter(
+      (row) => row.owner_account_id === params.accountId || allowedNonOwners.has(row.instance_id),
+    )
+    .map((row) => ({
       instanceId: row.instance_id,
       name: row.name,
       slug: row.slug,
@@ -1246,15 +1483,48 @@ export async function discoverConnectServers(
       online: row.online === 1,
       lastSeenAt: row.last_seen_at,
       isOwner: row.owner_account_id === params.accountId,
-    });
-  }
+    }));
 
   return {
     account: { id: params.accountId, handle },
     entitlement,
-    hasLinkedServers: Boolean(hasLink),
+    hasLinkedServers,
     servers,
   };
+}
+
+type AssertionServerRow = {
+  instance_id: string;
+  owner_account_id: string;
+  slug: string;
+  owner_status: string | null;
+  owner_period_end: number | null;
+  within_cap: number;
+};
+
+function parseAssertionServerRecord(
+  row: Record<string, unknown> | null,
+): AssertionServerRow | null {
+  if (!row) return null;
+  const instanceId = strOrNull(row, "instance_id");
+  const ownerAccountId = strOrNull(row, "owner_account_id");
+  const slug = strOrNull(row, "slug");
+  const withinCap = numOrNull(row, "within_cap");
+  if (!instanceId || !ownerAccountId || !slug || withinCap === null) return null;
+  return {
+    instance_id: instanceId,
+    owner_account_id: ownerAccountId,
+    slug,
+    owner_status: strOrNull(row, "owner_status"),
+    owner_period_end: numOrNull(row, "owner_period_end"),
+    within_cap: withinCap,
+  };
+}
+
+function normalizeAuthTimeSeconds(authTimeMs: number | undefined): number | undefined {
+  return authTimeMs !== undefined && Number.isFinite(authTimeMs) && authTimeMs > 0
+    ? Math.floor(authTimeMs / 1000)
+    : undefined;
 }
 
 export async function issueConnectAssertion(
@@ -1271,51 +1541,50 @@ export async function issueConnectAssertion(
 ) {
   if (!params.signingKey) return { ok: false as const, error: "connect_unconfigured" as const };
   const now = params.now ?? Date.now();
-  const [handle, row] = await Promise.all([
-    handleOf(db, params.accountId),
+  const [handleRes, serverRes] = await db.batch([
+    db.prepare("SELECT handle FROM handles WHERE account_id = ?").bind(params.accountId),
     db
       .prepare(
         `SELECT s.instance_id, s.owner_account_id, sl.slug, e.status AS owner_status,
-                e.current_period_end AS owner_period_end
+                e.current_period_end AS owner_period_end,
+                (s.owner_account_id = ?1 OR ?1 IN (
+                  SELECT l2.account_id
+                  FROM links l2
+                  WHERE l2.instance_id = ?2
+                    AND l2.account_id IS NOT NULL
+                    AND l2.account_id != s.owner_account_id
+                  GROUP BY l2.account_id
+                  ORDER BY MIN(l2.linked_at) ASC, l2.account_id ASC
+                  LIMIT ?3
+                )) AS within_cap
          FROM links l
          JOIN connect_servers s ON s.instance_id = l.instance_id
          JOIN connect_slugs sl ON sl.instance_id = s.instance_id
          LEFT JOIN connect_entitlements e ON e.account_id = s.owner_account_id
-         WHERE l.account_id = ? AND l.instance_id = ?
+         WHERE l.account_id = ?1 AND l.instance_id = ?2
          LIMIT 1`,
       )
-      .bind(params.accountId, params.instanceId)
-      .first<{
-        instance_id: string;
-        owner_account_id: string;
-        slug: string;
-        owner_status: string | null;
-        owner_period_end: number | null;
-      }>(),
+      .bind(params.accountId, params.instanceId, CONNECT_MAX_USERS_PER_SERVER - 1),
   ]);
+  const handle = batchString(handleRes, "handle");
+  const row = parseAssertionServerRecord(firstBatchRecord(serverRes));
   if (!handle) return { ok: false as const, error: "handle_required" as const };
   if (!row) return { ok: false as const, error: "server_not_linked" as const };
-  if (
-    !isEntitlementActive(
-      row.owner_status
-        ? { status: row.owner_status, current_period_end: row.owner_period_end }
-        : null,
-      now,
-    )
-  ) {
+  const ownerEntitlement = row.owner_status
+    ? { status: row.owner_status, current_period_end: row.owner_period_end }
+    : null;
+  if (!isEntitlementActive(ownerEntitlement, now)) {
     return { ok: false as const, error: "subscription_required" as const };
   }
-  if (!(await isWithinHouseholdCap(db, row.instance_id, row.owner_account_id, params.accountId))) {
+  if (!row.within_cap) {
     return { ok: false as const, error: "server_user_limit_reached" as const };
   }
 
   const iat = Math.floor(now / 1000);
   const exp = Math.floor((now + CONNECT_ASSERTION_TTL_MS) / 1000);
-  const authTime =
-    params.authTimeMs !== undefined && Number.isFinite(params.authTimeMs) && params.authTimeMs > 0
-      ? Math.floor(params.authTimeMs / 1000)
-      : undefined;
-  const token = await signConnectToken(params.signingKey, {
+  const authTime = normalizeAuthTimeSeconds(params.authTimeMs);
+  const parsedKey = await getParsedSigningKey(params.signingKey);
+  const token = await signConnectToken(parsedKey ? parsedKey.privateJwk : params.signingKey, {
     typ: "aurral-connect-auth" as const,
     iss: params.hubOrigin,
     aud: row.instance_id,

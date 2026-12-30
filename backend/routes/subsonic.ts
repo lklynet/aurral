@@ -70,6 +70,7 @@ import {
   showScrobbleAsNowPlaying,
 } from "../services/playEventService.ts";
 import { logger } from "../services/logger.ts";
+import { getConnectConfig } from "../services/connect/connectStore.ts";
 import { asAppError } from "../../lib/errors.ts";
 
 const SUBSONIC_VERSION = "1.16.1";
@@ -978,6 +979,12 @@ const SUBSONIC_HANDLERS: Partial<Record<string, SubsonicHandler>> = {
   getcoverart: handleGetCoverArt,
 };
 
+function resolveSubsonicBaseUrl(c: Context<AppEnv>): string {
+  const connectOrigin = c.var.viaConnect ? getConnectConfig().connectUrl : null;
+  if (connectOrigin) return connectOrigin.replace(/\/+$/, "");
+  return `${c.var.protocol}://${c.req.header("host")}`;
+}
+
 async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string) {
   // OpenSubsonic formPost: parameters may arrive in a urlencoded body; query wins on conflicts.
   const params: SubsonicParams = { ...(await formParameters(c)), ...c.req.queries() };
@@ -1010,7 +1017,7 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
   const fail = (...failure: SubsonicFailure) => reply(c, failedResponse(format, ...failure));
   if (method === "tokeninfo") return ok({ tokenInfo: { username: user.username } });
   let imageKey: ReturnType<typeof getSettingsEncryptionKey> | undefined;
-  const baseUrl = `${c.var.protocol}://${c.req.header("host")}`;
+  const baseUrl = resolveSubsonicBaseUrl(c);
   const artistImageUrl = (id: string) =>
     `${baseUrl}/rest/artistImage?id=${encodeURIComponent(id)}&sig=${artistImageSignature(id, (imageKey ??= getSettingsEncryptionKey()))}`;
   const albumImageUrl = (id: string, size?: number) => {

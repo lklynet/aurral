@@ -1,8 +1,9 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { parseResponse, type InferRequestType } from "hono/client";
-import { catalogIdentity } from "../../../lib/catalogFavorite.ts";
+import { catalogIdentity } from "../../../lib/catalogIdentity.ts";
 import { GUEST } from "../utils/server.ts";
 import { useAuth } from "../contexts/AuthContext";
+import { useAfterPaint } from "./useAfterPaint.ts";
 import { useToast } from "../contexts/ToastContext";
 import { queryClient, queryKeys } from "../queryClient";
 import { getApiErrorText } from "../utils/api/errors";
@@ -18,9 +19,10 @@ const favoriteKey = (item: CatalogFavorite) => item.kind + ":" + catalogIdentity
 
 export function useCatalogFavorites(enabled = true) {
   const { user } = useAuth();
+  const afterPaint = useAfterPaint();
   return useQuery({
     queryKey: [...queryKeys.catalogFavorites, user?.id],
-    enabled: enabled && user?.id != null,
+    enabled: enabled && afterPaint && user?.id != null,
     staleTime: 60_000,
     queryFn: async ({ signal }) => {
       const { keys, favorites } = await parseResponse(api.$get(undefined, { init: { signal } }));

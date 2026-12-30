@@ -17,6 +17,16 @@ export const FRAME_PONG = 0x0e;
 export const FRAME_TICKET_REFRESH = 0x0f;
 export const FRAME_STREAM_PAUSE = 0x10;
 export const FRAME_STREAM_RESUME = 0x11;
+export const FRAME_REQ_HEAD_END = 0x12;
+export const FRAME_RES_FULL = 0x13;
+export const FRAME_WINDOW_UPDATE = 0x14;
+
+export const TUNNEL_PROTOCOL_HEADER = "x-aurral-tunnel-protocol";
+export const TUNNEL_PROTOCOL_V2 = "2";
+export const TUNNEL_STREAM_WINDOW_BYTES = 256 * 1024;
+export const TUNNEL_STREAM_WINDOW_MAX_BYTES = 1024 * 1024;
+export const TUNNEL_WINDOW_ACK_THRESHOLD_BYTES = 64 * 1024;
+export const TUNNEL_FULL_RESPONSE_MAX_BYTES = 256 * 1024;
 
 export const TUNNEL_CLOSE_REPLACED = 4009;
 export const TUNNEL_CLOSE_EXPIRED = 4008;
@@ -38,7 +48,10 @@ type FrameType =
   | typeof FRAME_PONG
   | typeof FRAME_TICKET_REFRESH
   | typeof FRAME_STREAM_PAUSE
-  | typeof FRAME_STREAM_RESUME;
+  | typeof FRAME_STREAM_RESUME
+  | typeof FRAME_REQ_HEAD_END
+  | typeof FRAME_RES_FULL
+  | typeof FRAME_WINDOW_UPDATE;
 
 interface ReqHeadPayload {
   method: string;
@@ -163,6 +176,51 @@ export function encodeJsonFrame(type: FrameType, streamId: number, data: unknown
 
 export function encodeTextFrame(type: FrameType, streamId: number, text: string): Uint8Array {
   return encodeFrame(type, streamId, encoder.encode(text));
+}
+
+export function encodeResFullFrame(
+  streamId: number,
+  head: ResHeadPayload,
+  body?: Uint8Array,
+): Uint8Array {
+  const headBytes = encoder.encode(JSON.stringify(head));
+  const bodySize = body ? body.byteLength : 0;
+  const frame = new Uint8Array(HEADER_BYTES + 4 + headBytes.byteLength + bodySize);
+  frame[0] = FRAME_RES_FULL;
+  const view = new DataView(frame.buffer, frame.byteOffset, HEADER_BYTES + 4);
+  view.setUint32(1, streamId >>> 0, false);
+  view.setUint32(HEADER_BYTES, headBytes.byteLength >>> 0, false);
+  frame.set(headBytes, HEADER_BYTES + 4);
+  if (body && bodySize > 0) frame.set(body, HEADER_BYTES + 4 + headBytes.byteLength);
+  return frame;
+}
+
+export function decodeResFullPayload(
+  payload: Uint8Array,
+): { head: ResHeadPayload; body: Uint8Array } | null {
+  if (payload.byteLength < 4) return null;
+  const view = new DataView(payload.buffer, payload.byteOffset, 4);
+  const headLen = view.getUint32(0, false);
+  if (4 + headLen > payload.byteLength) return null;
+  const head = decodeJsonPayload(payload.subarray(4, 4 + headLen), parseResHead);
+  if (!head) return null;
+  return { head, body: payload.subarray(4 + headLen) };
+}
+
+export function encodeWindowUpdateFrame(streamId: number, bytes: number): Uint8Array {
+  const frame = new Uint8Array(HEADER_BYTES + 4);
+  frame[0] = FRAME_WINDOW_UPDATE;
+  const view = new DataView(frame.buffer, frame.byteOffset, HEADER_BYTES + 4);
+  view.setUint32(1, streamId >>> 0, false);
+  view.setUint32(HEADER_BYTES, bytes >>> 0, false);
+  return frame;
+}
+
+export function decodeWindowUpdatePayload(payload: Uint8Array): number | null {
+  if (payload.byteLength !== 4) return null;
+  const view = new DataView(payload.buffer, payload.byteOffset, 4);
+  const bytes = view.getUint32(0, false);
+  return bytes > 0 ? bytes : null;
 }
 
 export function decodeFrame(

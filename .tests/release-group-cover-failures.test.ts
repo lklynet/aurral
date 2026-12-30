@@ -356,3 +356,27 @@ test("top tracks reuse cached covers, omit cached NOT_FOUND covers, and pass art
     ],
   );
 });
+
+test("release-group cover image honors width query and rewrites CAA to the CDN", async () => {
+  const releaseMbid = "66666666-6666-4666-8666-666666666666";
+  const caaCover = `https://coverartarchive.org/release/${releaseMbid}/123456-1200.jpg`;
+  dbOps.setImage(`rg:${mbid}`, caaCover);
+
+  const small = await testClient(releaseGroupRoutes).artists["release-group"][
+    ":mbid"
+  ].cover.image.$get({ param: { mbid }, query: { w: "200" } });
+  assert.equal(small.status, 302);
+  assert.equal(
+    small.headers.get("location"),
+    `https://caa.aurral.org/release/${releaseMbid}/123456-250.jpg`,
+  );
+
+  const full = await testClient(releaseGroupRoutes).artists["release-group"][
+    ":mbid"
+  ].cover.image.$get({ param: { mbid }, query: {} });
+  assert.equal(full.status, 302);
+  assert.equal(
+    full.headers.get("location"),
+    `https://caa.aurral.org/release/${releaseMbid}/123456-1200.jpg`,
+  );
+});

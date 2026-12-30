@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { useRegisterSW } from "virtual:pwa-register/react";
+import { getServiceWorker } from "../utils/browserCapabilities.ts";
 
 function ReloadPrompt() {
   const {
@@ -8,6 +10,24 @@ function ReloadPrompt() {
     onRegistered() {},
     onRegisterError() {},
   });
+
+  useEffect(() => {
+    const sw = getServiceWorker();
+    if (!sw) return undefined;
+    const onMessage = (event: MessageEvent<unknown>) => {
+      const data = event.data;
+      if (
+        data &&
+        typeof data === "object" &&
+        "type" in data &&
+        data.type === "AURRAL_PROXY_REAUTH"
+      ) {
+        window.location.reload();
+      }
+    };
+    sw.addEventListener("message", onMessage);
+    return () => sw.removeEventListener("message", onMessage);
+  }, []);
 
   const close = () => {
     setNeedRefresh(false);

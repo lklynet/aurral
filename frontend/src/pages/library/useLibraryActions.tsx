@@ -81,7 +81,7 @@ import {
 } from "../../utils/libraryPageData.ts";
 import { groupMenuItems, type LibraryMenuItem } from "../../components/LibraryItemMenu";
 import { isAwaitingRelease } from "../../utils/albumStatus.ts";
-import { getAlbumMonitoredState } from "../../utils/monitoring.ts";
+import { getAlbumMonitoredState, isUnwatched } from "../../utils/monitoring.ts";
 import { libraryPreviewData, libraryPreviewFavorites } from "../../utils/libraryPreviewData";
 import {
   LIBRARY_PAGE_SIZE,
@@ -963,7 +963,8 @@ export function useLibraryActions({
   };
   const albumMonitoringMenuItem = (album: LibraryAlbum): LibraryMenuItem | null => {
     if (isFriendOnlySources(album.sources)) return null;
-    return albumMonitoring.getMenuItem(album);
+    const { total, available } = albumAvailability(album);
+    return albumMonitoring.getMenuItem(album, { hasMissingTracks: available < total });
   };
   const buildPlayableTrack = useCallback(
     (track: LibraryPageTrack, lookup: LibraryLookup | null = null) => {
@@ -1870,8 +1871,13 @@ export function useLibraryActions({
     track: LibraryPageTrack,
     trackFriend: ReturnType<typeof resolveTrackFriend>,
     album: LibraryAlbum | null | undefined,
+    hasFile: boolean,
   ) => {
-    if (trackFriend || trackMonitoring.isMonitored(track, album?.id ?? null)) return null;
+    if (
+      trackFriend ||
+      !isUnwatched(trackMonitoring.isMonitored(track, album?.id ?? null), !hasFile)
+    )
+      return null;
     return (
       <span className="native-library-track__unmonitored" role="img" aria-label="Not watching">
         <EyeOff aria-hidden="true" />
@@ -1935,7 +1941,7 @@ export function useLibraryActions({
       key: track.id,
       number: index + 1,
       title: display.title,
-      badge: buildTrackRowBadge(track, trackFriend, album),
+      badge: buildTrackRowBadge(track, trackFriend, album, Boolean(file)),
       downloadStatus: download?.status,
       subtitle: display.artistName,
       artist: { label: display.artistName, to: display.artistLink },

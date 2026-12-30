@@ -1,5 +1,6 @@
 import { API_VERSION } from "../../../lib/apiContract.ts";
 import { DESKTOP_API_FEATURE } from "../../../lib/desktop.ts";
+import { clearAllBootPrefetch } from "../utils/bootPrefetch.ts";
 import { desktop, onThisComputer, whenLocalServerSettles } from "../utils/desktop.ts";
 import {
   activeServer,
@@ -129,30 +130,54 @@ const screenForResolvedServer = (
   return null;
 };
 
+const mountMain = (loader = () => import("../main.tsx")) =>
+  loader().then(({ mountApp }) => mountApp());
+
 const start = async () => {
   if (desktop) document.documentElement.dataset.desktop = desktop.platform;
   const initialScreen = initialHostedScreen();
-  if (initialScreen) return show(initialScreen);
-  if (!activeServer) {
+  if (initialScreen) {
+    clearAllBootPrefetch();
+    return show(initialScreen);
+  }
+  const server = activeServer;
+  if (!server) {
     reloadWhenServerChanges();
-    return import("../main.tsx");
+    return mountMain();
   }
   if (await checkDesktopLocalServer()) return undefined;
 
+  // On web hosted (allowLan: false), activeServer.address never mutates during probe,
+  // so preload the main app bundle in parallel with server verification.
+  const preloadedMain = !desktop ? import("../main.tsx") : null;
+  if (preloadedMain) void preloadedMain.catch(() => {});
+
   const resolved = await resolveServerConnection(
-    activeServer,
-    (target, timeoutMs) => checkServer(target, timeoutMs).catch(() => null),
+    server,
+    (target, timeoutMs) =>
+      checkServer(target, timeoutMs, {
+        token: target === server.address ? server.token : undefined,
+      }).catch(() => null),
     { allowLan: Boolean(desktop) },
   );
-  if (!resolved) return show(unreachableScreenFor(activeServer));
-  if (resolved.address !== activeServer.address) {
+  if (!resolved) {
+    clearAllBootPrefetch();
+    return show(unreachableScreenFor(server));
+  }
+  if (resolved.address !== server.address) {
     setActiveServerAddress(resolved.address);
   }
-  if (switchHostedChannelIfNeeded(resolved.server.version)) return undefined;
+  if (switchHostedChannelIfNeeded(resolved.server.version)) {
+    clearAllBootPrefetch();
+    return undefined;
+  }
   const blockingScreen = screenForResolvedServer(resolved.address, resolved.server);
-  if (blockingScreen) return show(blockingScreen);
+  if (blockingScreen) {
+    clearAllBootPrefetch();
+    return show(blockingScreen);
+  }
   reloadWhenServerChanges();
-  return import("../main.tsx");
+  return mountMain(preloadedMain ? () => preloadedMain : undefined);
 };
 
 void start();

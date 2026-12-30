@@ -20,7 +20,7 @@
     <main>
       <a class="top" href="/"><img src="logo.svg" width="27" height="20" alt="" />Aurral</a>
       <h1>Privacy</h1>
-      <p class="muted">Updated November 28, 2026</p>
+      <p class="muted">Updated December 28, 2026</p>
 
       <p>
         Aurral runs on your own server, and your Library, listening history, and settings stay
@@ -33,9 +33,10 @@
       <p>An aurral.org account is optional. If you make one, we keep:</p>
       <ul>
         <li>
-          If you sign in with email: your email address (sent through Cloudflare Email Service for
-          one-time sign-in links). If you sign in with GitHub or Discord: only your provider account
-          ID, never your name, email, avatar, or tokens.
+          If you sign in with email: your email address. We use it for sign-in and, if you try
+          Aurral Connect, to tell you when your trial is ending and when it has ended. Cloudflare
+          Email Service sends these emails. If you sign in with GitHub or Discord: only your
+          provider account ID, never your name, email, avatar, or tokens.
         </li>
         <li>The handle you pick, shown on playlists you publish.</li>
         <li>Sign-in sessions, without your IP address or browser.</li>
@@ -83,6 +84,15 @@
         new tunnel connections right away. Released <code>*.aurral.dev</code> addresses stay
         reserved for 90 days so nobody else can claim your old address.
       </p>
+      <p>
+        If you turn on nightly backups, aurral.org stores copies of your server's backup: settings,
+        users, playlists, listening history, custom artwork, and the passwords and API keys saved in
+        Aurral. Your music isn't included. Backups are encrypted and stored privately with
+        Cloudflare, but we hold the keys so you can restore by signing in. That means we could open
+        them. We don't, unless the law requires it. We keep up to 11 copies per server. Turning
+        backups off or deleting your account deletes them right away, and they're deleted 30 days
+        after your Connect plan ends.
+      </p>
 
       <h2>Share links</h2>
       <p>
@@ -95,6 +105,15 @@
       <p>
         Aurral asks aurral.org about new releases. We count these checks per hour by version and
         release channel. Nothing identifies your server.
+      </p>
+
+      <h2>Music data</h2>
+      <p>
+        Aurral gets artist info and search results from data.aurral.org. Cloudflare handles those
+        requests, including your server's IP address, and we use them to keep the service running.
+        We publish totals at <a href="https://stats.aurral.org">stats.aurral.org</a>, like requests
+        per country and the most requested artists. We never publish anything about one server, and
+        we don't name countries with fewer than 5 servers.
       </p>
 
       <h2>Hosting</h2>

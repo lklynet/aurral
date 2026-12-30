@@ -1,6 +1,7 @@
 import { db } from "../../config/db-sqlite.ts";
 import { DISCOVERY_REFRESH_MS } from "./helpers.ts";
 import { hasPersonalSeeds } from "./recommendationPipeline.ts";
+import type { DiscoveryMetadata } from "../../db/helpers/discovery.ts";
 import { dbOps, userOps } from "../../db/helpers/index.ts";
 import { discoveryPlaylistQueue, discoveryUserRefreshQueue } from "../jobs/queues.ts";
 import { websocketService } from "../websocketService.ts";
@@ -68,8 +69,11 @@ export const requestUserDiscoveryRefresh = (
   return { enqueued: true, operationId };
 };
 
-const LISTENING_BATCH = 8;
-const LISTENING_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+// Similar artists take many metadata lookups, while the taste map is already on this server.
+const LISTENING_PACE = {
+  tasteMap: { batch: 3, cooldownMs: 0 },
+  similarArtists: { batch: 8, cooldownMs: 6 * 60 * 60 * 1000 },
+};
 const latestDiscoveryPlaylist = db.prepare<[number], { latest: number | null }>(
   "SELECT MAX(built_at) AS latest FROM discovery_playlists WHERE user_id = ?",
 );
@@ -85,16 +89,28 @@ const recentPlays = db.prepare<[number, number, number, number], { plays: number
   )
 `);
 
-function enqueueListeningRefresh(userId: number, since: number, now: number) {
-  const count = recentPlays.get(userId, since, now, LISTENING_BATCH)?.plays;
+function enqueueListeningRefresh(userId: number, metadata: DiscoveryMetadata, now: number) {
+  const since = metadata.listeningThrough ?? metadata.lastRunStartedAt;
+  if (!since) return;
+  const { batch, cooldownMs } =
+    LISTENING_PACE[metadata.fromTasteMap ? "tasteMap" : "similarArtists"];
+  const count = recentPlays.get(userId, since, now, batch)?.plays;
   if (!count) return;
-  if (count < LISTENING_BATCH || now - since < LISTENING_COOLDOWN_MS) {
+  if (count < batch || now - since < cooldownMs) {
     const seeds = dbOps.getDiscoveryBasedOn(getUserDiscoveryNamespace(userId));
     if (hasPersonalSeeds(seeds)) return;
   }
   discoveryUserRefreshQueue.enqueue(
     { userId, listeningSince: since },
     { dedupeKey: `listening:${userId}`, priority: -20 },
+  );
+}
+
+function enqueueStalePlaylists(userId: number, now: number) {
+  if (!hasStaleDiscoveryPlaylists(userId, now)) return;
+  discoveryPlaylistQueue.enqueue(
+    { userId },
+    { mergeInto: (waiting) => (waiting.userId === userId ? { userId } : null) },
   );
 }
 
@@ -110,15 +126,11 @@ export function enqueueUserDiscoveryRefreshes(
     const state = getDiscoveryRefreshState(metadata, now);
     if (state.pending || state.running) continue;
     if (reason === "charts_ready" && dbOps.getDiscoveryBasedOn(namespace).length) continue;
-    if (reason === "scheduled" && now - state.finishedAt < DISCOVERY_REFRESH_MS) {
-      const since = metadata.listeningThrough ?? metadata.lastRunStartedAt;
-      if (since) enqueueListeningRefresh(user.id, since, now);
-      if (hasStaleDiscoveryPlaylists(user.id, now)) {
-        discoveryPlaylistQueue.enqueue(
-          { userId: user.id },
-          { mergeInto: (waiting) => (waiting.userId === user.id ? { userId: user.id } : null) },
-        );
-      }
+    // Picks from before the taste map don't have this, so an update rebuilds them once.
+    const current = metadata.fromTasteMap != null && now - state.finishedAt < DISCOVERY_REFRESH_MS;
+    if (reason === "scheduled" && current) {
+      enqueueListeningRefresh(user.id, metadata, now);
+      enqueueStalePlaylists(user.id, now);
       continue;
     }
     enqueueUserRefreshJob(user.id, {

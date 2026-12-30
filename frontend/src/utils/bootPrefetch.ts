@@ -1,7 +1,8 @@
 import type { InferResponseType } from "hono/client";
+import { isRecord } from "../../../lib/isRecord.ts";
 import type { healthClient } from "./api/clients/health.ts";
 import type { libraryClient } from "./api/clients/library.ts";
-import { HOSTED } from "./server.ts";
+import { activeServer, HOSTED } from "./server.ts";
 
 type BootBootstrapPayload = InferResponseType<typeof healthClient.bootstrap.$get, 200>;
 type BootLibraryHomePayload = InferResponseType<typeof libraryClient.home.$get, 200>;
@@ -13,6 +14,7 @@ type BootBufferedResponse = {
 };
 
 type BootPrefetchBag = {
+  origin?: string;
   bootstrap?: Promise<BootBootstrapPayload | null> | null;
   bootstrapValue?: BootBootstrapPayload | null;
   bootstrapInvalidated?: boolean;
@@ -31,11 +33,41 @@ declare global {
   var __AURRAL_BOOT__: BootPrefetchBag | undefined;
 }
 
-const getBootBag = (): BootPrefetchBag | null => {
-  if (HOSTED) return null;
+const getRawBootBag = (): BootPrefetchBag | null => {
   const candidate = globalThis.__AURRAL_BOOT__;
   return candidate && typeof candidate === "object" ? candidate : null;
 };
+
+const getBootBag = (): BootPrefetchBag | null => {
+  const candidate = getRawBootBag();
+  if (!candidate) return null;
+  if (HOSTED) {
+    if (!activeServer?.address || candidate.origin !== activeServer.address) return null;
+  } else if (candidate.origin) {
+    return null;
+  }
+  return candidate;
+};
+
+const isBootBootstrapPayload = (value: unknown): value is BootBootstrapPayload =>
+  isRecord(value) &&
+  value.status === "ok" &&
+  typeof value.authRequired === "boolean" &&
+  typeof value.onboardingRequired === "boolean" &&
+  typeof value.proxyAuthEnabled === "boolean" &&
+  typeof value.dateTimeFormat === "string" &&
+  isRecord(value.api) &&
+  Array.isArray(value.api.features);
+
+export function seedBootBootstrap(origin: string, payload: unknown) {
+  if (!isBootBootstrapPayload(payload)) return;
+  const existing = getRawBootBag();
+  const bag: BootPrefetchBag = existing && existing.origin === origin ? existing : { origin };
+  bag.bootstrapInvalidated = false;
+  bag.bootstrapValue = payload;
+  bag.bootstrap = Promise.resolve(payload);
+  globalThis.__AURRAL_BOOT__ = bag;
+}
 
 export function peekBootBootstrap(): BootBootstrapPayload | null {
   const bag = getBootBag();
@@ -64,17 +96,8 @@ export function peekBootLibraryHome(source: string): BootLibraryHomePayload | nu
   return bag.libraryHomeValue;
 }
 
-export function getBootLibraryHomePromise(
-  source: string,
-): Promise<BootLibraryHomePayload | null> | null {
-  const bag = getBootBag();
-  if (!bag?.libraryHome || bag.libraryHomeInvalidated) return null;
-  if ((bag.libraryHomeSource || "") !== (source || "")) return null;
-  return bag.libraryHome;
-}
-
 export function clearBootBootstrap() {
-  const bag = getBootBag();
+  const bag = getRawBootBag();
   if (!bag) return;
   bag.bootstrapInvalidated = true;
   bag.bootstrap = null;
@@ -84,7 +107,7 @@ export function clearBootBootstrap() {
 }
 
 export function clearBootLibraryHome() {
-  const bag = getBootBag();
+  const bag = getRawBootBag();
   if (!bag) return;
   bag.libraryHomeInvalidated = true;
   bag.libraryHome = null;
@@ -104,22 +127,24 @@ export function consumeBootLibraryHome(
   return promise.then((data) => (bag.libraryHomeInvalidated ? null : data));
 }
 
+const resolveExpectedBootOrigin = (): string | null => {
+  if (!HOSTED) return window.location.origin;
+  if (!activeServer?.address) return null;
+  return new URL(activeServer.address).origin;
+};
+
 const normalizeBootKey = (url: string) => {
   if (typeof window === "undefined") return url;
   try {
+    const expectedOrigin = resolveExpectedBootOrigin();
+    if (!expectedOrigin) return null;
     const parsed = new URL(url, window.location.href);
-    if (parsed.origin !== window.location.origin) return null;
+    if (parsed.origin !== expectedOrigin) return null;
     return parsed.pathname + parsed.search;
   } catch {
     return null;
   }
 };
-
-export function getBootResponsePromises(): Promise<unknown>[] {
-  const bag = getBootBag();
-  if (!bag?.responses || bag.responsesInvalidated) return [];
-  return Object.values(bag.responses);
-}
 
 export function consumeBootResponse(url: string): Promise<Response | null> | null {
   const bag = getBootBag();
@@ -139,11 +164,17 @@ export function consumeBootResponse(url: string): Promise<Response | null> | nul
 }
 
 export function clearBootResponses() {
-  const bag = getBootBag();
+  const bag = getRawBootBag();
   if (!bag) return;
   bag.responsesInvalidated = true;
   bag.responses = {};
   const aborts = bag.responseAborts ?? [];
   bag.responseAborts = [];
   for (const abort of aborts) abort();
+}
+
+export function clearAllBootPrefetch() {
+  clearBootBootstrap();
+  clearBootLibraryHome();
+  clearBootResponses();
 }

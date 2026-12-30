@@ -1,11 +1,13 @@
 import { GUEST } from "../utils/server.ts";
 import { useLocation } from "react-router";
 import RouteLink from "./RouteLink";
-import { useCallback, useMemo, type SyntheticEvent } from "react";
+import { Suspense, useCallback, useMemo, type SyntheticEvent } from "react";
 import {
   AudioWaveform,
+  ChevronRight,
   Heart,
   Library,
+  ListMusic,
   Menu,
   Puzzle,
   Sparkles,
@@ -16,15 +18,20 @@ import { useAuth } from "../contexts/AuthContext";
 import { usePluginPlacements } from "../hooks/usePluginActions.ts";
 import { usePlaylistStatusQuery } from "../hooks/usePlaylistStatusQuery";
 import { DEFAULT_SHOWS_FILTER } from "../navigation/showsNavConfig";
+import { useConnectTrial } from "../hooks/useConnectTrial.ts";
 import { useSupporter } from "../hooks/useSupporter";
 import { useThemeDocument } from "../hooks/useThemeDocument";
 import { SidebarLogo } from "./SidebarLogo";
 import TooltipButton from "./TooltipButton";
-import SidebarPlaylists from "./SidebarPlaylists";
+import { ConnectTrialNotice } from "./ConnectTrialNotice";
 import { SupporterPrompt } from "./SidebarSupporter";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useSectionNav } from "../navigation/useSectionNav.ts";
+import { chromeModules } from "../navigation/chromeModules.ts";
+import { eagerLazy } from "../navigation/eagerLazy.tsx";
+
+const SidebarPlaylists = eagerLazy(chromeModules.sidebarPlaylists);
 
 type SidebarProps = {
   mode: "hidden" | "icons" | "full";
@@ -156,8 +163,39 @@ function isSidebarItemActive(
 
 function useSidebarSupporter(isDesktop: boolean) {
   const afterPaint = useAfterPaint();
-  const { data } = useSupporter(!GUEST && isDesktop && afterPaint);
-  return { supporter: data?.supporter === true, showPrompt: isDesktop && data?.showPrompt };
+  const enabled = !GUEST && isDesktop && afterPaint;
+  const { data } = useSupporter(enabled);
+  const trial = useConnectTrial(enabled);
+  return {
+    supporter: data?.supporter === true,
+    showPrompt: isDesktop && data?.showPrompt,
+    trial: isDesktop ? trial : null,
+  };
+}
+
+function SidebarPlaylistsSection({
+  pathname,
+  iconsOnly,
+  tooltipHandler,
+  playlistStatus,
+}: {
+  pathname: string;
+  iconsOnly: boolean;
+  tooltipHandler: ((event: SyntheticEvent<HTMLElement>) => void) | undefined;
+  playlistStatus: ReturnType<typeof usePlaylistStatusQuery>["data"];
+}) {
+  const placeholder = (
+    <SidebarPlaylistsPlaceholder
+      active={pathname === "/library/playlists"}
+      iconsOnly={iconsOnly}
+      onTooltip={tooltipHandler}
+    />
+  );
+  return (
+    <Suspense fallback={placeholder}>
+      <SidebarPlaylists status={playlistStatus} iconsOnly={iconsOnly} onTooltip={tooltipHandler} />
+    </Suspense>
+  );
 }
 
 function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
@@ -177,8 +215,9 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
     enabled: hasPlaylistAccess,
   });
   const isDesktop = useMediaQuery("(min-width: 768px)");
-  const { supporter, showPrompt } = useSidebarSupporter(isDesktop);
+  const { supporter, showPrompt, trial } = useSidebarSupporter(isDesktop);
   const isIcons = mode === "icons" && isDesktop;
+  const compact = isIcons || width < 172;
   const positionSidebarTooltip = useCallback((event: SyntheticEvent<HTMLElement>) => {
     const link = event.currentTarget;
     const rect = link.getBoundingClientRect();
@@ -220,17 +259,60 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
             />
           </div>
 
-          {showPrompt && <SupporterPrompt compact={isIcons || width < 172} />}
-          {hasPlaylistAccess && (
-            <SidebarPlaylists
-              status={playlistStatus}
-              iconsOnly={isIcons}
-              onTooltip={tooltipHandler}
-            />
+          {trial ? (
+            <ConnectTrialNotice trial={trial} compact={compact} />
+          ) : (
+            showPrompt && <SupporterPrompt compact={compact} />
           )}
+          {hasPlaylistAccess ? (
+            <SidebarPlaylistsSection
+              pathname={location.pathname}
+              iconsOnly={isIcons}
+              tooltipHandler={tooltipHandler}
+              playlistStatus={playlistStatus}
+            />
+          ) : null}
         </div>
       </aside>
     </>
+  );
+}
+
+function SidebarPlaylistsPlaceholder({
+  active,
+  iconsOnly,
+  onTooltip,
+}: {
+  active: boolean;
+  iconsOnly: boolean;
+  onTooltip?: (event: SyntheticEvent<HTMLElement>) => void;
+}) {
+  return (
+    <nav className="sidebar-playlists" aria-label="Your playlists">
+      {iconsOnly ? (
+        <RouteLink
+          to="/library/playlists"
+          className={`sidebar-link sidebar-link--icons${active ? " is-active" : ""}`}
+          aria-current={active ? "page" : undefined}
+          aria-label="Playlists"
+          onMouseEnter={onTooltip}
+          onFocus={onTooltip}
+        >
+          <ListMusic className="sidebar-link__icon" aria-hidden="true" />
+          <span className="sidebar-tooltip">Playlists</span>
+        </RouteLink>
+      ) : (
+        <div className="sidebar-playlists__head-row">
+          <RouteLink
+            to="/library/playlists"
+            className="sidebar-playlists__head"
+            aria-current={active ? "page" : undefined}
+          >
+            Playlists <ChevronRight aria-hidden="true" />
+          </RouteLink>
+        </div>
+      )}
+    </nav>
   );
 }
 

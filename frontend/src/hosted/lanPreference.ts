@@ -3,9 +3,9 @@ import type { SavedServer } from "../utils/server.ts";
 
 type ServerProbeFn = (address: string, timeoutMs?: number) => Promise<ServerProbe | null>;
 
-const LAN_PICKER_TIMEOUT_MS = 1_200;
-const LAN_STARTUP_TIMEOUT_MS = 700;
-const LAN_CURRENT_TIMEOUT_MS = 1_200;
+const LAN_PICKER_TIMEOUT_MS = 600;
+const LAN_STARTUP_TIMEOUT_MS = 1_200;
+const LAN_HEAD_START_MS = 450;
 
 function normalizeLanHint(raw: string): string | null {
   const trimmed = raw.trim();
@@ -39,9 +39,9 @@ export async function findMatchingLanServer(
   lanHints: readonly string[] | undefined,
   instanceId: string,
   probe: ServerProbeFn,
-  options: { timeoutMs?: number; exclude?: string; requireDesktopFeature?: boolean } = {},
+  options: { timeoutMs?: number; requireDesktopFeature?: boolean } = {},
 ): Promise<{ address: string; server: ServerProbe } | null> {
-  const candidates = validLanHints(lanHints, options.exclude);
+  const candidates = validLanHints(lanHints);
   if (candidates.length === 0) return null;
   const timeoutMs = options.timeoutMs ?? LAN_PICKER_TIMEOUT_MS;
   const requireDesktop = options.requireDesktopFeature ?? true;
@@ -77,28 +77,23 @@ export async function findMatchingLanServer(
   });
 }
 
-function isMatchingDesktopLanServer(server: ServerProbe | null, instanceId: string) {
-  return (
-    server !== null &&
-    server.connectInstanceId === instanceId &&
-    server.features.includes(DESKTOP_API_FEATURE)
-  );
-}
-
 async function resolveLanOrConnect(
-  lanHints: readonly string[] | undefined,
+  lanCandidates: readonly string[],
   connectUrl: string,
   instanceId: string,
   safeProbe: ServerProbeFn,
-  exclude?: string,
 ) {
-  const connectPromise = safeProbe(connectUrl);
-  const lan = await findMatchingLanServer(lanHints, instanceId, safeProbe, {
+  const connectProbe = safeProbe(connectUrl);
+  const headStart = new Promise((resolve) => setTimeout(resolve, LAN_HEAD_START_MS));
+  const lanProbe = findMatchingLanServer(lanCandidates, instanceId, safeProbe, {
     timeoutMs: LAN_STARTUP_TIMEOUT_MS,
-    exclude,
   });
+  const lan = await Promise.race([
+    lanProbe,
+    Promise.all([connectProbe, headStart]).then(([remote]) => (remote ? null : lanProbe)),
+  ]);
   if (lan) return lan;
-  const remote = await connectPromise;
+  const remote = await connectProbe;
   return remote ? { address: connectUrl, server: remote } : null;
 }
 
@@ -116,15 +111,11 @@ export async function resolveServerConnection(
   }
 
   const { connectUrl, instanceId } = saved;
-  if (saved.address !== connectUrl) {
-    const current = await safeProbe(saved.address, LAN_CURRENT_TIMEOUT_MS);
-    if (isMatchingDesktopLanServer(current, instanceId) && current) {
-      return { address: saved.address, server: current };
-    }
-    return resolveLanOrConnect(saved.lanHints, connectUrl, instanceId, safeProbe, saved.address);
-  }
-
-  const lanCandidates = validLanHints(saved.lanHints, connectUrl);
+  const rawLanCandidates =
+    saved.address !== connectUrl
+      ? [saved.address, ...(saved.lanHints ?? [])]
+      : (saved.lanHints ?? []);
+  const lanCandidates = validLanHints(rawLanCandidates, connectUrl);
   if (lanCandidates.length === 0) {
     const remote = await safeProbe(connectUrl);
     return remote ? { address: connectUrl, server: remote } : null;

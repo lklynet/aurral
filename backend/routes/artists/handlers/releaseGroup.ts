@@ -4,6 +4,7 @@ import * as v from "valibot";
 import { UUID_REGEX } from "../../../../lib/uuid.ts";
 import { dbOps } from "../../../db/helpers/index.ts";
 import { cacheFor, noCache } from "../../../middleware/cacheHeaders.ts";
+import { sizedImage } from "../../../../lib/imageSizes.ts";
 import { requireStreamAuth } from "../../../middleware/guards.ts";
 import type { AppEnv } from "../../../middleware/requestUser.ts";
 import { validate } from "../../../middleware/validate.ts";
@@ -35,7 +36,7 @@ const coverQuery = v.object({
   albumTitle: queryText,
 });
 
-const coverImageQuery = v.object({ artist: queryText, title: queryText });
+const coverImageQuery = v.object({ artist: queryText, title: queryText, w: queryText });
 
 const editionQuery = v.object({ release: queryText });
 
@@ -212,7 +213,7 @@ export default new Hono<AppEnv>()
     async (c) => {
       const mbid = c.req.param("mbid");
       if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
-      const { artist, title } = c.req.valid("query");
+      const { artist, title, w } = c.req.valid("query");
       const cover = await fetchReleaseGroupCoverUrl(mbid, {
         artistName: artist,
         albumTitle: title,
@@ -223,10 +224,10 @@ export default new Hono<AppEnv>()
         return c.json({ error: "Cover not found" }, 404);
       }
       c.header("Cache-Control", "private, max-age=86400");
-      return c.redirect(cover.imageUrl, 302);
+      return c.redirect(sizedImage(cover.imageUrl, Number(w) || 0), 302);
     },
   )
-  .get("/release-group/:mbid/editions", noCache, async (c) => {
+  .get("/release-group/:mbid/editions", async (c) => {
     const mbid = c.req.param("mbid");
     if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
     try {
@@ -245,7 +246,7 @@ export default new Hono<AppEnv>()
       return metadataUnavailable(c, error);
     }
   })
-  .get("/release-group/:mbid/tracks", noCache, validate("query", editionQuery), async (c) => {
+  .get("/release-group/:mbid/tracks", validate("query", editionQuery), async (c) => {
     const mbid = c.req.param("mbid");
     if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
     const { release } = c.req.valid("query");

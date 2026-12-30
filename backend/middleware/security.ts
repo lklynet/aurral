@@ -1,7 +1,11 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import type { AppEnv } from "./requestUser.ts";
-import { DESKTOP_ORIGIN } from "../../lib/desktop.ts";
+import {
+  API_CORS_EXPOSE_HEADERS,
+  API_CORS_PREFLIGHT_HEADERS,
+  isAppOrigin,
+} from "../../lib/connectCors.ts";
 
 const isPublic = (c: Context<AppEnv>) => {
   const { method, path } = c.req;
@@ -26,8 +30,7 @@ const allowedOrigins = new Set(
 );
 
 const isAllowed = (origin: string, path: string) =>
-  allowedOrigins.has(origin) ||
-  ((origin === appOrigin || origin === DESKTOP_ORIGIN) && path.startsWith("/api/"));
+  allowedOrigins.has(origin) || (isAppOrigin(origin, appOrigin) && path.startsWith("/api/"));
 
 export const corsHeaders = createMiddleware<AppEnv>(async (c, next) => {
   const publicRoute = isPublic(c);
@@ -38,14 +41,11 @@ export const corsHeaders = createMiddleware<AppEnv>(async (c, next) => {
   else if (isAllowed(origin, c.req.path)) allowOrigin = origin;
   if (!allowOrigin) return next();
   c.res.headers.set("Access-Control-Allow-Origin", allowOrigin);
-  c.res.headers.set(
-    "Access-Control-Expose-Headers",
-    "Content-Range, Content-Disposition, X-Aurral-Loudness",
-  );
+  c.res.headers.set("Access-Control-Expose-Headers", API_CORS_EXPOSE_HEADERS);
   if (c.req.method !== "OPTIONS") return next();
-  c.res.headers.set("Access-Control-Allow-Methods", "GET,HEAD,PUT,PATCH,POST,DELETE");
-  c.res.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, Range");
-  c.res.headers.set("Access-Control-Max-Age", "600");
+  for (const [name, value] of Object.entries(API_CORS_PREFLIGHT_HEADERS)) {
+    c.res.headers.set(name, value);
+  }
   return c.body(null, 204);
 });
 
@@ -87,8 +87,22 @@ const headers = Object.entries({
   "X-XSS-Protection": "0",
 });
 
+// Connect serves no pages, but the image proxy can return a remote SVG, which runs scripts when opened.
+const connectHeaders = Object.entries({
+  "Content-Security-Policy": "default-src 'self'; script-src 'none'; frame-ancestors 'none'",
+  "Referrer-Policy": "no-referrer",
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+  "X-Content-Type-Options": "nosniff",
+});
+
 export const securityHeaders = createMiddleware<AppEnv>(async (c, next) => {
   for (const [name, value] of headers) c.res.headers.set(name, value);
+  c.res.headers.set("Cross-Origin-Resource-Policy", isPublic(c) ? "cross-origin" : "same-origin");
+  await next();
+});
+
+export const connectSecurityHeaders = createMiddleware<AppEnv>(async (c, next) => {
+  for (const [name, value] of connectHeaders) c.res.headers.set(name, value);
   c.res.headers.set("Cross-Origin-Resource-Policy", isPublic(c) ? "cross-origin" : "same-origin");
   await next();
 });

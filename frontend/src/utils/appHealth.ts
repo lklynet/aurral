@@ -8,6 +8,8 @@ import {
   clearBootResponses,
   consumeBootBootstrap,
 } from "./bootPrefetch.ts";
+import { clearCachedBootstrap, writeCachedBootstrap } from "./authBootstrapCache.ts";
+import { clearStaleViews } from "./staleViewCache.ts";
 
 export type BootstrapPayload = InferResponseType<typeof healthClient.bootstrap.$get, 200>;
 export type HealthResponse = InferResponseType<typeof healthClient.$get, 200>;
@@ -26,6 +28,8 @@ export const invalidateBootstrapCache = () => {
   clearBootBootstrap();
   clearBootLibraryHome();
   clearBootResponses();
+  clearCachedBootstrap();
+  clearStaleViews();
   queryClient.removeQueries({ queryKey: queryKeys.authBootstrap });
 };
 
@@ -43,6 +47,7 @@ export const getBootstrapStatus = () =>
       if (HOSTED && username && username !== activeServer?.username) {
         updateActiveServer({ username });
       }
+      writeCachedBootstrap(bootstrap);
       return bootstrap;
     },
     staleTime: 25_000,

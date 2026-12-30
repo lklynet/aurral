@@ -27,125 +27,252 @@ try {
   root.style.colorScheme = mode;
 } catch {}
 
-try {
-  const script = document.currentScript;
-  if (
-    !(script && script.dataset.hosted) &&
-    !location.pathname.endsWith("/oauth.html") &&
-    typeof fetch === "function"
-  ) {
-    const base = script?.src
-      ? new URL(script.src, location.href).pathname.replace(/\/theme\.js$/, "")
-      : "";
-    const apiBase = base + "/api";
-    let token = "";
-    try {
-      token = localStorage.getItem("auth_token") || sessionStorage.getItem("auth_token") || "";
-    } catch {}
-    const headers = token ? { Authorization: "Bearer " + token } : {};
-    const boot = {
-      bootstrap: null,
-      bootstrapValue: null,
-      bootstrapInvalidated: false,
-      abortBootstrap: null,
-      libraryHome: null,
-      libraryHomeValue: null,
-      libraryHomeSource: "",
-      libraryHomeInvalidated: false,
-      abortLibraryHome: null,
-      responses: {},
-      responsesInvalidated: false,
-      responseAborts: [],
+function isDifferentConnectHash(pathname, hash, activeAddress) {
+  if (pathname !== "/" || !hash.startsWith("#https://")) return false;
+  try {
+    const hashUrl = new URL(hash.slice(1));
+    if (hashUrl.protocol !== "https:" || !hashUrl.hostname.endsWith(".aurral.dev")) return false;
+    if (hashUrl.username || hashUrl.password || hashUrl.href !== hashUrl.origin + "/") return false;
+    return hashUrl.origin !== activeAddress;
+  } catch {
+    return false;
+  }
+}
+
+function readStoredActiveServer() {
+  const parsed = JSON.parse(localStorage.getItem("aurral.servers") || "null");
+  if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.servers)) return null;
+  return (
+    parsed.servers.find(
+      (entry) => entry && typeof entry.address === "string" && entry.address === parsed.active,
+    ) || null
+  );
+}
+
+function resolveHostedBootTarget() {
+  if (typeof window !== "undefined" && window.aurralDesktop) return null;
+  const pathname = location.pathname;
+  if (pathname === "/pair" || pathname === "/connect" || pathname === "/connect/callback") {
+    return null;
+  }
+  const active = readStoredActiveServer();
+  if (!active) return null;
+  try {
+    const serverUrl = new URL(active.address);
+    if (serverUrl.protocol !== "https:" && serverUrl.protocol !== "http:") return null;
+    if (isDifferentConnectHash(pathname, location.hash, active.address)) return null;
+    return {
+      address: active.address,
+      origin: serverUrl.origin,
+      token: typeof active.token === "string" ? active.token : "",
     };
-    const fetchBootResponse = (url) => {
-      const controller = typeof AbortController === "function" ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
-      if (controller) boot.responseAborts.push(() => controller.abort());
-      const promise = fetch(
-        url,
-        controller
-          ? { headers, signal: controller.signal, redirect: "manual" }
-          : { headers, redirect: "manual" },
-      )
-        .then((res) => {
-          if (!res.ok || boot.responsesInvalidated) return null;
-          const status = res.status;
-          const contentType = res.headers.get("content-type") || "application/json";
-          return res.text().then((body) => {
-            if (boot.responsesInvalidated) return null;
-            return { status, contentType, body };
-          });
-        })
-        .catch(() => null)
-        .finally(() => {
-          if (timer !== null) clearTimeout(timer);
-        });
-      boot.responses[url] = promise;
-    };
-    const fetchBootJson = (url, isInvalidated, onAbort, onData) => {
-      const controller = typeof AbortController === "function" ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
-      if (controller) onAbort(() => controller.abort());
-      return fetch(url, controller ? { headers, signal: controller.signal } : { headers })
-        .then((res) => (res.ok && !isInvalidated() ? res.json() : null))
-        .then((data) => {
-          if (isInvalidated()) return null;
-          onData(data);
-          return data;
-        })
-        .catch(() => null)
-        .finally(() => {
-          if (timer !== null) clearTimeout(timer);
-        });
-    };
-    boot.bootstrap = fetchBootJson(
-      apiBase + "/health/bootstrap",
-      () => boot.bootstrapInvalidated,
-      (abort) => {
-        boot.abortBootstrap = abort;
-      },
-      (data) => {
-        boot.bootstrapValue = data;
-      },
+  } catch {
+    return null;
+  }
+}
+
+function appendPreconnect(origin) {
+  if (typeof document.createElement !== "function") return;
+  const link = document.createElement("link");
+  link.rel = "preconnect";
+  link.href = origin;
+  link.crossOrigin = "anonymous";
+  document.head.appendChild(link);
+}
+
+function prefetchInitialRoute(
+  routePath,
+  apiBase,
+  timeZone,
+  boot,
+  fetchBootResponse,
+  fetchBootJson,
+) {
+  if (routePath === "/") {
+    fetchBootResponse(apiBase + "/discover");
+    fetchBootResponse(
+      apiBase + "/library?kind=albums&page=1&pageSize=20&sort=newest&source=all&compact=true",
     );
-    const routePath =
-      base && location.pathname.startsWith(base)
-        ? location.pathname.slice(base.length) || "/"
-        : location.pathname;
-    if (routePath === "/") {
-      fetchBootResponse(apiBase + "/discover");
+    if (timeZone) {
       fetchBootResponse(
         apiBase +
-          "/discover/playlists/made-for-you?timeZone=" +
-          encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone),
+          "/discover/playlists/explore?category=home&timeZone=" +
+          encodeURIComponent(timeZone),
       );
-    } else if (
-      routePath === "/library" ||
-      routePath === "/library/" ||
-      routePath === "/library/home" ||
-      routePath === "/library/home/"
-    ) {
-      const search = new URLSearchParams(location.search);
-      if (search.get("preview") !== "1") {
-        const rawSource = (search.get("source") || "").trim();
-        const source = rawSource === "local" || rawSource.startsWith("friend:") ? rawSource : "";
-        boot.libraryHomeSource = source;
-        boot.libraryHome = fetchBootJson(
-          apiBase + "/library/home?compact=true&source=" + encodeURIComponent(source || "all"),
-          () => boot.libraryHomeInvalidated,
-          (abort) => {
-            boot.abortLibraryHome = abort;
-          },
-          (data) => {
-            boot.libraryHomeValue = data;
-          },
-        );
-      }
-    } else {
-      prefetchDetailRoute(routePath, apiBase, fetchBootResponse);
+      fetchBootResponse(
+        apiBase + "/discover/playlists/made-for-you?timeZone=" + encodeURIComponent(timeZone),
+      );
     }
-    window.__AURRAL_BOOT__ = boot;
+    return;
   }
+  if (
+    routePath === "/library" ||
+    routePath === "/library/" ||
+    routePath === "/library/home" ||
+    routePath === "/library/home/"
+  ) {
+    const search = new URLSearchParams(location.search);
+    if (search.get("preview") === "1") return;
+    const rawSource = (search.get("source") || "").trim();
+    const source = rawSource === "local" || rawSource.startsWith("friend:") ? rawSource : "";
+    boot.libraryHomeSource = source;
+    boot.libraryHome = fetchBootJson(
+      apiBase + "/library/home?compact=true&source=" + encodeURIComponent(source || "all"),
+      () => boot.libraryHomeInvalidated,
+      (abort) => {
+        boot.abortLibraryHome = abort;
+      },
+      (data) => {
+        boot.libraryHomeValue = data;
+      },
+    );
+    return;
+  }
+  prefetchDetailRoute(routePath, apiBase, fetchBootResponse);
+}
+
+function readBootAuthPrefs(hostedTarget) {
+  let token = hostedTarget ? hostedTarget.token : "";
+  // Asking Intl for the time zone here costs about 9 ms before first paint.
+  let timeZone = "";
+  try {
+    timeZone = localStorage.getItem("aurral:tz") || "";
+    if (!hostedTarget) {
+      token = localStorage.getItem("auth_token") || sessionStorage.getItem("auth_token") || "";
+    }
+  } catch {}
+  return { token, timeZone };
+}
+
+function createBootFetchers(boot, headers, credentials) {
+  const buildFetchInit = (signal, extra) => {
+    const init = { headers, ...extra };
+    if (credentials) init.credentials = credentials;
+    if (signal) init.signal = signal;
+    return init;
+  };
+  const fetchBootResponse = (url) => {
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
+    if (controller) boot.responseAborts.push(() => controller.abort());
+    const parsed = new URL(url, location.href);
+    const key = parsed.pathname + parsed.search;
+    boot.responses[key] = fetch(url, buildFetchInit(controller?.signal, { redirect: "manual" }))
+      .then((res) => {
+        if (!res.ok || boot.responsesInvalidated) return null;
+        const status = res.status;
+        const contentType = res.headers.get("content-type") || "application/json";
+        return res
+          .text()
+          .then((body) => (boot.responsesInvalidated ? null : { status, contentType, body }));
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (timer !== null) clearTimeout(timer);
+      });
+  };
+  const fetchBootJson = (url, isInvalidated, onAbort, onData) => {
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
+    if (controller) onAbort(() => controller.abort());
+    return fetch(url, buildFetchInit(controller?.signal))
+      .then((res) => (res.ok && !isInvalidated() ? res.json() : null))
+      .then((data) => {
+        if (isInvalidated()) return null;
+        onData(data);
+        return data;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (timer !== null) clearTimeout(timer);
+      });
+  };
+  return { fetchBootResponse, fetchBootJson };
+}
+
+function resolveBootContext() {
+  const script = document.currentScript;
+  const isHosted = Boolean(script?.dataset.hosted);
+  if (location.pathname.endsWith("/oauth.html") || typeof fetch !== "function") return null;
+  if (isHosted) {
+    const target = resolveHostedBootTarget();
+    if (!target) return null;
+    appendPreconnect(target.origin);
+    const { token, timeZone } = readBootAuthPrefs(target);
+    return {
+      apiBase: target.address + "/api",
+      base: "",
+      origin: target.address,
+      token,
+      timeZone,
+      credentials: "omit",
+      shouldPrefetchRoute: Boolean(token),
+    };
+  }
+  const base = script?.src
+    ? new URL(script.src, location.href).pathname.replace(/\/theme\.js$/, "")
+    : "";
+  const { token, timeZone } = readBootAuthPrefs(null);
+  return {
+    apiBase: base + "/api",
+    base,
+    origin: "",
+    token,
+    timeZone,
+    credentials: undefined,
+    shouldPrefetchRoute: true,
+  };
+}
+
+function startBootPrefetch() {
+  const ctx = resolveBootContext();
+  if (!ctx) return;
+  const headers = ctx.token ? { Authorization: "Bearer " + ctx.token } : {};
+  const boot = {
+    origin: ctx.origin,
+    bootstrap: null,
+    bootstrapValue: null,
+    bootstrapInvalidated: false,
+    abortBootstrap: null,
+    libraryHome: null,
+    libraryHomeValue: null,
+    libraryHomeSource: "",
+    libraryHomeInvalidated: false,
+    abortLibraryHome: null,
+    responses: {},
+    responsesInvalidated: false,
+    responseAborts: [],
+  };
+  const { fetchBootResponse, fetchBootJson } = createBootFetchers(boot, headers, ctx.credentials);
+  boot.bootstrap = fetchBootJson(
+    ctx.apiBase + "/health/bootstrap",
+    () => boot.bootstrapInvalidated,
+    (abort) => {
+      boot.abortBootstrap = abort;
+    },
+    (data) => {
+      boot.bootstrapValue = data;
+    },
+  );
+  if (ctx.shouldPrefetchRoute) {
+    const routePath =
+      ctx.base && location.pathname.startsWith(ctx.base)
+        ? location.pathname.slice(ctx.base.length) || "/"
+        : location.pathname;
+    prefetchInitialRoute(
+      routePath,
+      ctx.apiBase,
+      ctx.timeZone,
+      boot,
+      fetchBootResponse,
+      fetchBootJson,
+    );
+  }
+  window.__AURRAL_BOOT__ = boot;
+}
+
+try {
+  startBootPrefetch();
 } catch {}
 
 function safeDecodeSegment(value) {

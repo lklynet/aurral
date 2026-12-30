@@ -13,6 +13,7 @@ import {
   pluginUserGrantForApiKey,
 } from "./plugins/pluginStore.ts";
 import { isOidcOnly } from "./oidcAuth.ts";
+import { isProxyAuthEnabled } from "../config/proxyAuth.ts";
 import type { RequestSession, RequestUser } from "../middleware/requestUser.ts";
 import type { UserPermissions, UserRecord } from "../db/helpers/users.ts";
 
@@ -132,12 +133,7 @@ export const rotateApiKey = () => {
   return key;
 };
 
-export const isProxyAuthEnabled = () => {
-  if (process.env.AUTH_PROXY_ENABLED !== undefined) {
-    return process.env.AUTH_PROXY_ENABLED === "true";
-  }
-  return !!process.env.AUTH_PROXY_HEADER;
-};
+export { isProxyAuthEnabled };
 
 export function buildAuthCallbackUrl(
   redirectUri: string,

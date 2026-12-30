@@ -32,7 +32,6 @@ import {
   Flame,
   GripVertical,
   MoreHorizontal,
-  SoundWave,
   X,
 } from "./icons";
 import type { FavoriteControl } from "./FavoriteButton";
@@ -70,21 +69,6 @@ const SORTABLE_HEADINGS = {
   year: "year",
   addedAt: "added",
 } as const;
-
-export function PreviewChip({
-  waveform = false,
-  unavailable = false,
-}: {
-  waveform?: boolean;
-  unavailable?: boolean;
-}) {
-  return (
-    <span className="preview-chip">
-      {waveform && !unavailable ? <SoundWave aria-hidden="true" /> : null}
-      {unavailable ? "No preview" : "Preview"}
-    </span>
-  );
-}
 
 const ROW_SIZE_ESTIMATE = 56;
 const SECTION_SIZE_ESTIMATE = 46;
@@ -400,11 +384,20 @@ function buildTrackRowClassName(
     dragClass.trim(),
     row.active ? "is-active" : "",
     isFlashed ? "is-search-focused" : "",
-    row.missing ? "is-missing" : "",
-    row.missing && row.previewOnly ? "is-preview" : "",
+    trackAvailabilityClass(row),
   ]
     .filter(Boolean)
     .join(" ");
+}
+
+export function trackAvailabilityClass(row: TrackListRow) {
+  if (row.previewOnly) return row.onPlay ? "is-preview" : "is-missing";
+  return row.missing ? "is-missing" : "";
+}
+
+export function trackStatus(row: TrackListRow): TrackListRow["status"] {
+  if (row.status) return row.status;
+  return row.previewOnly && !row.onPlay ? { label: "No preview", kind: "missing" } : null;
 }
 
 function TrackStatusIcon({ kind }: { kind: "active" | "queued" | "missing" }) {
@@ -422,11 +415,12 @@ function TrackRowLeading({
   playLabel: string;
   Icon: ReturnType<typeof playbackAction>["Icon"];
 }) {
-  if (row.status) {
+  const status = trackStatus(row);
+  if (status) {
     return (
-      <Tooltip content={row.status.label}>
-        <span className="native-library-track__status" role="img" aria-label={row.status.label}>
-          <TrackStatusIcon kind={row.status.kind} />
+      <Tooltip content={status.label}>
+        <span className="native-library-track__status" role="img" aria-label={status.label}>
+          <TrackStatusIcon kind={status.kind} />
         </span>
       </Tooltip>
     );
@@ -476,12 +470,13 @@ function TrackName({
 }
 
 function TrackSubtitle({ row }: { row: TrackListRow }) {
-  if (!row.subtitle && !row.previewOnly && !row.status && !row.downloadStatus) return null;
+  const status = trackStatus(row);
+  if (!row.subtitle && !status && !row.downloadStatus) return null;
   return (
     <small>
-      {row.previewOnly || row.status ? (
+      {status ? (
         <span className="native-library-track__mobile-status">
-          {row.previewOnly ? <PreviewChip unavailable={!row.onPlay} /> : row.status?.label}
+          {status.label}
           {row.subtitle || row.downloadStatus ? " · " : null}
         </span>
       ) : null}
@@ -809,6 +804,7 @@ function TrackRowCells({
           playLabel={playLabel}
           touchPlayback={touchPlayback}
         />
+        {row.previewOnly && row.onPlay ? <span className="sr-only">Preview</span> : null}
       </Cell>
       {isCollection ? (
         <>
@@ -834,7 +830,7 @@ function TrackRowCells({
       ) : null}
       <Cell>
         <span className={"native-library-track__time" + (row.timeMissing ? " is-missing" : "")}>
-          {row.previewOnly ? <PreviewChip waveform unavailable={!row.onPlay} /> : row.time}
+          {row.time}
         </span>
       </Cell>
       <Cell>{trailing ?? <span />}</Cell>

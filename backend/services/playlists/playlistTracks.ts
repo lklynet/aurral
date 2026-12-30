@@ -35,6 +35,7 @@ export interface PlaylistTrackInput {
   addedByUserId?: unknown;
   addedAt?: unknown;
   sourceAddedAt?: unknown;
+  sourceVideoId?: unknown;
 }
 
 /** Date an import source reports for a track, or "unknown" when the source knows none. */
@@ -77,6 +78,7 @@ const normalizeOptionalTrackExtras = (track: PlaylistTrackInput) => {
   const libraryAlbumId = positiveInteger(track.libraryAlbumId);
   const membershipId = String(track.membershipId || "").trim();
   const addedByUserId = positiveInteger(track.addedByUserId);
+  const sourceVideoId = normalizedSourceVideoId(track.sourceVideoId);
   return {
     ...(UUID_REGEX.test(releaseMbid) && { releaseMbid }),
     ...(trackNumber && { trackNumber }),
@@ -86,12 +88,20 @@ const normalizeOptionalTrackExtras = (track: PlaylistTrackInput) => {
     ...(libraryAlbumId && { libraryAlbumId }),
     ...(membershipId && { membershipId }),
     ...(addedByUserId && { addedByUserId }),
+    ...(sourceVideoId && { sourceVideoId }),
     ...normalizeAddedDates(track),
   };
 };
 
 const normalizeArtistAliases = (value: unknown) =>
   Array.isArray(value) ? value.map((entry) => String(entry || "").trim()).filter(Boolean) : [];
+
+const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+
+export const normalizedSourceVideoId = (value: unknown) => {
+  const text = firstText(value);
+  return YOUTUBE_VIDEO_ID.test(text) ? text : null;
+};
 
 export const normalizePlaylistTrack = (track: PlaylistTrackInput | null | undefined) => {
   if (!track || typeof track !== "object" || Array.isArray(track)) return null;
@@ -121,6 +131,7 @@ const normalizedField = (value: unknown, lowercase = false) => {
 
 export const buildPlaylistTrackIdentity = (track: PlaylistTrackInput | null | undefined) => {
   if (!track) return "\u0001\u0001\u0001\u0001\u0001\u0001";
+  const sourceVideoId = normalizedSourceVideoId(track.sourceVideoId);
   return [
     normalizedField(track.artistName, true),
     normalizedField(track.trackName, true),
@@ -129,6 +140,7 @@ export const buildPlaylistTrackIdentity = (track: PlaylistTrackInput | null | un
     normalizedField(track.albumMbid),
     normalizedField(track.trackMbid),
     normalizedField(track.releaseYear),
+    ...(sourceVideoId ? [sourceVideoId] : []),
   ].join("\u0001");
 };
 
@@ -159,7 +171,10 @@ export function recordingsConflict(
   const leftMbid = typeof left?.trackMbid === "string" ? left.trackMbid.trim().toLowerCase() : "";
   const rightMbid =
     typeof right?.trackMbid === "string" ? right.trackMbid.trim().toLowerCase() : "";
-  return Boolean(leftMbid && rightMbid && leftMbid !== rightMbid);
+  if (leftMbid && rightMbid && leftMbid !== rightMbid) return true;
+  const leftVideo = normalizedSourceVideoId(left?.sourceVideoId);
+  const rightVideo = normalizedSourceVideoId(right?.sourceVideoId);
+  return Boolean(leftVideo && rightVideo && leftVideo !== rightVideo);
 }
 
 export const tracksShareMembership = (
@@ -167,6 +182,8 @@ export const tracksShareMembership = (
   right: PlaylistTrackInput | null | undefined,
 ) => {
   if (recordingsConflict(left, right)) return false;
+  const videoId = normalizedSourceVideoId(left?.sourceVideoId);
+  if (videoId && videoId === normalizedSourceVideoId(right?.sourceVideoId)) return true;
   if (buildPlaylistTrackIdentity(left) === buildPlaylistTrackIdentity(right)) {
     return true;
   }

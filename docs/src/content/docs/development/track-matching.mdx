@@ -26,7 +26,7 @@ After a download, `postDownloadValidator.ts` runs the same matcher on the origin
 - An automatic quality upgrade never goes to review, as in Lidarr. The Library already has a copy, so a file that does not verify is dropped and the current file stays.
 - A note on where a track sits on a release, such as "(Bonus Track)" or "(Hidden Track)", does not change the recording.
 - A credit such as "Kendrick Lamar, Drake" or "Blue Swede & Björn Skifs" names each of its artists, and a leading "The" does not change an artist.
-- A clean, edited, or censored copy contradicts a request that does not ask for one. An "explicit" label does not.
+- A clean, edited, or censored copy contradicts a request that does not ask for one, whether the title, album, folder, or release name says so. An "explicit" label does not.
 - A file without usable identity tags is not imported automatically.
 - A track number that points at another track of the requested album is a conflict only when the file comes from that album. A single, a compilation, or another album has its own numbering, and a later disc numbers its tracks from 1 again.
 - A job's artist ID looked up by name must be an artist with that name or alias, where "&" reads as "and". A credit with a guest, such as "Koyo feat. DRAIN", falls back to its lead artist. Search often ranks an artist that only shares a word with the name first.

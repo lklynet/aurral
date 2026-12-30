@@ -33,6 +33,9 @@ export function TrackCard({
           <>Song{artistName ? <> · {artistName}</> : null}</>
         )
       }
+      status={
+        list && track.previewOnly && track.onPlay ? <span className="sr-only">Preview</span> : null
+      }
       trailing={trailing}
       playback={trackPlayback(track)}
       favorite={favorite}

@@ -10,6 +10,8 @@ export async function onRequest(context) {
   ) {
     return Response.redirect(new URL("/download", url).toString(), 301);
   }
+  // Shared pages link here so their visits can be counted apart from other downloads.
+  if (url.pathname === "/get") return Response.redirect(new URL("/download", url).toString(), 302);
   if (url.hostname === "www.aurral.org") {
     url.protocol = "https:";
     url.hostname = "aurral.org";

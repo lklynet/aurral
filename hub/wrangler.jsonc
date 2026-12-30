@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "aurral-hub",
-  "main": "src/index.ts",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-11-01",
   "workers_dev": false,
   "routes": [
@@ -11,6 +11,7 @@
     { "pattern": "aurral.org/sign-in*", "zone_name": "aurral.org" },
     { "pattern": "aurral.org/connect/authorize*", "zone_name": "aurral.org" },
   ],
+  "triggers": { "crons": ["0 15 * * *"] },
   "vars": {
     "HUB_ORIGIN": "https://aurral.org",
     "APP_ORIGIN": "https://music.aurral.org",
@@ -28,6 +29,7 @@
     { "name": "EMAIL_LIMITER", "namespace_id": "1003", "simple": { "limit": 5, "period": 60 } },
   ],
   "send_email": [{ "name": "EMAIL" }],
+  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "aurral-backups" }],
   "d1_databases": [
     {
       "binding": "DB",
@@ -39,6 +41,7 @@
     "preview": {
       "workers_dev": true,
       "routes": [],
+      "triggers": { "crons": [] },
       "vars": {
         "HUB_ORIGIN": "https://aurral-hub-preview.leefamous.workers.dev",
         "APP_ORIGIN": "https://music.aurral.org",
@@ -55,6 +58,7 @@
         { "name": "EMAIL_LIMITER", "namespace_id": "1004", "simple": { "limit": 5, "period": 60 } },
       ],
       "send_email": [{ "name": "EMAIL" }],
+      "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "aurral-backups-preview" }],
       "d1_databases": [
         { "binding": "DB", "database_name": "aurral-hub-preview", "migrations_dir": "migrations" },
       ],

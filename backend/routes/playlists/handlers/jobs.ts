@@ -651,22 +651,21 @@ async function enqueueManualSelection(
 
 export default new Hono<AppEnv>()
   .basePath("/playlists")
-  .get("/status", requireCollectionAccess, noCache, (c) => {
+  .get("/status", requireCollectionAccess, (c) => {
     return c.json(getPlaylistStatusSnapshot({ user: c.var.user }), 200);
   })
-  .get("/wanted", requireCollectionAccess, noCache, (c) => {
+  .get("/wanted", requireCollectionAccess, (c) => {
     return c.json(listWantedJobs(c.var.user).items, 200);
   })
-  .get("/wanted/page", requireCollectionAccess, noCache, validate("query", wantedPageQuery), (c) =>
+  .get("/wanted/page", requireCollectionAccess, validate("query", wantedPageQuery), (c) =>
     c.json(listWantedJobs(c.var.user, c.req.valid("query")), 200),
   )
-  .get("/containing", requireCollectionAccess, noCache, validate("query", containingQuery), (c) =>
+  .get("/containing", requireCollectionAccess, validate("query", containingQuery), (c) =>
     c.json({ playlists: getPlaylistsContainingTrack(c.var.user, c.req.valid("query")) }, 200),
   )
   .get(
     "/jobs/:playlistId",
     requireCollectionAccess,
-    noCache,
     validate("query", v.object({ limit: queryValue })),
     async (c) => {
       const playlistId = c.req.param("playlistId");

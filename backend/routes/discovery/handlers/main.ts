@@ -61,7 +61,7 @@ export default new Hono<AppEnv>()
     },
   )
   .get("/status", requireAuth, (c) => {
-    c.header("Cache-Control", "no-store");
+    c.header("Cache-Control", "private, no-cache");
     return c.json(getDiscoveryStatus(c.var.user.id), 200);
   })
   .get("/home", requireAuth, async (c) => {
@@ -103,7 +103,7 @@ export default new Hono<AppEnv>()
       libraryLookup[id] = existingArtistIds.has(id);
     }
 
-    c.header("Cache-Control", "private, no-store");
+    c.header("Cache-Control", "private, no-cache");
     return c.json(
       {
         discover: {

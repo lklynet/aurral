@@ -1,12 +1,23 @@
+import {
+  artistMatchKeys,
+  matchesArtistKeys,
+  type ArtistMatchFields,
+} from "../../../lib/artistMatch.ts";
+import type { DiscoveryBasedOn } from "../../db/helpers/discovery.ts";
+import { tasteWeight, type TasteArtist } from "../../../lib/tasteMap.ts";
+import { getLibraryArtistNames } from "../libraryQueryService.ts";
+import { getTopPlayedArtists } from "../playEventService.ts";
+import { getTopSpotifyImportArtists } from "../spotify/spotifyImport.ts";
+import { getTopFavoriteArtists } from "./favoriteArtists.ts";
 import { buildWeightedTopList, canInheritTagsFromSeeds, getSeedTagMapKey } from "./helpers.ts";
 import { getArtistTagLists } from "../musicDataSource/index.ts";
 import { isKnownGenre } from "../musicGenres.ts";
 import {
   applyHydratedCandidateTags,
+  hasPersonalSeeds,
   type DiscoveryRecommendation,
   type DiscoverySeed,
 } from "./recommendationPipeline.ts";
-import type { ArtistMatchFields } from "../../../lib/artistMatch.ts";
 
 export type SourceHealth = { success: number; failure: number };
 type ArtistTag = { name: string; count: number };
@@ -114,3 +125,128 @@ export const hydrateRecommendationCandidateTags = async ({
 
   return items;
 };
+
+const TASTE_ARTISTS = 10_000;
+const RECENT_MS = 30 * 24 * 60 * 60 * 1000;
+const KNOWN_PLAYS = 3;
+// A favorite or a liked pick shapes taste about as much as this many plays.
+const FAVORITE_PLAYS = 20;
+const LIKED_PLAYS = 5;
+
+export type TasteListening = {
+  artistName: string;
+  mbid: string | null;
+  playcount: number;
+  source: string;
+};
+
+type StoredTaste = {
+  externalHistory: TasteListening[];
+  allTimeHistory: TasteListening[];
+  likedArtists: { artistName: string | null; mbid: string | null }[];
+  excludedKeys: ReadonlySet<string>;
+};
+
+function weighArtists(
+  userId: number,
+  { externalHistory, allTimeHistory, likedArtists, excludedKeys }: StoredTaste,
+): TasteArtist[] {
+  const artists = new Map<
+    string,
+    Omit<TasteArtist, "weight"> & { plays: number; recent: number }
+  >();
+  const add = (
+    source: string,
+    list: { artistName: string; mbid?: string | null; playcount: number }[],
+    counts: (playcount: number) => { plays: number; recent: number },
+  ) => {
+    for (const { artistName, mbid = null, playcount } of list) {
+      if (!artistName || matchesArtistKeys({ artistName, mbid }, excludedKeys)) continue;
+      const key = (mbid || artistName).toLowerCase();
+      const { plays, recent } = counts(playcount);
+      const current = artists.get(key) ?? { artistName, mbid, source, plays: 0, recent: 0 };
+      current.plays = Math.max(current.plays, plays);
+      current.recent = Math.max(current.recent, recent);
+      artists.set(key, current);
+    }
+  };
+  const allTime = (plays: number) => ({ plays, recent: 0 });
+  const thisMonth = (plays: number) => ({ plays, recent: plays });
+  add(
+    "local",
+    getTopPlayedArtists(userId, { limit: TASTE_ARTISTS, since: Date.now() - RECENT_MS }),
+    thisMonth,
+  );
+  add("local", getTopPlayedArtists(userId, { limit: TASTE_ARTISTS }), allTime);
+  for (const listen of externalHistory) add(listen.source, [listen], thisMonth);
+  for (const listen of allTimeHistory) add(listen.source, [listen], allTime);
+  add("spotify", getTopSpotifyImportArtists(userId, TASTE_ARTISTS), allTime);
+  add("favorites", getTopFavoriteArtists(userId, TASTE_ARTISTS), (count) =>
+    allTime(count * FAVORITE_PLAYS),
+  );
+  add(
+    "feedback",
+    likedArtists.map(({ artistName, mbid }) => ({
+      artistName: artistName ?? "",
+      mbid,
+      playcount: LIKED_PLAYS,
+    })),
+    thisMonth,
+  );
+  return [...artists.values()].map(({ plays, recent, ...artist }) => ({
+    ...artist,
+    weight: tasteWeight(plays, recent),
+  }));
+}
+
+/** Everything that says what someone likes, and the artists they already know. */
+export function collectTasteArtists(
+  userId: number,
+  { seeds, ...stored }: StoredTaste & { seeds: DiscoverySeed[] },
+) {
+  if (!hasPersonalSeeds(seeds)) {
+    const owned = seeds.some(({ source }) => source === "library") ? getLibraryArtistNames() : [];
+    const artists: TasteArtist[] = [
+      ...seeds,
+      ...owned.map(({ name, mbid }) => ({ artistName: name, mbid, source: "library" })),
+    ]
+      .filter((artist) => !matchesArtistKeys(artist, stored.excludedKeys))
+      .map(({ artistName, mbid, source }) => ({ artistName, mbid, source, weight: 1 }));
+    return { artists, known: artists };
+  }
+  return {
+    artists: weighArtists(userId, stored),
+    known: [
+      ...seeds,
+      ...stored.externalHistory,
+      ...stored.allTimeHistory.filter(({ playcount }) => playcount >= KNOWN_PLAYS),
+    ],
+  };
+}
+
+/** The artists someone listens to and how much, from what this server has stored. */
+export function getListeningArtists(userId: number, basedOn: DiscoveryBasedOn[]): TasteArtist[] {
+  // Stands in for plays on a linked account, which a refresh reads but doesn't keep.
+  const externalHistory = basedOn.flatMap(({ name, artistName = name, id = null, source = "" }) =>
+    artistName && hasPersonalSeeds([{ source }])
+      ? [{ artistName, mbid: id, source, playcount: LIKED_PLAYS }]
+      : [],
+  );
+  return weighArtists(userId, {
+    externalHistory,
+    allTimeHistory: [],
+    likedArtists: [],
+    excludedKeys: new Set(),
+  });
+}
+
+/** The same, by match key. */
+export function getListeningWeights(userId: number, basedOn: DiscoveryBasedOn[]) {
+  const weights = new Map<string, number>();
+  for (const { artistName, mbid, weight } of getListeningArtists(userId, basedOn)) {
+    for (const key of artistMatchKeys({ artistName, mbid })) {
+      weights.set(key, Math.max(weight, weights.get(key) ?? 0));
+    }
+  }
+  return weights;
+}

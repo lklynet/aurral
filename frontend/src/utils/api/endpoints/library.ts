@@ -15,22 +15,17 @@ import { libraryMiscClient } from "../clients/libraryMisc.ts";
 import { libraryTracksClient } from "../clients/libraryTracks.ts";
 import {
   bumpLibraryFavoritesGeneration,
-  bumpLibraryPageGeneration,
   getLibraryFavoritesGeneration,
   queryClient,
   queryKeys,
 } from "../../../queryClient.ts";
+import { clearLibraryPageCache, invalidateLibraryViews } from "../../libraryInvalidation.ts";
 import {
   addActiveDownload,
   normalizeActiveDownloads,
   type ActiveDownloads,
 } from "../../activeDownloads.ts";
-import {
-  clearBootLibraryHome,
-  clearBootResponses,
-  consumeBootLibraryHome,
-  peekBootLibraryHome,
-} from "../../bootPrefetch.ts";
+import { consumeBootLibraryHome, peekBootLibraryHome } from "../../bootPrefetch.ts";
 import type { requestLibraryTrack } from "../../../../../backend/services/libraryTrackRequests.ts";
 import type { LibraryStatus } from "../../../../../lib/libraryStatus.ts";
 
@@ -255,27 +250,7 @@ export function getLibraryPage(
   });
 }
 
-export const clearLibraryPageCache = () => {
-  clearBootLibraryHome();
-  clearBootResponses();
-  bumpLibraryPageGeneration();
-  return queryClient.removeQueries({
-    queryKey: queryKeys.libraryPagePrefix,
-    predicate: (query) => query.state.fetchStatus !== "fetching",
-  });
-};
-
-export const invalidateLibraryViews = () => {
-  clearLibraryPageCache();
-  void queryClient.invalidateQueries({
-    queryKey: queryKeys.libraryAlbumTracksPrefix,
-    refetchType: "none",
-  });
-  return Promise.all([
-    queryClient.invalidateQueries({ queryKey: queryKeys.libraryPagePrefix }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewPrefix }),
-  ]);
-};
+export { clearLibraryPageCache, invalidateLibraryViews };
 
 const invalidateLibraryAfter = async <T>(request: Promise<T>): Promise<T> => {
   const result = await request;

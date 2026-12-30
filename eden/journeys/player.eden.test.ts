@@ -176,6 +176,18 @@ async function sortSurvivesRemoval(page: Page, { path, titles }: Playlist) {
   assert.equal(await heading.getAttribute("aria-sort"), "ascending");
 }
 
+async function optionalColumnsAreRemembered(page: Page, { path }: Playlist) {
+  await page.goto(web + path);
+  const added = page.getByRole("columnheader", { name: "Date added" });
+  await page.getByRole("columnheader", { name: "Title" }).waitFor();
+  assert.equal(await added.count(), 0);
+  await button(page, "Columns").click();
+  await page.getByRole("menuitemcheckbox", { name: "Date added" }).click();
+  await added.waitFor();
+  await page.reload();
+  await added.waitFor();
+}
+
 async function titleFindsPlayingSong(page: Page, { path, titles }: Playlist) {
   const title = titles.at(-1) ?? "";
   await page.goto(web + path);
@@ -243,6 +255,103 @@ async function dialogsOpenAboveThePlayer(page: Page, { path }: Playlist) {
   await page.getByRole("heading", { name: "Renamed on a phone" }).waitFor();
 }
 
+// Holds a response back until released, so the page has only what the last visit saved.
+async function hold(page: Page, url: string) {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  await page.route(url, async (route) => {
+    await promise;
+    await route.continue().catch(() => {});
+  });
+  return async () => {
+    resolve();
+    await page.unroute(url);
+  };
+}
+
+async function movedSongStillPlays(page: Page) {
+  const key = "aurral.player.queue.v1";
+  const savedTracks = async () =>
+    v.parse(
+      v.object({ tracks: v.array(v.looseObject({ src: v.string() })) }),
+      JSON.parse((await page.evaluate((name) => localStorage.getItem(name), key)) ?? "{}"),
+    ).tracks;
+  await page.goto(`${web}/album/${BDAY}`);
+  await main(page).getByRole("button", { name: /^Play/ }).first().click();
+  await page.waitForFunction((name) => localStorage.getItem(name), key);
+  const { length } = await savedTracks();
+  await page.addInitScript((name) => {
+    if (globalThis.origin === "null") return;
+    const saved = localStorage.getItem(name);
+    if (!saved || sessionStorage.getItem("moved")) return;
+    sessionStorage.setItem("moved", "true");
+    localStorage.setItem(
+      name,
+      saved.replace(/\/library\/stream\/\d+\/\d+/g, "/library/stream/9/99999"),
+    );
+  }, key);
+  const release = await hold(page, "**/api/play-queue/resolve");
+  await page.reload();
+  await button(player(page), "Play").first().click();
+  await release();
+  await page.waitForFunction((name) => !localStorage.getItem(name)?.includes("/9/99999"), key);
+  await button(player(page), "Pause").first().waitFor();
+  assert.equal((await savedTracks()).length, length);
+}
+
+async function newPlaylistIsNotMissing(page: Page) {
+  await page.goto(web);
+  await page.waitForFunction(() => localStorage.getItem("aurral:view:v1:playlists:status:1"));
+  await page.goto("about:blank");
+  const playlist = await createPlaylist();
+  const release = await hold(page, "**/api/playlists/status*");
+  // A socket nobody answers, or the server would push the new playlist first.
+  await page.routeWebSocket(/\/ws\?/, () => {});
+  try {
+    await page.goto(web + playlist.path);
+    const missing = page.getByText("Playlist not found");
+    await missing.or(page.getByText("Loading playlist")).first().waitFor();
+    assert.equal(await missing.count(), 0);
+    await release();
+    await page.getByRole("heading", { name: PLAYLIST }).waitFor();
+  } finally {
+    await release();
+    await api.request("DELETE", playlist.api);
+  }
+}
+
+async function foldersFromElsewhereSurvive(page: Page) {
+  const order = "/users/me/playlist-order";
+  const folder = (name: string) => ({ name, collapsed: false, ids: [] });
+  const names = async () =>
+    v
+      .parse(v.object({ folders: v.array(v.object({ name: v.string() })) }), await api.get(order))
+      .folders.map(({ name }) => name);
+  await api.request("PUT", order, { ids: [], folders: [folder("Here")] });
+  await page.goto(web);
+  const here = page.locator(".sidebar-playlists__list").getByRole("button", { name: /Here/ });
+  await here.first().waitFor();
+  await page.goto("about:blank");
+  await api.request("PUT", order, { ids: [], folders: [folder("Here"), folder("Phone")] });
+  const release = await hold(page, `**/api${order}`);
+  try {
+    await page.goto(web);
+    await here.first().click();
+    await page.getByText("Your playlists are still loading.").first().waitFor();
+    assert.deepEqual(await names(), ["Here", "Phone"]);
+  } finally {
+    await release();
+    await api.request("PUT", order, { ids: [], folders: [] });
+  }
+}
+
+test("a refresh never acts on what the last visit saved until the server confirms it", async () => {
+  await withPage(async (page) => {
+    await movedSongStillPlays(page);
+    await foldersFromElsewhereSurvive(page);
+    await newPlaylistIsNotMissing(page);
+  });
+});
+
 test("a listener keeps control of the queue, player and playlists in a real browser", async () => {
   const playlist = await createPlaylist();
   await api.request("DELETE", "/play-queue", { device: "eden", changed: Date.now() });
@@ -252,6 +361,7 @@ test("a listener keeps control of the queue, player and playlists in a real brow
       await missingSongsDownloadOneByOne(page);
       await mixedSelectionReachesPlaylist(page, playlist);
       await sortSurvivesRemoval(page, playlist);
+      await optionalColumnsAreRemembered(page, playlist);
       await titleFindsPlayingSong(page, playlist);
       await panelKeepsItsWidth(page);
       await dialogsOpenAboveThePlayer(page, playlist);

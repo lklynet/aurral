@@ -13,7 +13,7 @@ export function useArtistTint(
   mbid: string | null | undefined,
   name: string | null | undefined,
 ) {
-  const lookupMbid = image ? null : mbid;
+  const lookupMbid = !image ? mbid : null;
   const { data } = useQuery({
     queryKey: queryKeys.artistCover(lookupMbid),
     queryFn: lookupMbid ? () => getArtistCover(lookupMbid, name) : skipToken,

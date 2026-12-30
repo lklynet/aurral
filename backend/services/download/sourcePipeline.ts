@@ -62,6 +62,7 @@ import {
   parseListingTitle,
   titleMatchText,
 } from "../trackMatching/nativeMatcher.ts";
+import { buildTrackRequest } from "../trackMatching/trackIdentity.ts";
 import { coreAlbumTitle, inOtherScript } from "../trackMatching/titleText.ts";
 import {
   DownloadFailedError,
@@ -430,6 +431,15 @@ async function handleAlbumSearch(step: Step, albums: NonNullable<DownloadSource[
     : withCandidates(payload, candidates);
 }
 
+function exactSourceSearchRequest(track: Step["track"], exact: TrackResult) {
+  return buildTrackRequest({
+    artistName: exact.artist || track.artistName,
+    trackName: exact.title || track.trackName,
+    albumName: exact.album || null,
+    durationMs: track.durationMs,
+  });
+}
+
 async function handleSearch(step: Step, tracks: NonNullable<DownloadSource["tracks"]>) {
   const { payload, source, job, track } = step;
   startSearch(step);
@@ -444,10 +454,13 @@ async function handleSearch(step: Step, tracks: NonNullable<DownloadSource["trac
     }),
   );
   if (typeof results === "string") return step.fail(`search failed: ${results}`);
+  const exactResult = track.sourceVideoId
+    ? results.find((result) => result.id === track.sourceVideoId)
+    : undefined;
   const evaluation = await buildSourceCandidates({
     source: source.id,
-    results: results.filter((result) => !denied.has(result.id)),
-    request: track,
+    results: (exactResult ? [exactResult] : results).filter((result) => !denied.has(result.id)),
+    request: exactResult ? exactSourceSearchRequest(track, exactResult) : track,
   });
   const candidates = usableEvaluationEntries(evaluation).map(toPipelineCandidate);
   if (candidates.length > 0)
@@ -906,7 +919,9 @@ async function finishFiledAlbum(step: Step, importedFiles: string[]) {
 
 // A client that files its own downloads names no files, so Aurral waits until
 // its Library index holds the album. A fallback scan covers shares that send
-// no file events, and polls during a scan don't count toward giving up.
+// no file events. A scan can spend a long time on another read-only folder
+// after this album is indexed, so the index is checked during a scan too;
+// only the fallback scan and give-up poll count wait for the scan to end.
 async function waitForFiledAlbum(step: Step) {
   const { payload } = step;
   if (!step.isActive) {
@@ -915,13 +930,12 @@ async function waitForFiledAlbum(step: Step) {
   }
   const changedPaths = readOnlyFolderPaths();
   if (changedPaths.length === 0) throw new DownloadSourceError(FILED_NOT_FOUND);
+  const scanning = isLibraryScanActive();
   let filedPolls = Number(payload.filedPolls || 0);
-  if (!isLibraryScanActive()) {
-    const files = filedAlbumFiles(step.job);
-    if (files.length >= Number(payload.filedCount) || filedPolls >= FILED_GIVE_UP)
-      return finishFiledAlbum(step, files);
-    filedPolls += 1;
-  }
+  const files = filedAlbumFiles(step.job);
+  if (files.length >= Number(payload.filedCount) || (!scanning && filedPolls >= FILED_GIVE_UP))
+    return finishFiledAlbum(step, files);
+  if (!scanning) filedPolls += 1;
   if (Date.now() - Number(payload.pollingSince) >= POLL_LIMIT_MS)
     throw new DownloadSourceError(FILED_NOT_FOUND);
   const scan = !payload.fallbackScanned && filedPolls >= FILED_FALLBACK_SCAN;
@@ -1177,6 +1191,7 @@ function validateFile({ payload, source, candidate, track }: Step, filePath: str
     options: {
       strict: candidate?.evaluation?.decision !== "accept",
       manualSelection: payload.manualSelection === true,
+      exactSource: Boolean(track.sourceVideoId && candidate?.raw.id === track.sourceVideoId),
       isrcRecordingMbid: payload.isrcRecordingMbid ?? null,
       sourceMetadata: payload.sourceMetadata ?? null,
     },

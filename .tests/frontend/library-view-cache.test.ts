@@ -32,3 +32,34 @@ test("clearing library pages preserves the mounted view during favorite updates"
   assert.strictEqual(updatedView?.favoriteIds, favoriteIds);
   queryClient.clear();
 });
+
+test("a saved Library view opens only for the person who loaded it", async () => {
+  const values = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  });
+  const home = { artists: [], albums: [{ id: 7, title: "Private album" }] };
+  vi.stubGlobal("fetch", async () => Response.json(home));
+  try {
+    vi.resetModules();
+    const { queryClient } = await import("../../frontend/src/queryClient.ts");
+    const { libraryViewQueryOptions } =
+      await import("../../frontend/src/utils/libraryViewQuery.ts");
+    await queryClient.fetchQuery(libraryViewQueryOptions({ section: "home", userId: 1 }));
+
+    const savedFor = (userId?: number) =>
+      libraryViewQueryOptions({ section: "home", userId }).initialData;
+    assert.ok(savedFor(1));
+    assert.equal(savedFor(2), undefined);
+    assert.equal(savedFor(), undefined);
+    assert.deepEqual(
+      libraryViewQueryOptions({ section: "home", userId: 1 }).queryKey,
+      libraryViewQueryOptions({ section: "home" }).queryKey,
+    );
+    queryClient.clear();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

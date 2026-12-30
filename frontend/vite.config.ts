@@ -93,6 +93,9 @@ export default defineConfig(({ command, mode }) => {
       hosted && hostedSite(),
       VitePWA({
         disable: hosted,
+        strategies: "injectManifest",
+        srcDir: "src",
+        filename: "sw.ts",
         registerType: "autoUpdate",
         includeAssets: [
           "arralogo*.svg",
@@ -101,28 +104,19 @@ export default defineConfig(({ command, mode }) => {
           "icons/*.png",
           "spotify-oauth-callback.js",
         ],
-        workbox: {
-          navigateFallback: null,
-          directoryIndex: null,
+        injectManifest: {
           globPatterns: [
             "index.html",
+            "theme.js",
             "manifest.webmanifest",
             "assets/index-*.{js,css}",
             "assets/startup-vendor-*.js",
             "assets/rolldown-runtime-*.js",
-          ],
-          runtimeCaching: [
-            {
-              urlPattern: /\/assets\/[^/]+\.(?:js|css|woff2)$/,
-              handler: "CacheFirst",
-              options: {
-                cacheName: "aurral-assets",
-                expiration: {
-                  maxEntries: 200,
-                  maxAgeSeconds: 60 * 60 * 24 * 30,
-                },
-              },
-            },
+            "assets/DiscoverPage-*.{js,css}",
+            "assets/LibraryPage-*.js",
+            "assets/shared-ui-*.{js,css}",
+            "assets/discover-shared-*.js",
+            "assets/StatePanel-*.js",
           ],
         },
         manifest: {
@@ -179,7 +173,7 @@ export default defineConfig(({ command, mode }) => {
               {
                 name: "shared-ui",
                 minShareCount: 2,
-                test: /src\/(?:pages\/(?:DiscoverPlaylistSection|usePlaylistShelf|playlists\/playlistPageUtils)|utils\/(?:albumStatus|artworkHoverTint|activeDownloads|normalizeMediaUrl|playlistQueryOptions)|hooks\/(?:useDocumentTitle|useActiveDownloads)|components\/(?:DiscoverRail|CatalogShelf|PlaylistCard|Skeletons|SearchLibraryCheck|AddActionButton)|navigation\/resolveLinks)|lib\/(?:uuid|numberFormat)/,
+                test: /src\/(?:pages\/(?:DiscoverPlaylistSection|usePlaylistShelf|playlists\/playlistPageUtils)|utils\/(?:albumStatus|artworkHoverTint|activeDownloads|imageColors|normalizeMediaUrl|playlistQueryOptions|api\/endpoints\/images)|hooks\/(?:useDocumentTitle|useActiveDownloads|useCollectionTint)|components\/(?:DiscoverRail|CatalogShelf|PlaylistCard|Skeletons|SearchLibraryCheck|AddActionButton)|navigation\/resolveLinks)|lib\/(?:uuid|numberFormat)/,
               },
               {
                 name: "discover-shared",

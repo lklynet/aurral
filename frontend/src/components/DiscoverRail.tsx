@@ -68,8 +68,13 @@ export function DiscoverRail({
   useEffect(() => {
     const node = scrollRef.current;
     if (!node || usesTouchScrolling) return undefined;
-    updateScrollState();
     node.addEventListener("scroll", updateScrollState, { passive: true });
+    if (typeof ResizeObserver === "undefined") {
+      updateScrollState();
+      return () => {
+        node.removeEventListener("scroll", updateScrollState);
+      };
+    }
     const observer = new ResizeObserver(updateScrollState);
     observer.observe(node);
     return () => {

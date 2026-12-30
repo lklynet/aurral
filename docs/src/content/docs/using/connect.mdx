@@ -1,11 +1,11 @@
 ---
 title: Aurral Connect
-description: Give your server its own address, like home.aurral.dev, so everyone on it can listen away from home.
+description: Give your server its own address, like home.aurral.dev, so everyone on it can listen away from home, and back it up every night.
 ---
 
-Aurral Connect gives your server its own address, like `https://home.aurral.dev`, so everyone on it can listen away from home with no router setup. You don't need it at home. Your own domain or Tailscale gets you the same thing for free.
+Aurral Connect gives your server its own address, like `https://home.aurral.dev`, so everyone on it can listen away from home with no router setup. You don't need it at home. Your own domain or Tailscale gets you the same thing for free. Connect can also [back up your server every night](#nightly-backups).
 
-It's a paid add-on to your [Aurral account](/using/accounts/): $5/month or $50/year after a 14-day free trial, and the trial needs no card. It covers your server and everyone on it, and people on your server don't pay. See the [Aurral Connect overview](https://aurral.org/connect) for a quick comparison. Billing and cancellation follow the [aurral.org terms](https://aurral.org/terms). Questions about why Aurral stays free while Connect is paid are covered in the [Aurral self-hosted music FAQ](/faq/), and you can also [sponsor Aurral development](/sponsorship/) without subscribing.
+It's a paid add-on to your [Aurral account](/using/accounts/): $5/month or $50/year after a 14-day free trial, and the trial needs no card. It covers your server and everyone on it, and people on your server don't pay. If you signed in to your Aurral account with email, we'll email you before the trial ends. See the [Aurral Connect overview](https://aurral.org/connect) for a quick comparison. Billing and cancellation follow the [aurral.org terms](https://aurral.org/terms). Questions about why Aurral stays free while Connect is paid are covered in the [Aurral self-hosted music FAQ](/faq/), and you can also [sponsor Aurral development](/sponsorship/) without subscribing.
 
 ## Set it up
 
@@ -32,13 +32,25 @@ Use your Connect address with your username and local password, not an API key. 
 
 While Aurral Connect is online, [listen links](/using/sharing/) and [friend library sharing](/using/friends/#friend-libraries) use your Connect address instead of starting a temporary tunnel.
 
+## Nightly backups
+
+Connect can keep a copy of your server on aurral.org, so a dead disk doesn't cost you your playlists and history. Turn it on in **Settings > System > Backup**. It's included in your plan and the free trial.
+
+Every night, Aurral saves the same things as a [backup you download](/admin/storage/#back-up-your-data): settings, users, playlists, flows, listening history, and custom artwork. Your music isn't included. If the server is off at night, it backs up when it's next on. Connect keeps the last 7 nights and 4 weekly copies.
+
+Backups are encrypted, and opening one takes a fresh sign-in to your Aurral account. There's no recovery key to lose, which means aurral.org holds the keys. The [privacy policy](https://aurral.org/privacy) covers what that means. If you'd rather keep backups to yourself, download them by hand instead.
+
+To restore on this server, choose **From Connect** in **Settings > System > Backup**. On a new server, choose **Restore a Connect backup** on the first setup screen. Either way, sign in on aurral.org, check that the code matches, and pick a backup. Turn the old server off first, because the restored one takes over its Connect address.
+
+Turning nightly backups off deletes the stored copies. If your plan ends, new backups stop and the stored ones stay available for 30 days.
+
 ## Turning it off
 
-Turn it off in **Settings > Connect** or at [aurral.org/account](https://aurral.org/account). The address stops working, but it stays yours for 90 days, so you can turn Connect back on with the same address. Changing the address does the same to the old one. Aurral keeps working at home.
+Turn it off in **Settings > Connect** or at [aurral.org/account](https://aurral.org/account). The address stops working, but it stays yours for 90 days, so you can turn Connect back on with the same address. Changing the address does the same to the old one. Aurral keeps working at home. Nightly backups pause while Connect is off, and the stored copies stay.
 
-Turning off Aurral accounts in **Settings > Users** also takes Aurral Connect offline until you turn them back on.
+Turning off Aurral accounts in **Settings > Users** also takes Aurral Connect offline and pauses nightly backups until you turn them back on.
 
-Manage or cancel your plan at [aurral.org/account](https://aurral.org/account). If it ends, your address goes offline, and it comes back by itself when you renew.
+Admins see a reminder in the sidebar during the last three days of a trial. Manage or cancel your plan at [aurral.org/account](https://aurral.org/account). If it ends, your address goes offline, and it comes back by itself when you renew. Nightly backups start again then too.
 
 ## Security
 

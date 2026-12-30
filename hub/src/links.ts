@@ -11,7 +11,7 @@ export const normalizeCode = (input: string | undefined) => {
 
 export const formatCode = (code: string) => `${code.slice(0, 4)}-${code.slice(4)}`;
 
-const newCode = () =>
+export const newCode = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => CODE_ALPHABET[byte % 32]).join(
     "",
   );
@@ -107,7 +107,7 @@ export async function approveLink(
 const PUBLIC_COUNT =
   "(SELECT COUNT(*) FROM publications WHERE publications.link_id = links.id AND publications.delisted = 0) AS public_count";
 
-type LinkSummary = {
+export type LinkSummary = {
   id: string;
   instance_id: string;
   user_name: string;
@@ -115,15 +115,7 @@ type LinkSummary = {
   public_count: number;
 };
 
-export const accountLinks = async (db: D1Database, accountId: string) =>
-  (
-    await db
-      .prepare(
-        `SELECT id, instance_id, user_name, linked_at, ${PUBLIC_COUNT} FROM links WHERE account_id = ? ORDER BY linked_at DESC`,
-      )
-      .bind(accountId)
-      .all<LinkSummary>()
-  ).results;
+export const ACCOUNT_LINKS_SQL = `SELECT id, instance_id, user_name, linked_at, ${PUBLIC_COUNT} FROM links WHERE account_id = ? ORDER BY linked_at DESC`;
 
 export const accountLink = (db: D1Database, accountId: string, id: string) =>
   db

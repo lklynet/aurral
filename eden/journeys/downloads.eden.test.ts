@@ -6,7 +6,7 @@ import path from "node:path";
 import * as v from "valibot";
 import { afterAll, test } from "vite-plus/test";
 import { AurralApi } from "../aurral.ts";
-import { WORLD_RELEASES } from "../library/generate.ts";
+import { WORLD_RELEASES, readWorldManifest, worldSongId } from "../library/generate.ts";
 import { LIDARR_API_KEY } from "../services/lidarr.ts";
 import type { ServiceName } from "../services/index.ts";
 import { local } from "../services/service.ts";
@@ -553,6 +553,76 @@ async function finishedPlaylistJob(track: Awaited<ReturnType<typeof requestPlayl
     280_000,
   );
 }
+
+const sourceVideoIdFor = (release: ReturnType<typeof worldRelease>, track = 0) => {
+  const index = readWorldManifest(paths.world).findIndex(({ id }) => id === release.id);
+  assert.ok(index >= 0);
+  return worldSongId(index, track);
+};
+
+const playlistSourceJob = (trackName: string) =>
+  until(
+    `${trackName} to finish downloading`,
+    async () => {
+      const [found] = aurralRows(
+        "SELECT status, download_source, source_video_id, final_path FROM download_jobs WHERE track_name = ?",
+        trackName,
+      );
+      return found && FINISHED.includes(String(found.status)) && found;
+    },
+    280_000,
+  );
+
+test("a playlist track with a source video ID downloads that exact video", async () => {
+  await leaveOn((source) => source === "ytdlp");
+  const release = worldRelease(10);
+  const sample = release.files[0];
+  assert.ok(sample);
+  const sourceVideoId = sourceVideoIdFor(release);
+  const trackName = "Wrong Title For Exact Video Lookup";
+  await api.post("/playlists/static-playlists", {
+    name: trackName,
+    tracks: [
+      {
+        artistName: release.artist,
+        trackName,
+        albumName: "Wrong Album",
+        durationMs: sample.durationMs,
+        sourceVideoId,
+      },
+    ],
+  });
+  const job = await playlistSourceJob(trackName);
+  assert.equal(job.status, "done");
+  assert.equal(job.download_source, "ytdlp");
+  assert.equal(job.source_video_id, sourceVideoId);
+  assert.ok(job.final_path);
+});
+
+test("a playlist track falls back to a text search when its source video is gone", async () => {
+  await leaveOn((source) => source === "ytdlp");
+  const release = worldRelease(11);
+  const sample = release.files[0];
+  assert.ok(sample);
+  const missingVideoId = "missing0000";
+  await api.post("/playlists/static-playlists", {
+    name: "Missing source video fallback",
+    tracks: [
+      {
+        artistName: release.artist,
+        trackName: sample.title,
+        albumName: release.album,
+        durationMs: sample.durationMs,
+        sourceVideoId: missingVideoId,
+      },
+    ],
+  });
+  const job = await playlistSourceJob(sample.title);
+  assert.equal(job.status, "done");
+  assert.equal(job.download_source, "ytdlp");
+  assert.equal(job.source_video_id, missingVideoId);
+  assert.ok(job.final_path);
+});
 
 test.skipIf(!available("slskd"))(
   "a playlist track imports the renamed slskd download and leaves the same-sized original alone",

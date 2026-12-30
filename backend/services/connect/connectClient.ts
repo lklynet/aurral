@@ -8,6 +8,7 @@ import {
   FRAME_REQ_DATA,
   FRAME_REQ_END,
   FRAME_REQ_HEAD,
+  FRAME_REQ_HEAD_END,
   FRAME_RES_DATA,
   FRAME_RES_END,
   FRAME_RES_HEAD,
@@ -15,6 +16,7 @@ import {
   FRAME_STREAM_RESUME,
   FRAME_STREAM_RST,
   FRAME_TICKET_REFRESH,
+  FRAME_WINDOW_UPDATE,
   FRAME_WS_ACCEPTED,
   FRAME_WS_CLOSE,
   FRAME_WS_DATA_BIN,
@@ -22,11 +24,18 @@ import {
   FRAME_WS_OPEN,
   TUNNEL_CLOSE_EXPIRED,
   TUNNEL_CLOSE_REPLACED,
+  TUNNEL_FULL_RESPONSE_MAX_BYTES,
+  TUNNEL_PROTOCOL_HEADER,
+  TUNNEL_PROTOCOL_V2,
+  TUNNEL_STREAM_WINDOW_BYTES,
+  TUNNEL_STREAM_WINDOW_MAX_BYTES,
   decodeFrame,
   decodeJsonPayload,
   decodeTextPayload,
+  decodeWindowUpdatePayload,
   encodeFrame,
   encodeJsonFrame,
+  encodeResFullFrame,
   encodeTextFrame,
   filterHeaders,
   parseReqHead,
@@ -40,12 +49,14 @@ import { authorized, hubLinksEnabled, hubRequest, linkedLink, refusalOf } from "
 import { logger } from "../logger.ts";
 import { getShareInstance, SHARE_ORIGIN } from "../shareLinks/store.ts";
 import { reconcileShareTunnel } from "../shareLinks/tunnel.ts";
+import { fetchHubConnectKeys } from "./connectAuth.ts";
 import {
   CONNECT_CLIENT_IP_HEADER,
   startConnectListener,
   type ConnectListenerHandle,
 } from "./connectListener.ts";
 import {
+  ConnectServiceError,
   detectLanHints,
   getConnectConfig,
   setActiveConnectInstanceId,
@@ -55,10 +66,11 @@ import {
 declare function clearTimeout(timeout: NodeJS.Timeout | string | number | null | undefined): void;
 
 const RETRY_DELAYS_MS = [2000, 5000, 15000, 30000, 60000] as const;
-const MAX_BUFFERED_BYTES = 1024 * 1024;
+const MAX_BUFFERED_BYTES = 256 * 1024;
 const MAX_PENDING_WS_MESSAGES = 64;
 const MAX_PENDING_WS_BYTES = 256 * 1024;
 const PING_INTERVAL_MS = 25_000;
+const WINDOW_QUEUE_ALLOWANCE_MS = 50;
 
 type ConnectRuntimeState =
   | "off"
@@ -88,22 +100,16 @@ const registerResponseSchema = v.object({
   server: serverInfoSchema,
 });
 
-export class ConnectServiceError extends Error {
-  status: 400 | 403 | 404 | 409 | 422 | 502;
-  code: string;
-
-  constructor(status: 400 | 403 | 404 | 409 | 422 | 502, code: string, message: string) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
-}
-
 type LocalHttpStream = {
+  method: string;
   req: http.ClientRequest;
   res: http.IncomingMessage | null;
   pausedByRelay: boolean;
   pausedByBuffer: boolean;
+  pausedByWindow: boolean;
+  windowBytes: number;
+  windowSize: number;
+  timedChunk: { sentAt: number; unackedBytes: number } | null;
 };
 
 type LocalWsStream = {
@@ -112,6 +118,35 @@ type LocalWsStream = {
   pending: (string | Uint8Array)[];
   pendingBytes: number;
 };
+
+function canBufferFullResponse(
+  protocolVersion: 1 | 2,
+  method: string,
+  status: number,
+  rawContentLength: string | string[] | undefined,
+): boolean {
+  if (protocolVersion < 2) return false;
+  if (method === "HEAD" || status === 204 || status === 304) return true;
+  if (rawContentLength === undefined) return false;
+  const declaredLength = Number(
+    Array.isArray(rawContentLength) ? rawContentLength[0] : rawContentLength,
+  );
+  return (
+    Number.isFinite(declaredLength) &&
+    declaredLength >= 0 &&
+    declaredLength <= TUNNEL_FULL_RESPONSE_MAX_BYTES
+  );
+}
+
+function concatBufferedBody(chunks: Buffer[], totalBytes: number): Uint8Array | undefined {
+  const first = chunks[0];
+  if (!first) return undefined;
+  if (chunks.length === 1) {
+    return new Uint8Array(first.buffer, first.byteOffset, first.byteLength);
+  }
+  const joined = Buffer.concat(chunks, totalBytes);
+  return new Uint8Array(joined.buffer, joined.byteOffset, joined.byteLength);
+}
 
 function toBytes(data: RawData): Uint8Array {
   if (Buffer.isBuffer(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
@@ -148,15 +183,64 @@ interface TunnelSession {
 
 export function openTunnelSession(options: TunnelSessionOptions): TunnelSession {
   const ws = new WebSocket(options.relayUrl, {
-    headers: { authorization: `Bearer ${options.ticket}` },
+    headers: {
+      authorization: `Bearer ${options.ticket}`,
+      [TUNNEL_PROTOCOL_HEADER]: TUNNEL_PROTOCOL_V2,
+    },
     perMessageDeflate: false,
   });
 
+  const localAgent = new http.Agent({
+    keepAlive: true,
+    keepAliveMsecs: 30_000,
+    maxSockets: 256,
+    maxFreeSockets: 64,
+    scheduling: "lifo",
+  });
   const httpStreams = new Map<number, LocalHttpStream>();
   const wsStreams = new Map<number, LocalWsStream>();
+  let protocolVersion: 1 | 2 = 1;
   let refreshTimer: NodeJS.Timeout | null = null;
   let pingTimer: NodeJS.Timeout | null = null;
   let closed = false;
+
+  ws.on("upgrade", (res) => {
+    if (res.headers[TUNNEL_PROTOCOL_HEADER] === TUNNEL_PROTOCOL_V2) {
+      protocolVersion = 2;
+    }
+  });
+
+  const resumeIfUnblocked = (entry: LocalHttpStream) => {
+    if (
+      !entry.pausedByRelay &&
+      !entry.pausedByBuffer &&
+      !entry.pausedByWindow &&
+      entry.res &&
+      !entry.res.destroyed
+    ) {
+      entry.res.resume();
+    }
+  };
+
+  // A bigger window fills long-distance links, but on a slow upload it only queues behind itself and
+  // delays every other request. Slow acknowledgements mean a queue, so grow only while they stay fast.
+  let fastestAckMs = Number.POSITIVE_INFINITY;
+  const creditWindow = (entry: LocalHttpStream, credit: number) => {
+    entry.windowBytes += credit;
+    const { timedChunk } = entry;
+    if (!timedChunk) return;
+    timedChunk.unackedBytes -= credit;
+    if (timedChunk.unackedBytes > 0) return;
+    entry.timedChunk = null;
+    const ackMs = performance.now() - timedChunk.sentAt;
+    fastestAckMs = Math.min(fastestAckMs, ackMs);
+    const queueing = ackMs > fastestAckMs * 1.25 + WINDOW_QUEUE_ALLOWANCE_MS;
+    const nextSize = queueing
+      ? TUNNEL_STREAM_WINDOW_BYTES
+      : Math.min(entry.windowSize * 2, TUNNEL_STREAM_WINDOW_MAX_BYTES);
+    entry.windowBytes += nextSize - entry.windowSize;
+    entry.windowSize = nextSize;
+  };
 
   const scheduleRefresh = (expiresAt: number, retryDelayMs?: number) => {
     clearTimeout(refreshTimer);
@@ -230,44 +314,84 @@ export function openTunnelSession(options: TunnelSessionOptions): TunnelSession 
       return;
     }
     entry.res = localRes;
-    ws.send(
-      encodeJsonFrame(FRAME_RES_HEAD, streamId, {
-        status: localRes.statusCode ?? 500,
-        headers: filterHeaders(localRes.headers),
-      }),
+    const status = localRes.statusCode ?? 500;
+    const responseHeaders = filterHeaders(localRes.headers);
+    let bufferingFull = canBufferFullResponse(
+      protocolVersion,
+      entry.method,
+      status,
+      localRes.headers["content-length"],
     );
+    const bufferedChunks: Buffer[] = [];
+    let bufferedBytes = 0;
+
+    const sendStreamingChunk = (chunk: Buffer) => {
+      const frame = encodeFrame(
+        FRAME_RES_DATA,
+        streamId,
+        new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
+      );
+      if (ws.bufferedAmount + frame.byteLength > MAX_BUFFERED_BYTES && !entry.pausedByBuffer) {
+        entry.pausedByBuffer = true;
+        localRes.pause();
+        ws.send(frame, () => {
+          entry.pausedByBuffer = false;
+          resumeIfUnblocked(entry);
+        });
+      } else {
+        ws.send(frame);
+      }
+      if (protocolVersion >= 2) {
+        entry.windowBytes -= chunk.byteLength;
+        entry.timedChunk ??= {
+          sentAt: performance.now(),
+          unackedBytes: entry.windowSize - entry.windowBytes,
+        };
+        if (entry.windowBytes <= 0 && !entry.pausedByWindow) {
+          entry.pausedByWindow = true;
+          localRes.pause();
+        }
+      }
+    };
+
+    if (!bufferingFull) {
+      ws.send(encodeJsonFrame(FRAME_RES_HEAD, streamId, { status, headers: responseHeaders }));
+    }
+
     localRes.on("data", (chunk: Buffer) => {
       if (ws.readyState !== WebSocket.OPEN) {
         localRes.destroy();
         return;
       }
-      ws.send(
-        encodeFrame(
-          FRAME_RES_DATA,
-          streamId,
-          new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
-        ),
-      );
-      if (ws.bufferedAmount > MAX_BUFFERED_BYTES && !entry.pausedByBuffer) {
-        entry.pausedByBuffer = true;
-        localRes.pause();
-        const drainCheck = setInterval(() => {
-          if (
-            closed ||
-            ws.readyState !== WebSocket.OPEN ||
-            ws.bufferedAmount <= MAX_BUFFERED_BYTES / 2
-          ) {
-            clearInterval(drainCheck);
-            entry.pausedByBuffer = false;
-            if (!entry.pausedByRelay && !localRes.destroyed) localRes.resume();
-          }
-        }, 10);
-        drainCheck.unref();
+      if (bufferingFull) {
+        if (bufferedBytes + chunk.byteLength <= TUNNEL_FULL_RESPONSE_MAX_BYTES) {
+          bufferedChunks.push(chunk);
+          bufferedBytes += chunk.byteLength;
+          return;
+        }
+        bufferingFull = false;
+        ws.send(encodeJsonFrame(FRAME_RES_HEAD, streamId, { status, headers: responseHeaders }));
+        for (const prior of bufferedChunks) sendStreamingChunk(prior);
+        bufferedChunks.length = 0;
+        bufferedBytes = 0;
       }
+      sendStreamingChunk(chunk);
     });
+
     localRes.on("end", () => {
       httpStreams.delete(streamId);
-      sendFrameIfOpen(FRAME_RES_END, streamId);
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (bufferingFull) {
+        ws.send(
+          encodeResFullFrame(
+            streamId,
+            { status, headers: responseHeaders },
+            concatBufferedBody(bufferedChunks, bufferedBytes),
+          ),
+        );
+        return;
+      }
+      ws.send(encodeFrame(FRAME_RES_END, streamId));
     });
     localRes.on("error", () => {
       httpStreams.delete(streamId);
@@ -275,7 +399,7 @@ export function openTunnelSession(options: TunnelSessionOptions): TunnelSession 
     });
   };
 
-  const handleReqHeadFrame = (streamId: number, payload: Uint8Array) => {
+  const handleReqHeadFrame = (streamId: number, payload: Uint8Array, endImmediately: boolean) => {
     const head = decodeJsonPayload(payload, parseReqHead);
     if (!head) {
       sendFrameIfOpen(FRAME_STREAM_RST, streamId);
@@ -287,6 +411,7 @@ export function openTunnelSession(options: TunnelSessionOptions): TunnelSession 
         {
           host: "127.0.0.1",
           port: options.connectPort,
+          agent: localAgent,
           method: head.method,
           path: head.path,
           headers: buildRequestHeaders(head),
@@ -298,15 +423,21 @@ export function openTunnelSession(options: TunnelSessionOptions): TunnelSession 
       return;
     }
     httpStreams.set(streamId, {
+      method: head.method,
       req: localReq,
       res: null,
       pausedByRelay: false,
       pausedByBuffer: false,
+      pausedByWindow: false,
+      windowBytes: TUNNEL_STREAM_WINDOW_BYTES,
+      windowSize: TUNNEL_STREAM_WINDOW_BYTES,
+      timedChunk: null,
     });
     localReq.on("error", () => {
       httpStreams.delete(streamId);
       sendFrameIfOpen(FRAME_STREAM_RST, streamId);
     });
+    if (endImmediately) localReq.end();
   };
 
   const handleStreamResetFrame = (streamId: number) => {
@@ -353,11 +484,9 @@ export function openTunnelSession(options: TunnelSessionOptions): TunnelSession 
     });
     localWs.on("message", (data, binary) => {
       if (ws.readyState !== WebSocket.OPEN) return;
-      if (binary) {
-        ws.send(encodeFrame(FRAME_WS_DATA_BIN, streamId, toBytes(data)));
-      } else {
-        ws.send(encodeTextFrame(FRAME_WS_DATA_TEXT, streamId, decodeTextPayload(toBytes(data))));
-      }
+      ws.send(
+        encodeFrame(binary ? FRAME_WS_DATA_BIN : FRAME_WS_DATA_TEXT, streamId, toBytes(data)),
+      );
     });
     localWs.on("close", (code, reason) => {
       wsStreams.delete(streamId);
@@ -408,36 +537,78 @@ export function openTunnelSession(options: TunnelSessionOptions): TunnelSession 
     safeCloseWs(stream.ws, closedPayload?.code, closedPayload?.reason);
   };
 
-  const handleRelayFrame = (frame: NonNullable<ReturnType<typeof decodeFrame>>) => {
-    const handlers: Record<number, () => void> = {
-      [FRAME_PING]: () => sendFrameIfOpen(FRAME_PONG, 0),
-      [FRAME_PONG]: () => {},
-      [FRAME_REQ_HEAD]: () => handleReqHeadFrame(frame.streamId, frame.payload),
-      [FRAME_REQ_DATA]: () => {
-        httpStreams.get(frame.streamId)?.req.write(frame.payload);
-      },
-      [FRAME_REQ_END]: () => {
-        httpStreams.get(frame.streamId)?.req.end();
-      },
-      [FRAME_STREAM_PAUSE]: () => {
-        const entry = httpStreams.get(frame.streamId);
-        if (!entry) return;
+  const handleFlowControlFrame = (frame: NonNullable<ReturnType<typeof decodeFrame>>): boolean => {
+    if (frame.type === FRAME_STREAM_PAUSE) {
+      const entry = httpStreams.get(frame.streamId);
+      if (entry) {
         entry.pausedByRelay = true;
         entry.res?.pause();
-      },
-      [FRAME_STREAM_RESUME]: () => {
-        const entry = httpStreams.get(frame.streamId);
-        if (!entry) return;
+      }
+      return true;
+    }
+    if (frame.type === FRAME_STREAM_RESUME) {
+      const entry = httpStreams.get(frame.streamId);
+      if (entry) {
         entry.pausedByRelay = false;
-        if (!entry.pausedByBuffer && entry.res && !entry.res.destroyed) entry.res.resume();
-      },
-      [FRAME_STREAM_RST]: () => handleStreamResetFrame(frame.streamId),
-      [FRAME_WS_OPEN]: () => handleWsOpenFrame(frame.streamId, frame.payload),
-      [FRAME_WS_DATA_TEXT]: () => handleWsDataFrame(frame.streamId, frame.type, frame.payload),
-      [FRAME_WS_DATA_BIN]: () => handleWsDataFrame(frame.streamId, frame.type, frame.payload),
-      [FRAME_WS_CLOSE]: () => handleWsCloseFrame(frame.streamId, frame.payload),
-    };
-    handlers[frame.type]?.();
+        resumeIfUnblocked(entry);
+      }
+      return true;
+    }
+    if (frame.type === FRAME_WINDOW_UPDATE) {
+      const entry = httpStreams.get(frame.streamId);
+      const credit = entry ? decodeWindowUpdatePayload(frame.payload) : null;
+      if (entry && credit) {
+        creditWindow(entry, credit);
+        if (entry.pausedByWindow && entry.windowBytes > 0) {
+          entry.pausedByWindow = false;
+          resumeIfUnblocked(entry);
+        }
+      }
+      return true;
+    }
+    return false;
+  };
+
+  const handleWsTunnelFrame = (frame: NonNullable<ReturnType<typeof decodeFrame>>): boolean => {
+    if (frame.type === FRAME_WS_OPEN) {
+      handleWsOpenFrame(frame.streamId, frame.payload);
+      return true;
+    }
+    if (frame.type === FRAME_WS_DATA_TEXT || frame.type === FRAME_WS_DATA_BIN) {
+      handleWsDataFrame(frame.streamId, frame.type, frame.payload);
+      return true;
+    }
+    if (frame.type === FRAME_WS_CLOSE) {
+      handleWsCloseFrame(frame.streamId, frame.payload);
+      return true;
+    }
+    return false;
+  };
+
+  const handleRelayFrame = (frame: NonNullable<ReturnType<typeof decodeFrame>>) => {
+    if (handleFlowControlFrame(frame) || handleWsTunnelFrame(frame)) return;
+    switch (frame.type) {
+      case FRAME_PING:
+        sendFrameIfOpen(FRAME_PONG, 0);
+        return;
+      case FRAME_PONG:
+        return;
+      case FRAME_REQ_HEAD:
+        handleReqHeadFrame(frame.streamId, frame.payload, false);
+        return;
+      case FRAME_REQ_HEAD_END:
+        handleReqHeadFrame(frame.streamId, frame.payload, true);
+        return;
+      case FRAME_REQ_DATA:
+        httpStreams.get(frame.streamId)?.req.write(frame.payload);
+        return;
+      case FRAME_REQ_END:
+        httpStreams.get(frame.streamId)?.req.end();
+        return;
+      case FRAME_STREAM_RST:
+        handleStreamResetFrame(frame.streamId);
+        return;
+    }
   };
 
   ws.on("message", (raw, isBinary) => {
@@ -460,6 +631,7 @@ export function openTunnelSession(options: TunnelSessionOptions): TunnelSession 
       safeCloseWs(stream.ws, 1012);
     }
     wsStreams.clear();
+    localAgent.destroy();
     options.onClose?.(code, reason);
   };
 
@@ -621,6 +793,7 @@ async function applyConnectState() {
       runtimeState = "online";
       lastError = null;
       logger.info("connect", `Aurral Connect is online at ${ticket.connectUrl}`);
+      void fetchHubConnectKeys(hubOrigin).catch(() => {});
       void reconcileShareTunnel();
     },
     onClose: (code, reason) => {

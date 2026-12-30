@@ -812,9 +812,11 @@ test("a filed album waits for the Library index, and scans the read-only folders
   assert.equal(payload?.phase, "poll");
   payload = await step(payload);
   assert.equal(payload?.filedPolls, 0);
+  assert.ok(isLibraryScanActive());
   indexAlbum(artistId, "Lowlands", { Tide: tide, "Night Drive": nightDrive });
-  clearScheduledLibraryScan();
   assert.equal((await step(payload))?.phase, "finalize");
+  assert.ok(isLibraryScanActive());
+  clearScheduledLibraryScan();
 
   const missing = request("Night Drive", 2, "missing");
   payload = (await runSteps(missing, "poll")).payload!;

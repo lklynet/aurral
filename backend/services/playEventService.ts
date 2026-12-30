@@ -200,7 +200,7 @@ export const getTopPlayedArtists = (
     since = 0,
   }: { limit?: number; halfLifeMs?: number; since?: number } = {},
 ) => {
-  const safeLimit = Math.min(100, Math.max(1, positiveInt(limit, 20)));
+  const safeLimit = Math.min(10_000, Math.max(1, positiveInt(limit, 20)));
   return getArtistsStmt
     .all({ userId, limit: safeLimit + 10, now: Date.now(), halfLifeMs: halfLifeMs ?? null, since })
     .filter((row) => !isVariousArtistsCredit(row.artist))

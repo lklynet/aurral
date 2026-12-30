@@ -3,13 +3,11 @@ import type { QueueTrack } from "../utils/audioQueue.ts";
 import { Shuffle } from "./icons";
 import { playbackAction } from "./playbackAction";
 import { DotLoader } from "./DotLoader";
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import TooltipButton from "./TooltipButton";
-import { useAfterPaint } from "../hooks/useAfterPaint.ts";
+import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import { useSharedArtworkStyle } from "../navigation/viewTransitions.ts";
 import { formatTrackTotal } from "../utils/trackAvailability.ts";
-
-const ArtworkTint = lazy(() => import("./ArtworkTint.tsx"));
 
 export function CollectionPage({
   tintSrc,
@@ -20,18 +18,12 @@ export function CollectionPage({
   className?: string;
   children?: ReactNode;
 }) {
-  const afterPaint = useAfterPaint();
-  const [tint, setTint] = useState<string | null>(null);
+  const tint = useCollectionTint(tintSrc);
   return (
     <div
       className={`library-page native-library-page collection-page${className ? ` ${className}` : ""}`}
-      style={tintSrc && tint ? { "--collection-tint": tint } : undefined}
+      style={tint ? { "--collection-tint": tint } : undefined}
     >
-      {afterPaint && tintSrc ? (
-        <Suspense fallback={null}>
-          <ArtworkTint src={tintSrc} onTint={setTint} />
-        </Suspense>
-      ) : null}
       <div className="native-library-content">
         <div className="native-library-detail">{children}</div>
       </div>

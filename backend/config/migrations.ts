@@ -2314,6 +2314,20 @@ const storeLibraryReadRollups: Migration = (db) => {
   `);
 };
 
+const storePlaylistSourceVideoIds: Migration = (db) => {
+  const hasColumn = db.prepare<[string, string]>(
+    "SELECT 1 FROM pragma_table_info(?) WHERE name = ?",
+  );
+  for (const [table, column] of [
+    ["playlist_tracks", "source_video_id"],
+    ["download_jobs", "source_video_id"],
+  ] as const) {
+    if (!hasColumn.get(table, column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+    }
+  }
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2410,6 +2424,7 @@ export const migrations: Migration[] = [
   forgetFinishedUpgrades,
   indexLibraryDownloadTargets,
   storeLibraryReadRollups,
+  storePlaylistSourceVideoIds,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

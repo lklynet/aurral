@@ -40,3 +40,9 @@ test("keeps non-docs paths on aurral.org and redirects www", async () => {
   assert.equal(preview.status, 200);
   assert.equal(preview.headers.get("x-robots-tag"), "noindex, nofollow");
 });
+
+test("the shared page's button leads to the download page", async () => {
+  const res = await callMiddleware("https://aurral.org/get");
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get("location"), "https://aurral.org/download");
+});

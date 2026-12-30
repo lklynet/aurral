@@ -23,6 +23,7 @@ import type { ReactNode } from "react";
 import { onThisComputer } from "../utils/desktop.ts";
 import { forgetActiveServer, GUEST, HOSTED, updateActiveServer } from "../utils/server.ts";
 import { peekBootBootstrap } from "../utils/bootPrefetch.ts";
+import { readCachedBootstrap, writeCachedBootstrap } from "../utils/authBootstrapCache.ts";
 
 import {
   ADMIN_PERMISSIONS,
@@ -32,30 +33,39 @@ import {
 
 const clearFavoritesCache = bumpLibraryFavoritesGeneration;
 
-function resolveInitialAuth(): {
+type InitialAuthState = {
   resolved: boolean;
+  hydratedFromCache: boolean;
   bootstrap: BootstrapPayload | null;
   user: AuthUser | null;
   isAuthenticated: boolean;
   authRequired: boolean;
   onboardingRequired: boolean;
-} {
-  const boot = peekBootBootstrap();
-  if (!boot || typeof boot !== "object" || !("status" in boot)) {
-    return {
-      resolved: false,
-      bootstrap: null,
-      user: null,
-      isAuthenticated: false,
-      authRequired: false,
-      onboardingRequired: false,
-    };
+};
+
+function syncLiveBootstrap(
+  boot: BootstrapPayload,
+  hydratedFromCache: boolean,
+  persistAuth: boolean,
+) {
+  setDateTimeFormat(boot.dateTimeFormat);
+  if (hydratedFromCache) return;
+  if (persistAuth) {
+    if (boot.token) setStoredAuth({ token: boot.token });
+    writeCachedBootstrap(boot);
   }
+  queryClient.setQueryData(queryKeys.authBootstrap, boot);
+}
+
+function authStateFromBootstrap(
+  boot: BootstrapPayload,
+  hydratedFromCache: boolean,
+): InitialAuthState {
   if (boot.onboardingRequired) {
-    setDateTimeFormat(boot.dateTimeFormat);
-    queryClient.setQueryData(queryKeys.authBootstrap, boot);
+    syncLiveBootstrap(boot, hydratedFromCache, false);
     return {
       resolved: true,
+      hydratedFromCache,
       bootstrap: boot,
       user: null,
       isAuthenticated: false,
@@ -63,37 +73,23 @@ function resolveInitialAuth(): {
       onboardingRequired: true,
     };
   }
-  if (boot.authRequired && boot.user) {
-    setDateTimeFormat(boot.dateTimeFormat);
-    if (boot.token) setStoredAuth({ token: boot.token });
-    queryClient.setQueryData(queryKeys.authBootstrap, boot);
+  if (!boot.authRequired || boot.user) {
+    syncLiveBootstrap(boot, hydratedFromCache, true);
     return {
       resolved: true,
-      bootstrap: boot,
-      user: boot.user,
-      isAuthenticated: true,
-      authRequired: true,
-      onboardingRequired: false,
-    };
-  }
-  if (!boot.authRequired) {
-    setDateTimeFormat(boot.dateTimeFormat);
-    if (boot.token) setStoredAuth({ token: boot.token });
-    queryClient.setQueryData(queryKeys.authBootstrap, boot);
-    return {
-      resolved: true,
+      hydratedFromCache,
       bootstrap: boot,
       user: boot.user || { role: "admin", permissions: ADMIN_PERMISSIONS },
       isAuthenticated: true,
-      authRequired: false,
+      authRequired: boot.authRequired,
       onboardingRequired: false,
     };
   }
   if (!getStoredAuth().token) {
-    setDateTimeFormat(boot.dateTimeFormat);
-    queryClient.setQueryData(queryKeys.authBootstrap, boot);
+    syncLiveBootstrap(boot, hydratedFromCache, false);
     return {
       resolved: true,
+      hydratedFromCache,
       bootstrap: boot,
       user: null,
       isAuthenticated: false,
@@ -103,10 +99,31 @@ function resolveInitialAuth(): {
   }
   return {
     resolved: false,
+    hydratedFromCache: false,
     bootstrap: boot,
     user: null,
     isAuthenticated: false,
     authRequired: boot.authRequired,
+    onboardingRequired: false,
+  };
+}
+
+function resolveInitialAuth(): InitialAuthState {
+  const liveBoot = peekBootBootstrap();
+  if (liveBoot && typeof liveBoot === "object" && "status" in liveBoot) {
+    return authStateFromBootstrap(liveBoot, false);
+  }
+  const cachedBoot = readCachedBootstrap(Boolean(getStoredAuth().token));
+  if (cachedBoot) {
+    return authStateFromBootstrap(cachedBoot, true);
+  }
+  return {
+    resolved: false,
+    hydratedFromCache: false,
+    bootstrap: null,
+    user: null,
+    isAuthenticated: false,
+    authRequired: false,
     onboardingRequired: false,
   };
 }
@@ -249,9 +266,9 @@ const ServerAuthProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   useEffect(() => {
-    if (initial.resolved) return;
+    if (initial.resolved && !initial.hydratedFromCache) return;
     void Promise.resolve().then(() => checkAuthStatus());
-  }, [checkAuthStatus, initial.resolved]);
+  }, [checkAuthStatus, initial.hydratedFromCache, initial.resolved]);
 
   const login = useCallback(async (password: string, username: string) => {
     const normalizedUsername = String(username || "").trim();
