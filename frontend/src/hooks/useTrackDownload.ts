@@ -3,7 +3,7 @@ import { parseResponse } from "hono/client";
 import { useNavigate } from "react-router";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
-import { activityPath } from "../navigation/activityNavConfig";
+import { reviewPath } from "../navigation/activityNavConfig";
 import { queryClient, queryKeys } from "../queryClient";
 import type { ActiveDownloadTrack, DownloadStatus } from "../utils/activeDownloads";
 import { playlistJobsClient } from "../utils/api/clients/playlistJobs";
@@ -135,10 +135,6 @@ export function useTrackDownload(scopeKey?: string | number | null) {
     }
   }
 
-  function review(trackName: string | null | undefined) {
-    void navigate(activityPath("review"), { state: { reviewTrack: trackName } });
-  }
-
   return (track: ActiveDownloadTrack, onAdd: () => void, saving = false): TrackDownloadAction => {
     const submitting = saving || isSubmitting(track);
     const job = trackDownload(track);
@@ -151,7 +147,7 @@ export function useTrackDownload(scopeKey?: string | number | null) {
         label: trackDownloadActionLabel(status, !!jobId),
         disabled: !jobId,
         onSelect: () => {
-          if (jobId) return blocked ? review(job.trackName) : void retry(jobId);
+          if (jobId) return blocked ? void navigate(reviewPath(job.trackName)) : void retry(jobId);
         },
       };
     }
