@@ -15,7 +15,7 @@ import {
   type QueueSource,
   type QueueTrackInput,
 } from "./audioQueue.ts";
-import { desktop } from "./desktop.ts";
+import { desktop, tv } from "./desktop.ts";
 
 export type LocalDeviceIdentity = {
   writerId: string;
@@ -90,6 +90,8 @@ export function detectDeviceIdentity(
       canSetVolume: true,
     };
   }
+
+  if (tv) return { name: tv.deviceName, kind: "web", canSetVolume: true };
 
   const { ua, touchPoints } = readNavigatorMeta(options);
   const isTouchMac = /Macintosh/i.test(ua) && touchPoints > 1;

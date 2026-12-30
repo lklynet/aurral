@@ -4,7 +4,7 @@ import {
   normalizeHostedChannel,
   type HostedChannel,
 } from "../../../lib/hostedChannel.ts";
-import { desktop } from "../utils/desktop.ts";
+import { nativeApp } from "../utils/desktop.ts";
 
 const SWITCH_GUARD_KEY = "aurral.hostedChannelSwitch";
 const COOKIE_MAX_AGE_SECONDS = 31_536_000;
@@ -18,7 +18,7 @@ export const setHostedChannelCookie = (channel: HostedChannel) => {
 };
 
 export const needsHostedChannelSwitch = (serverVersion: string | undefined) =>
-  !desktop && channelForServerVersion(serverVersion) !== currentHostedChannel();
+  !nativeApp && channelForServerVersion(serverVersion) !== currentHostedChannel();
 
 export const switchHostedChannelIfNeeded = (
   serverVersion: string | undefined,
@@ -28,7 +28,7 @@ export const switchHostedChannelIfNeeded = (
     setCookie?: (channel: HostedChannel) => void;
   },
 ): boolean => {
-  if (desktop) return false;
+  if (nativeApp) return false;
   const current = options?.current ?? currentHostedChannel();
   const desired = channelForServerVersion(serverVersion);
 

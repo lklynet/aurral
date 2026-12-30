@@ -1,0 +1,8 @@
+<resources>
+    <color name="background">#000000</color>
+    <style name="Aurral" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+    <string name="old_webview">Aurral needs a newer Android System WebView. Update it in the Play Store or Appstore, or install system updates, then open Aurral again.</string>
+</resources>

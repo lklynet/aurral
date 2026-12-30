@@ -1,6 +1,7 @@
 import type { FormEvent } from "react";
 import type { ConnectSession, HubAuthConfig } from "../../hosted/connectAuth.ts";
 import TooltipButton from "../TooltipButton";
+import { tv } from "../../utils/desktop.ts";
 import { ProviderIcon } from "./ProviderIcons";
 
 export type InlineSignIn = {
@@ -75,7 +76,7 @@ function EmailAndProviders({
           </button>
         </form>
       )}
-      {config.providers.length > 0 && (
+      {!tv && config.providers.length > 0 && (
         <>
           {config.emailEnabled && <div className="aurral-acct-divider">or</div>}
           <div className="account-methods__providers">
@@ -115,7 +116,8 @@ function preferredMethod({
       provider: null,
     };
   }
-  const provider = config?.providers.find((entry) => entry.id === lastMethod);
+  // A TV has no browser to show a provider's page in.
+  const provider = !tv && config?.providers.find((entry) => entry.id === lastMethod);
   if (!provider) return null;
   return { label: `Continue with ${provider.label}`, onClick: () => onOAuth(provider), provider };
 }

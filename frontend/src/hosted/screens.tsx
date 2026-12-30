@@ -28,8 +28,10 @@ import { initializeTheme } from "../utils/theme.ts";
 import {
   desktop,
   localServerFetch,
+  nativeApp,
   onThisComputer,
   openThisComputer,
+  tv,
   whenLocalServerSettles,
 } from "../utils/desktop.ts";
 import {
@@ -55,6 +57,7 @@ import {
   type ConnectReauthTarget,
   type ConnectSession,
 } from "./connectAuth.ts";
+import { pairWithServer } from "./pairing.ts";
 import { AurralAccountView } from "../components/aurralAccount/AurralAccountView";
 import { AurralBrandMark } from "../components/aurralAccount/ProviderIcons";
 import { AurralSignInModal } from "../components/aurralAccount/AurralSignInModal";
@@ -78,6 +81,8 @@ export type HostedScreen =
       version: string;
       reason: "server_too_old" | "client_too_old";
     };
+
+const APP_NAME = tv ? "Aurral for TV" : "Aurral Desktop";
 
 const HTTPS_DOCS = "https://docs.aurral.org/using/music-aurral-org/";
 
@@ -143,10 +148,10 @@ function UnreachableCauses({ isConnect, typed }: { isConnect?: boolean; typed?: 
       </ul>
     );
   }
-  if (desktop) {
+  if (nativeApp) {
     return (
       <ul className="hosted-list">
-        <li>The server is off, or this computer can&apos;t reach it</li>
+        <li>The server is off, or this {tv ? "device" : "computer"} can&apos;t reach it</li>
         {typed ? <li>A home network address usually needs http:// in front</li> : null}
         <li>A sign-in proxy like Authelia or Authentik sits in front of it</li>
       </ul>
@@ -454,7 +459,7 @@ function CustomServerForm({
     event.preventDefault();
     const normalized = normalizeAddress(address);
     if (!normalized) {
-      onError(desktop ? "Enter your server's address." : "Enter your server's HTTPS address.");
+      onError(nativeApp ? "Enter your server's address." : "Enter your server's HTTPS address.");
       return;
     }
     const current = ++attempt.current;
@@ -478,13 +483,13 @@ function CustomServerForm({
       server.apiVersion < API_VERSION
     ) {
       onError(
-        `${hostOf(normalized)} runs Aurral ${server.version}, which is too old for ${desktop ? "this app" : "music.aurral.org"}. Update the server first.`,
+        `${hostOf(normalized)} runs Aurral ${server.version}, which is too old for ${nativeApp ? "this app" : "music.aurral.org"}. Update the server first.`,
       );
       return;
     }
     if (server.apiVersion > API_VERSION) {
       onError(
-        `${hostOf(normalized)} runs Aurral ${server.version}, which needs a newer version of ${desktop ? "Aurral Desktop" : "music.aurral.org"}.`,
+        `${hostOf(normalized)} runs Aurral ${server.version}, which needs a newer version of ${nativeApp ? APP_NAME : "music.aurral.org"}.`,
       );
       return;
     }
@@ -496,7 +501,7 @@ function CustomServerForm({
     <form className="login-form" onSubmit={submit}>
       <div className="login-labeled">
         <label htmlFor="server-address" className="login-label">
-          {desktop
+          {nativeApp
             ? "Custom server (Tailscale, local IP, or domain)"
             : "Custom server (Tailscale or domain)"}
         </label>
@@ -512,7 +517,7 @@ function CustomServerForm({
               spellCheck={false}
               className="login-input"
               placeholder={
-                desktop
+                nativeApp
                   ? "https://music.tailnet.ts.net or http://192.168.1.20:2875"
                   : "https://music.tailnet.ts.net"
               }
@@ -529,7 +534,7 @@ function CustomServerForm({
             Connect
           </button>
         </div>
-        {!desktop ? (
+        {!nativeApp ? (
           <p className="hosted-hint">
             Needs an HTTPS address this device can reach.{" "}
             <a href={HTTPS_DOCS} target="_blank" rel="noopener noreferrer" className="hosted-link">
@@ -920,7 +925,7 @@ async function resolvePreferredLanAddress(
   initialLan: string | null,
 ) {
   if (initialLan) return initialLan;
-  if (!desktop || server.lanHints.length === 0) return null;
+  if (!nativeApp || server.lanHints.length === 0) return null;
   const match = await findMatchingLanServer(server.lanHints, server.instanceId, probeOptional);
   return match?.address ?? null;
 }
@@ -1432,7 +1437,7 @@ function ConnectPicker({
   }, [servers]);
 
   useEffect(() => {
-    if (!desktop || servers.length === 0) return;
+    if (!nativeApp || servers.length === 0) return;
     let active = true;
     for (const server of servers) {
       if (server.lanHints.length === 0) continue;
@@ -1878,35 +1883,18 @@ function ConnectCallback({ code, state }: { code: string; state: string }) {
   );
 }
 
-const pairError = (status: number | null) => {
-  if (status === 401) {
-    return "This code has expired or was already used. Get a new one in Settings on your server.";
-  }
-  if (status === 429) return "Too many attempts. Wait a few minutes, then try again.";
-  if (status === null) return "Couldn't reach this server.";
-  return "Something went wrong. Try again.";
-};
-
 function Pair({ code, address }: { code: string; address: string }) {
   const [error, setError] = useState("");
   const [adding, setAdding] = useState(false);
 
   const add = async () => {
     setAdding(true);
-    const response = await fetch(`${address}/api/auth/pair`, {
-      method: "POST",
-      credentials: "omit",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code }),
-      signal: AbortSignal.timeout(15_000),
-    }).catch(() => null);
-    const body: unknown = response?.ok ? await response.json().catch(() => null) : null;
-    const user = isRecord(body) && isRecord(body.user) ? body.user : null;
-    if (!isRecord(body) || typeof body.token !== "string" || typeof user?.username !== "string") {
+    const result = await pairWithServer(address, code);
+    if ("error" in result) {
       setAdding(false);
-      return setError(pairError(response?.status ?? null));
+      return setError(result.error);
     }
-    saveServer({ address, token: body.token, username: user.username });
+    saveServer(result.server);
     continueAfterConnecting();
   };
 
@@ -1963,11 +1951,11 @@ const retryLocalServer = () =>
 
 function unsupportedSubtitle(version: string, reason: "server_too_old" | "client_too_old") {
   if (reason === "client_too_old") {
-    return desktop
-      ? `It runs Aurral ${version}, which needs a newer version of Aurral Desktop. Update the app, or open the server in your browser.`
+    return nativeApp
+      ? `It runs Aurral ${version}, which needs a newer version of ${APP_NAME}. Update the app, or open the server in your browser.`
       : `It runs Aurral ${version}, which needs a newer version of music.aurral.org. Open it at its own address.`;
   }
-  return desktop
+  return nativeApp
     ? `It runs Aurral ${version}, which is too old for this app. Update the server, or open it in your browser.`
     : `It runs Aurral ${version}, which is too old for music.aurral.org. Update the server, or open it at its own address.`;
 }

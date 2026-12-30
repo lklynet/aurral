@@ -33,3 +33,11 @@ coverage/
 /desktop/.data/
 /desktop/build/
 /desktop/release/
+
+# Android TV app
+/tv/stage/
+/tv/build/
+/tv/release/
+/tv/.gradle/
+/tv/.kotlin/
+/tv/local.properties

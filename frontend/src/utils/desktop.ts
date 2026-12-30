@@ -3,15 +3,22 @@ import {
   type AurralDesktop,
   type LocalServerState,
 } from "../../../lib/desktop.ts";
+import type { AurralTv, NativePlayer } from "../../../lib/tv.ts";
 import { HOSTED, activeServer, saveServer } from "./server.ts";
 
 declare global {
   interface Window {
     aurralDesktop?: AurralDesktop;
+    aurralTv?: AurralTv;
   }
 }
 
 export const desktop = HOSTED ? (window.aurralDesktop ?? null) : null;
+
+export const tv = HOSTED ? (window.aurralTv ?? null) : null;
+
+/** The installed app around this page, whichever one it is. */
+export const nativeApp: NativePlayer | null = desktop ?? tv;
 
 export const onThisComputer = desktop !== null && activeServer?.address === DESKTOP_SERVER_ADDRESS;
 

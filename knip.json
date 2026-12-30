@@ -16,7 +16,9 @@
         "eden/plugins/**/*.js",
         "web/*.js",
         "web/functions/l/[[path]].js",
-        ".tests/track-matching/native-evaluation.mts"
+        ".tests/track-matching/native-evaluation.mts",
+        "tv/scripts/build.ts",
+        "tv/src/main/assets/bridge.js"
       ]
     },
     "backend": {

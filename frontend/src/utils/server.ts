@@ -55,14 +55,16 @@ const resolveActiveServer = () => {
 };
 
 export const activeServer = HOSTED ? resolveActiveServer() : null;
-export const GUEST = HOSTED && !activeServer && !window.aurralDesktop;
+const INSTALLED = HOSTED && Boolean(window.aurralDesktop ?? window.aurralTv);
+export const GUEST = HOSTED && !activeServer && !INSTALLED;
 
 export const normalizeAddress = (input: string) => {
   const trimmed = input.trim();
   try {
     const url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
     const allowed =
-      url.protocol === "https:" || (url.protocol === "http:" && location.protocol !== "https:");
+      url.protocol === "https:" ||
+      (url.protocol === "http:" && (INSTALLED || location.protocol !== "https:"));
     if (!allowed || url.username || url.password) return null;
     return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
   } catch {

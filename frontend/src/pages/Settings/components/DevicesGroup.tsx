@@ -15,6 +15,7 @@ import { useMyIdentities } from "./ConnectedAccountsSection";
 const HTTPS_DOCS = "https://docs.aurral.org/using/music-aurral-org/";
 
 const BROWSERS = [
+  ["AurralTv/", "Aurral for TV"],
   ["Edg/", "Edge"],
   ["Firefox/", "Firefox"],
   ["Chrome/", "Chrome"],
@@ -98,6 +99,35 @@ function ConnectAddressHelp({
   return "For Subsonic apps away from home, with your username and password.";
 }
 
+const issueCode = () => parseResponse(authClient["pairing-codes"].$post());
+
+function TvCodeRow() {
+  const { showError } = useToast();
+  const { data, mutate } = useMutation({
+    mutationFn: issueCode,
+    onError: (error) => showError(readApiError(error).error || "Couldn't make a code"),
+  });
+  const code = data?.code;
+  return (
+    <SettingsRow
+      label="Sign in on a TV"
+      help={
+        code
+          ? "Choose Sign in with a code on the TV, then enter this. It works once, for 10 minutes."
+          : "Get a code for Aurral on Android TV instead of typing your password."
+      }
+    >
+      {code ? (
+        <code className="settings-code">{`${code.slice(0, 5)}-${code.slice(5)}`}</code>
+      ) : (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => mutate()}>
+          Get a code
+        </button>
+      )}
+    </SettingsRow>
+  );
+}
+
 type SessionRowItem = {
   id: number;
   userAgent: string | null;
@@ -173,7 +203,6 @@ export function DevicesGroup(rawProps: { userId: number; showTitle?: boolean }) 
     onSuccess: () => queryClient.invalidateQueries({ queryKey }),
     onError: (error) => showError(readApiError(error).error || "Couldn't sign that device out"),
   });
-  const issueCode = () => parseResponse(authClient["pairing-codes"].$post());
   const rows = sessions.data?.sessions ?? [];
   const { appOrigin, connectUrl, pairAddress, reachable } = resolvePairingDetails(sessions.data);
   const openHosted = (origin: string) => {
@@ -207,6 +236,7 @@ export function DevicesGroup(rawProps: { userId: number; showTitle?: boolean }) 
           }
         />
       ) : null}
+      <TvCodeRow />
       <DeviceSessionRows
         rows={rows}
         signingOutId={signOut.isPending ? signOut.variables : null}

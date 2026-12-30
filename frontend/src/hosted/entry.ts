@@ -1,7 +1,13 @@
 import { API_VERSION } from "../../../lib/apiContract.ts";
 import { DESKTOP_API_FEATURE } from "../../../lib/desktop.ts";
 import { clearAllBootPrefetch } from "../utils/bootPrefetch.ts";
-import { desktop, onThisComputer, whenLocalServerSettles } from "../utils/desktop.ts";
+import {
+  desktop,
+  nativeApp,
+  onThisComputer,
+  tv,
+  whenLocalServerSettles,
+} from "../utils/desktop.ts";
 import {
   activeServer,
   forgetActiveServer,
@@ -12,6 +18,7 @@ import {
 } from "../utils/server.ts";
 import { switchHostedChannelIfNeeded } from "./channel.ts";
 import { checkServer } from "./checkServer.ts";
+import { startTv } from "../tv/start.ts";
 import { connectAddressFromHash } from "./connectAuth.ts";
 import { resolveServerConnection } from "./lanPreference.ts";
 import type { HostedScreen } from "./screens.tsx";
@@ -56,7 +63,7 @@ const initialHostedScreen = (): HostedScreen | null => {
   if (linkedAddress && linkedAddress !== activeServer?.address) {
     return { kind: "connect", address: linkedAddress };
   }
-  if (window.location.pathname === "/connect" || (!activeServer && desktop)) {
+  if (window.location.pathname === "/connect" || (!activeServer && nativeApp)) {
     return { kind: desktop ? "choose" : "connect" };
   }
   return null;
@@ -131,7 +138,9 @@ const screenForResolvedServer = (
 };
 
 const mountMain = (loader = () => import("../main.tsx")) =>
-  loader().then(({ mountApp }) => mountApp());
+  tv
+    ? import("../tv/TvApp.tsx").then(({ mountTv }) => mountTv())
+    : loader().then(({ mountApp }) => mountApp());
 
 const start = async () => {
   if (desktop) document.documentElement.dataset.desktop = desktop.platform;
@@ -149,7 +158,7 @@ const start = async () => {
 
   // On web hosted (allowLan: false), activeServer.address never mutates during probe,
   // so preload the main app bundle in parallel with server verification.
-  const preloadedMain = !desktop ? import("../main.tsx") : null;
+  const preloadedMain = !nativeApp ? import("../main.tsx") : null;
   if (preloadedMain) void preloadedMain.catch(() => {});
 
   const resolved = await resolveServerConnection(
@@ -158,7 +167,7 @@ const start = async () => {
       checkServer(target, timeoutMs, {
         token: target === server.address ? server.token : undefined,
       }).catch(() => null),
-    { allowLan: Boolean(desktop) },
+    { allowLan: Boolean(nativeApp) },
   );
   if (!resolved) {
     clearAllBootPrefetch();
@@ -180,4 +189,5 @@ const start = async () => {
   return mountMain(preloadedMain ? () => preloadedMain : undefined);
 };
 
+if (tv) startTv();
 void start();

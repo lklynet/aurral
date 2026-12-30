@@ -1,7 +1,7 @@
 import { CATALOG_PREVIEW_PREFIX } from "../../../lib/deezerPreview.ts";
 import { createSmartRepeat, type SmartRepeatView } from "./smartRepeat/player.ts";
 import { createPlayTracker } from "./playTracker.ts";
-import { API_BASE_URL } from "./api/core.ts";
+import { resolveApiPath } from "./api/core.ts";
 
 type AudioSnapshot = {
   isLoading: boolean;
@@ -115,7 +115,7 @@ function isOwnStream(src: string) {
   try {
     const url = new URL(src, window.location.href);
     return (
-      url.origin === new URL(API_BASE_URL, window.location.href).origin &&
+      url.origin === new URL(resolveApiPath("/"), window.location.href).origin &&
       !/\/(?:(?:deezer|catalog)\/preview|previews)(?:\/|$)/i.test(url.pathname)
     );
   } catch {

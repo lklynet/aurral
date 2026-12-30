@@ -1,3 +1,4 @@
+import { mediaAddress } from "../../../../lib/tv.ts";
 import { getAppBasePath } from "../basePath.ts";
 import { getBrowserCaches, getBrowserStorage, getServiceWorker } from "../browserCapabilities.ts";
 import { activeServer, GUEST, HOSTED, updateActiveServer } from "../server.ts";
@@ -321,14 +322,21 @@ export function createCoverCache<T extends CoverCacheValue>() {
   return { get, set, fetch };
 }
 
-const getApiBaseUrl = () => import.meta.env.VITE_API_URL || getDefaultApiBaseUrl();
+/** Images and audio load from here. Requests go to API_BASE_URL. */
+const getMediaBaseUrl = () => {
+  const aurralTv = HOSTED ? window.aurralTv : null;
+  if (aurralTv && activeServer) {
+    return `${mediaAddress(activeServer.address, aurralTv.tunnelPort)}/api`;
+  }
+  return import.meta.env.VITE_API_URL || getDefaultApiBaseUrl();
+};
 
 export const resolveApiPath = (path: string) =>
-  joinUrl(getApiBaseUrl(), String(path || "").replace(/^\/api(?=\/)/, ""));
+  joinUrl(getMediaBaseUrl(), String(path || "").replace(/^\/api(?=\/)/, ""));
 
 export const apiPathOf = (url: string) => {
   const [path = ""] = url.split("?");
-  const base = getApiBaseUrl();
+  const base = getMediaBaseUrl();
   return path.startsWith(`${base}/`) ? path.slice(base.length) : null;
 };
 
@@ -343,7 +351,7 @@ export const buildAuthenticatedApiUrl = (path: string, params: Record<string, un
     if (value != null && value !== "") query.set(key, String(value));
   });
   const queryString = query.toString();
-  return `${getApiBaseUrl()}${normalizedPath}${
+  return `${getMediaBaseUrl()}${normalizedPath}${
     queryString ? `${normalizedPath.includes("?") ? "&" : "?"}${queryString}` : ""
   }`;
 };

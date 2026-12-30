@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 import { playbackSubtitle } from "../utils/audioQueue";
 import { useAudioQueue } from "../contexts/audioQueueContext";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
+import { tv } from "../utils/desktop.ts";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { usePlayerFavorite } from "../hooks/useTrackFavorites.ts";
 import ArtworkImage from "./ArtworkImage";
@@ -473,7 +474,7 @@ export default function FullscreenPlayer({
         </>
       )}
       <div className="fullscreen-player__corner fullscreen-player__chrome">
-        <PlayerDevicesButton className="btn btn-ghost btn-icon" />
+        {tv ? null : <PlayerDevicesButton className="btn btn-ghost btn-icon" />}
         <LibraryItemMenu
           label="Full screen player"
           menuLabel="Full screen player settings"
@@ -484,14 +485,16 @@ export default function FullscreenPlayer({
           tooltipPlacement="top"
           items={settings}
         />
-        <TooltipButton
-          label="Exit full screen"
-          tooltipPlacement="top"
-          className="btn btn-ghost btn-icon"
-          onClick={onClose}
-        >
-          <Minimize aria-hidden="true" />
-        </TooltipButton>
+        {tv ? null : (
+          <TooltipButton
+            label="Exit full screen"
+            tooltipPlacement="top"
+            className="btn btn-ghost btn-icon"
+            onClick={onClose}
+          >
+            <Minimize aria-hidden="true" />
+          </TooltipButton>
+        )}
       </div>
       <Stage orbit={orbit} track={track} onLeave={onClose} />
     </div>,

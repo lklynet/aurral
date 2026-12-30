@@ -1,0 +1,54 @@
+/* The remote's position has to show from across the room. */
+[data-tv] {
+  --aurral-ring: var(--aurral-text) !important;
+}
+
+.tv-ready {
+  display: grid;
+  min-height: 100dvh;
+  align-content: center;
+  justify-items: center;
+  gap: 1rem;
+  padding: 3rem;
+  text-align: center;
+}
+
+.tv-ready__logo {
+  width: 4rem;
+}
+
+.tv-ready__help {
+  max-width: 34rem;
+  margin: 0;
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-xl);
+  text-wrap: balance;
+}
+
+.tv-ready__actions {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.tv-ready__account {
+  position: absolute;
+  bottom: 2rem;
+  margin: 0;
+  color: var(--aurral-text-subtle);
+  font-size: var(--aurral-font-base);
+}
+
+[data-tv] .fullscreen-player__title a {
+  pointer-events: none;
+}
+
+/* Focus alone opens these, and a remote can't move away from the player's one button. */
+[data-tv] .aurral-tooltip {
+  display: none;
+}
+
+/* WebView stops the remote on anything with a pointer cursor. */
+[data-tv] label[for] {
+  cursor: default;
+}

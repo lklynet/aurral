@@ -79,7 +79,7 @@ import {
   mediaSessionArtwork,
   mediaSessionPosition,
 } from "../utils/mediaSession";
-import { desktop } from "../utils/desktop.ts";
+import { nativeApp, tv } from "../utils/desktop.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { getAppRoutePath } from "../utils/basePath.ts";
 import { serverScoped } from "../utils/server.ts";
@@ -1138,10 +1138,13 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
 
   const syncDesktopNowPlaying = useCallback(
     (position = engine.getPosition()) => {
-      if (!desktop) return;
+      if (!nativeApp) return;
       const s = stateRef.current;
       const track = trackAt(s, s.currentIndex);
-      desktop.send("nowPlaying:set", buildDesktopNowPlaying(track, engine.getSnapshot(), position));
+      nativeApp.send(
+        "nowPlaying:set",
+        buildDesktopNowPlaying(track, engine.getSnapshot(), position),
+      );
     },
     [engine],
   );
@@ -1335,6 +1338,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   );
 
   const pullRemote = useCallback(async () => {
+    // A TV waits for a queue to be sent to it.
+    if (tv) return;
     if (!owner || hydratedOwner !== owner || restoredOwnerRef.current !== owner || isRunning())
       return;
     const actions = userActionsRef.current;
@@ -1694,7 +1699,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       else handlers[action]();
     };
     window.addEventListener("keydown", handleMediaKey);
-    const stopTrayCommands = desktop?.on("media:command", (command) => {
+    const stopTrayCommands = nativeApp?.on("media:command", (command) => {
       if (command === "toggle") togglePlayPause();
       else if (command === "next") playNext();
       else playPrevious();

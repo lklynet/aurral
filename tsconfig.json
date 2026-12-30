@@ -30,6 +30,7 @@
     "hosted",
     "relay",
     "desktop/src",
+    "tv/scripts",
     "desktop/scripts",
     "*.config.ts"
   ],

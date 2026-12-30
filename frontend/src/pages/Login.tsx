@@ -10,7 +10,7 @@ import { AurralSignInModal } from "../components/aurralAccount/AurralSignInModal
 import { ArrowLeft } from "../components/icons";
 import { DotLoader } from "../components/DotLoader";
 import { rememberShareImport } from "../utils/shareLink.ts";
-import { desktop, onThisComputer } from "../utils/desktop.ts";
+import { desktop, onThisComputer, tv } from "../utils/desktop.ts";
 import {
   activeServer,
   forgetActiveServer,
@@ -26,6 +26,7 @@ import {
   randomBase64Url,
   sha256Base64Url,
 } from "../hosted/connectAuth.ts";
+import { CodeSignIn } from "../tv/CodeSignIn.tsx";
 import { asApiError, setStoredAuth } from "../utils/api/core.ts";
 import { authClient } from "../utils/api/clients/auth.ts";
 import { parseResponse } from "hono/client";
@@ -95,13 +96,20 @@ function isDesktopOidcSignInSupported(bootstrap: ReturnType<typeof useAuth>["boo
   );
 }
 
+/** A TV can't open the server's sign-in page, so it signs in here and has to know which hub to ask. */
+const isTvHubSignInSupported = (bootstrap: ReturnType<typeof useAuth>["bootstrap"]) =>
+  tv !== null && Boolean(bootstrap?.hubSignInEnabled && bootstrap.hubSignInOrigin);
+
 function resolveLoginAuthFlags(bootstrap: ReturnType<typeof useAuth>["bootstrap"]) {
   const desktopOidcEnabled = isDesktopOidcSignInSupported(bootstrap);
   const desktopHubEnabled = isDesktopHubSignInSupported(bootstrap);
   const webBootstrap = HOSTED ? null : bootstrap;
   const oidcEnabled = Boolean(webBootstrap?.oidcEnabled) || desktopOidcEnabled;
   const googleEnabled = Boolean(webBootstrap?.googleLoginEnabled);
-  const hubEnabled = Boolean(webBootstrap?.hubSignInEnabled) || desktopHubEnabled;
+  const hubEnabled =
+    Boolean(webBootstrap?.hubSignInEnabled) ||
+    desktopHubEnabled ||
+    isTvHubSignInSupported(bootstrap);
   const hasSsoOption = oidcEnabled || googleEnabled;
   const passwordSignIn = !(oidcEnabled && bootstrap?.oidcOnly);
   return {
@@ -807,6 +815,7 @@ const Login = () => {
           />
         )}
 
+        {tv ? <CodeSignIn /> : null}
         <LoginHostedFooter />
       </div>
     </main>
