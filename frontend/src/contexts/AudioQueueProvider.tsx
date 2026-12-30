@@ -75,6 +75,7 @@ import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { createAudioEngine, flacFallback } from "../utils/audioEngine";
 import {
   MEDIA_SESSION_SEEK_SECONDS,
+  createSystemMediaControlGuard,
   mediaKeyAction,
   mediaSessionArtwork,
   mediaSessionPosition,
@@ -596,6 +597,7 @@ function shouldShowPlayerBar(
 
 export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const [engine] = useState(createAudioEngine);
+  const [systemMediaGuard] = useState(createSystemMediaControlGuard);
   const playback = useSyncExternalStore(engine.subscribe, engine.getSnapshot, engine.getSnapshot);
   const { user, hasFeature } = useAuth();
   const afterPaint = useAfterPaint();
@@ -1478,6 +1480,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       saveQueue();
       return undefined;
     }
+    systemMediaGuard.reset();
     resumeAtRef.current = null;
     ownsQueueRef.current = true;
     if (remoteOfferRef.current) {
@@ -1487,7 +1490,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     channelRef.current?.postMessage({ type: "playing" });
     const interval = window.setInterval(saveQueue, POSITION_SAVE_MS);
     return () => window.clearInterval(interval);
-  }, [isPlayingOrStarting, saveQueue]);
+  }, [isPlayingOrStarting, saveQueue, systemMediaGuard]);
 
   useEffect(() => {
     const handleHide = () => {
@@ -1667,10 +1670,10 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     const seekBy = (offset: number) => seek(engine.getPosition() + offset);
     const handlers = {
       play: () => {
-        if (!isRunning()) togglePlayPause();
+        if (systemMediaGuard.allowPlay(isRunning())) togglePlayPause();
       },
       pause: () => {
-        if (isRunning()) togglePlayPause();
+        if (systemMediaGuard.allowPause(isRunning())) togglePlayPause();
       },
       nexttrack: playNext,
       previoustrack: playPrevious,
@@ -1687,6 +1690,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       const action = mediaKeyAction(event.key);
       if (!action || event.defaultPrevented || event.repeat) return;
       event.preventDefault();
+      systemMediaGuard.reset();
       if (action === "playpause") togglePlayPause();
       else handlers[action]();
     };
@@ -1720,7 +1724,16 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         } catch {}
       }
     };
-  }, [clearQueue, engine, isActive, playNext, playPrevious, seek, togglePlayPause]);
+  }, [
+    clearQueue,
+    engine,
+    isActive,
+    playNext,
+    playPrevious,
+    seek,
+    systemMediaGuard,
+    togglePlayPause,
+  ]);
 
   const pauseLocal = useCallback(() => {
     const snapshot = engine.getSnapshot();

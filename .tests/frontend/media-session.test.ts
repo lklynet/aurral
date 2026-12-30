@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
 
 import {
+  createSystemMediaControlGuard,
   mediaKeyAction,
   mediaSessionArtwork,
   mediaSessionPosition,
@@ -51,6 +52,33 @@ test("lock-screen position stays inside the track and clears without a usable du
   assert.equal(mediaSessionPosition(0, 5), null);
   assert.equal(mediaSessionPosition(Number.POSITIVE_INFINITY, 5), null);
   assert.equal(mediaSessionPosition(Number.NaN, 5), null);
+});
+
+test("a paused player stays paused through the system pause at sleep and play on wake", () => {
+  const guard = createSystemMediaControlGuard();
+  assert.equal(guard.allowPause(false), false);
+  assert.equal(guard.allowPlay(false), false);
+  assert.equal(guard.allowPlay(false), true);
+});
+
+test("a player that was playing still pauses at sleep and resumes on wake", () => {
+  const guard = createSystemMediaControlGuard();
+  assert.equal(guard.allowPause(true), true);
+  assert.equal(guard.allowPlay(false), true);
+});
+
+test("reset clears a pending system pause", () => {
+  const guard = createSystemMediaControlGuard();
+  assert.equal(guard.allowPause(false), false);
+  guard.reset();
+  assert.equal(guard.allowPlay(false), true);
+});
+
+test("a system play while already running does not toggle playback", () => {
+  const guard = createSystemMediaControlGuard();
+  assert.equal(guard.allowPlay(true), false);
+  assert.equal(guard.allowPause(true), true);
+  assert.equal(guard.allowPlay(false), true);
 });
 
 test("a TV remote's media keys map to the player's Media Session actions", () => {

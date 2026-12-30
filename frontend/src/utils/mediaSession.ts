@@ -52,3 +52,27 @@ export function mediaSessionPosition(duration: number, position: number) {
     playbackRate: 1,
   };
 }
+
+// Safari sends Pause when a Mac sleeps and Play when it wakes, even to a paused
+// player. A Pause that finds the player already paused marks the next Play as
+// that wake, not someone pressing Play.
+export function createSystemMediaControlGuard() {
+  let pausedBySystem = false;
+
+  return {
+    allowPlay(isRunning: boolean) {
+      if (isRunning || pausedBySystem) {
+        pausedBySystem = false;
+        return false;
+      }
+      return true;
+    },
+    allowPause(isRunning: boolean) {
+      pausedBySystem = !isRunning;
+      return isRunning;
+    },
+    reset() {
+      pausedBySystem = false;
+    },
+  };
+}
