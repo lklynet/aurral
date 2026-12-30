@@ -28,6 +28,7 @@ import {
   withOrigin,
   withoutSmartShuffle,
   spreadThrough,
+  skipsQuietly,
 } from "../utils/audioQueue";
 import type {
   ArtworkTarget,
@@ -76,6 +77,7 @@ import {
   preparePreview,
   previewClips,
 } from "../utils/previewPlayback.ts";
+import { readHostedLoungeId } from "../utils/hostedLounge.ts";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { createAudioEngine, flacFallback } from "../utils/audioEngine";
 import {
@@ -713,6 +715,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         duration: (track.durationMs ?? 0) / 1000,
         canTranscode: hasFeature("streamTranscoding"),
         isPreview: track.isPreview,
+        fullSong: isFullSong(track),
         fullPreviewSrc: fullPreviews ? fullPreviewUrl(track) : undefined,
         autoplay,
         startAt,
@@ -731,7 +734,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
           if (missing) {
             resumeAtRef.current = null;
             dispatch({ type: "REMOVE_MISSING", entryId: track.entryId, autoplay });
-            if (isFullSong(track)) return;
+            if (skipsQuietly(track, cur)) return;
             showInfo(
               track.isPreview
                 ? `No preview found for ${track.title}`
@@ -986,7 +989,9 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       const request = ++radioRequestRef.current;
       if (first && playQueue([first], { source })) return true;
       const revision = stateRef.current.queueRevision;
-      const tracks = await fetchRadio(seed, { newSongs: hasFeature("radioNewSongs") });
+      const tracks = await fetchRadio(seed, {
+        newSongs: hasFeature("radioNewSongs") && !readHostedLoungeId(),
+      });
       if (request !== radioRequestRef.current || stateRef.current.queueRevision !== revision) {
         return true;
       }
@@ -1556,7 +1561,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!isPlayingOrStarting || !currentTrack || currentTrack.isPreview) return;
+    if (!isPlayingOrStarting || !currentTrack) return;
+    if (currentTrack.isPreview && !isFullSong(currentTrack)) return;
     const { queue } = state;
     const entryId = currentTrack.entryId;
     const libraryRefill = resolveRefillableLibrarySpec(state, libraryExhaustedRef.current);
@@ -1600,7 +1606,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     if (!radioRefill || !markRefillIfNeeded(entryId, queue)) return;
     const revision = state.queueRevision;
     // Autoplay carries on an album or playlist, so it stays in the Library.
-    const newSongs = Boolean(radioRefill.radio) && hasFeature("radioNewSongs");
+    const newSongs =
+      Boolean(radioRefill.radio) && hasFeature("radioNewSongs") && !readHostedLoungeId();
     fetchRadio(radioRefill.seed, { queue, newSongs })
       .then((tracks) => {
         const latest = stateRef.current;

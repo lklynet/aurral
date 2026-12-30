@@ -691,6 +691,30 @@ test("removing and reordering up next keeps the current track playing", () => {
   ]);
 });
 
+test("radio skips several new songs that can't play, but not without end", () => {
+  let station = queueReducer(initialQueueState, {
+    type: "PLAY_QUEUE",
+    tracks: Array.from({ length: 8 }, (_, index) =>
+      normalizeQueueTrack({
+        id: `n${index}`,
+        title: `Song ${index}`,
+        src: `/api/previews?trackName=${index}`,
+        isPreview: true,
+      }),
+    ),
+  });
+  const playing: boolean[] = [];
+  for (let index = 0; index < 6; index += 1) {
+    station = queueReducer(station, {
+      type: "REMOVE_MISSING",
+      entryId: entryOf(station, `n${index}`),
+      autoplay: true,
+    });
+    playing.push(station.autoplay);
+  }
+  assert.deepEqual(playing, [true, true, true, true, true, false]);
+});
+
 test("a missing track leaves the queue and the next one takes its place", () => {
   const playing = startQueue({ startTrackId: "t4" });
   const skipped = queueReducer(playing, {

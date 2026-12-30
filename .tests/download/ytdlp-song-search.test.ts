@@ -14,6 +14,7 @@ import {
   resetDatabase,
 } from "../helpers/backendTestHarness.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
+import { recordRejectedSource } from "../../backend/services/downloadJobs/rejectedSources.ts";
 
 const [
   state,
@@ -1127,13 +1128,35 @@ test("a found song plays again without a search, until YouTube removes it", asyn
   search.mockClear();
   assert.equal(await played(), "AbaeB0jZAso");
   assert.equal(search.mock.calls.length, 0);
+
+  const audio = vi.spyOn(client, "audio").mockImplementation(async (url) => audioFor(url));
+  const found = vi.spyOn(youtubeSongSearch, "search").mockResolvedValue([songOf("NewaeB0jZAs")]);
+  const downloads = async () => {
+    const results = await ytdlpSource.tracks.search(
+      { ...flowDreams, artistMbid: null, albumMbid: null, ...track },
+      { upgrade: null, denied: new Set(), ephemeral: false },
+    );
+    return results.map(({ id }) => id);
+  };
+  assert.deepEqual(await downloads(), ["AbaeB0jZAso"]);
+  assert.equal(found.mock.calls.length, 0);
+  audio.mockResolvedValue(null);
+  assert.deepEqual(await downloads(), ["NewaeB0jZAs"]);
+
+  recordRejectedSource(track, "ytdlp", "AbaeB0jZAso", { explicit: true });
+  search.mockResolvedValue([songOf("AbaeB0jZAso"), songOf("NewaeB0jZAs")]);
+  assert.equal(await played(), "NewaeB0jZAs");
 });
 
 test("a published video plays without waiting for a search only when it is the song", async () => {
   const youtube = await import("../../backend/services/apiClients/youtube.ts");
   const metadata = await import("../../backend/services/providers/metadataProvider.ts");
-  vi.spyOn(metadata, "getRecordingVideos").mockResolvedValue(["LiveVersion", "RightSong11"]);
-  vi.spyOn(youtube, "prefetchYoutubeSongSearch").mockReturnValue(new Promise(() => {}));
+  const published = vi
+    .spyOn(metadata, "getRecordingVideos")
+    .mockResolvedValue(["LiveVersion", "RightSong11"]);
+  const search = vi
+    .spyOn(youtube, "prefetchYoutubeSongSearch")
+    .mockReturnValue(new Promise(() => {}));
   const client = getDownloadClient("ytdlp");
   vi.spyOn(client, "keepRunning").mockImplementation(() => {});
   const audio = async (url: string) => {
@@ -1144,7 +1167,7 @@ test("a published video plays without waiting for a search only when it is the s
       info: {
         ...found.info,
         track: live ? "I Caught Fire (Live)" : "I Caught Fire",
-        artists: ["The Used"],
+        artists: [found.info.id === "OtherArtist" ? "Other Band" : "The Used"],
         album: live ? "Live" : "In Love and Death",
         duration: live ? 290 : 205,
       },
@@ -1152,14 +1175,34 @@ test("a published video plays without waiting for a search only when it is the s
   };
   vi.spyOn(client, "audio").mockImplementation(audio);
   vi.spyOn(client, "previewAudio").mockImplementation(audio);
-  const found = await resolvePreviewHere({
-    artistName: "The Used",
-    trackName: "I Caught Fire",
-    albumName: "In Love and Death",
-    trackMbid: "0f0b6b0e-6a10-4c8d-9d0c-0d1a3a0b7c12",
-    durationMs: 205_000,
-  });
-  assert.equal(found?.info.id, "RightSong11");
+  const play = async (trackMbid: string) => {
+    const found = await resolvePreviewHere({
+      artistName: "The Used",
+      trackName: "I Caught Fire",
+      albumName: "In Love and Death",
+      trackMbid,
+      durationMs: 205_000,
+    });
+    return found?.info.id;
+  };
+  assert.equal(await play("0f0b6b0e-6a10-4c8d-9d0c-0d1a3a0b7c12"), "RightSong11");
+  published.mockResolvedValue(["OtherArtist", "RightSong11"]);
+  assert.equal(await play("0f0b6b0e-6a10-4c8d-9d0c-0d1a3a0b7c13"), "RightSong11");
+
+  published.mockReturnValue(new Promise(() => {}));
+  search.mockResolvedValue([
+    {
+      id: "SearchFirst",
+      title: "I Caught Fire",
+      artists: ["The Used"],
+      album: "In Love and Death",
+      durationSec: 205,
+      cover: null,
+    },
+  ]);
+  const startedAt = Date.now();
+  assert.equal(await play("0f0b6b0e-6a10-4c8d-9d0c-0d1a3a0b7c14"), "SearchFirst");
+  assert.ok(Date.now() - startedAt < 1000);
 });
 
 test("a preview uses the official video when YouTube Music only has a longer version", async () => {

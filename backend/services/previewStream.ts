@@ -5,6 +5,7 @@ import { getDownloadClient } from "./download/downloadClientSettings.ts";
 import { fetchAudioRange } from "./ytdlpFast.ts";
 import { linkExpiresAt, type DirectAudio } from "./ytdlpProcess.ts";
 import {
+  deniedVideos,
   resolvePreviewHere,
   resolvePreviewUrlHere,
   type FastYtdlpPrepareTrack,
@@ -27,12 +28,17 @@ type Transfer = {
 };
 const pending = new Map<string, Transfer>();
 
+export function clearPreviews() {
+  resolutions.flushAll();
+  blocks.flushAll();
+}
+
 function resolve(
   track: FastYtdlpPrepareTrack,
   purpose: Resolution["purpose"],
   expired?: DirectAudio,
 ) {
-  const key = JSON.stringify(track);
+  const key = JSON.stringify([track, deniedVideos(track)]);
   const cached = expired ? undefined : resolutions.get(key);
   if (cached && (purpose === "hover" || cached.purpose === "preview")) return cached.promise;
   const id = expired?.info.id ?? undefined;
@@ -208,6 +214,7 @@ export async function previewStream(
   request: Request,
   prepare?: "resolve" | "buffer",
 ) {
+  if (request.signal.aborted) return null;
   if (!getDownloadClient("ytdlp").isEnabled() || youtubeLimited()) return null;
   const audio = await resolve(track, prepare === "resolve" ? "hover" : "preview");
   if (

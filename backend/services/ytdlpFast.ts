@@ -227,9 +227,10 @@ async function clearDirectoryFiles(directory: string) {
   }
 }
 
-function untilAborted<Value>(work: Promise<Value>, signal?: AbortSignal) {
+function untilAborted<Value>(start: () => Promise<Value>, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const work = start();
   if (!signal) return work;
-  signal.throwIfAborted();
   const aborted = Promise.withResolvers<never>();
   const abort = () => aborted.reject(signal.reason);
   signal.addEventListener("abort", abort, { once: true });
@@ -245,7 +246,7 @@ async function fetchAudio(
   directory: string,
   options: { signal?: AbortSignal; timeoutMs: number },
 ) {
-  const direct = await untilAborted(getAudio(), options.signal);
+  const direct = await untilAborted(() => getAudio(), options.signal);
   if (!direct) return null;
   try {
     return await downloadRangesToFile(direct, directory, options);
@@ -253,7 +254,7 @@ async function fetchAudio(
     if (options.signal?.aborted) throw error;
     if (!isSessionErrorMessage(asAppError(error)?.message || String(error))) throw error;
     // YouTube refused this link, so ask for a new one.
-    const fresh = await untilAborted(getAudio({ refresh: true }), options.signal);
+    const fresh = await untilAborted(() => getAudio({ refresh: true }), options.signal);
     return fresh && downloadRangesToFile(fresh, directory, options);
   }
 }

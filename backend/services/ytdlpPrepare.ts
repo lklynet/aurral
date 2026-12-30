@@ -4,6 +4,7 @@ import {
   type YoutubeWebVideoResult,
 } from "./apiClients/youtube.ts";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
+import { getRejectedSourcesForTarget } from "./downloadJobs/rejectedSources.ts";
 import { getEnabledDownloadSources } from "./downloadSourceService.ts";
 import { db } from "../config/db-sqlite.ts";
 import { youtubeLimited } from "./apiClients/youtubeLimit.ts";
@@ -154,16 +155,24 @@ async function searchYoutube(
   request: ReturnType<typeof toEvalTrack>,
   query: string,
   purpose: Purpose,
+  denied: ReadonlySet<string>,
 ) {
-  const songs = await prefetchYoutubeSongSearch(query);
-  const song = await pickSong(
-    request,
-    mapYoutubeSongResults(songs ?? [], () => true),
-    purpose,
-  );
+  const allowed = (found: YoutubeSong[]) => found.filter((song) => !denied.has(song.id));
+  const songs = mapYoutubeSongResults((await prefetchYoutubeSongSearch(query)) ?? [], () => true);
+  const song = await pickSong(request, allowed(songs), purpose);
   if (song || purpose === "hover" || youtubeLimited()) return song;
-  return pickSong(request, await fallbackVideos(request, query), purpose, purpose === "prefetch");
+  const videos = allowed(await fallbackVideos(request, query));
+  return pickSong(request, videos, purpose, purpose === "prefetch");
 }
+
+// Whichever finds the song first, as someone is waiting to hear it.
+const firstFound = (lookups: Promise<YoutubeSong | null>[]) =>
+  Promise.any(lookups.map(async (lookup) => (await lookup) ?? Promise.reject(new Error()))).catch(
+    () => null,
+  );
+
+export const deniedVideos = (track: FastYtdlpPrepareTrack) =>
+  getRejectedSourcesForTarget(track).flatMap(([source, id]) => (source === "ytdlp" ? [id] : []));
 
 async function findYoutubeAudio(
   track: FastYtdlpPrepareTrack,
@@ -182,15 +191,20 @@ async function findYoutubeAudio(
     saveYoutubeSong(track, song);
     return audio;
   };
-  const fits = async (song: YoutubeSong) => Boolean(await pickSong(request, [song], purpose));
+  const denied = new Set(deniedVideos(track));
+  const fits = async (song: YoutubeSong) =>
+    !denied.has(song.id) && Boolean(await pickSong(request, [song], purpose));
   const saved = await savedYoutubeSong(track, fits);
-  const ready = saved && (await load(saved));
+  const ready = saved && (await load(saved).catch(() => null));
   if (ready || youtubeLimited()) return ready;
   if (saved) forgetYoutubeSong(track);
-  // Someone is waiting to hear it, so the search that most songs need starts right away.
-  if (purpose === "preview") void prefetchYoutubeSongSearch(query);
-  const found =
-    (await publishedYoutubeSong(track, fits)) ?? (await searchYoutube(request, query, purpose));
+  const searched = () => searchYoutube(request, query, purpose, denied);
+  const stop = new AbortController();
+  const published = publishedYoutubeSong(track, fits, stop.signal);
+  const found = await (purpose === "preview"
+    ? firstFound([published, searched()])
+    : published.then((song) => song ?? searched()));
+  stop.abort();
   return found && load(found);
 }
 

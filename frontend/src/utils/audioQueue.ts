@@ -1,4 +1,4 @@
-import { clipUrl } from "./previewPlayback.ts";
+import { clipUrl, isFullSong } from "./previewPlayback.ts";
 import { REPEAT_MODES, type ConnectRepeatMode } from "../../../lib/playerConnect.ts";
 import { playlistSourceIdentity, type BrowseProvider } from "../../../lib/browsePlaylists.ts";
 import { browsePlaylistPath, playlistPath } from "../navigation/playlistPaths.ts";
@@ -888,6 +888,16 @@ function reduceRemoveEntry(
   return arrange(state, state.queue.filter(keep), playbackEntries(state).filter(keep));
 }
 
+const MISSING_PREVIEWS = 2;
+// Radio skips new songs that can't play, but stops when YouTube plays none at all.
+const MISSING_FULL_SONGS = 6;
+
+const missingLimit = (track: QueueEntry | undefined) =>
+  track && isFullSong(track) ? MISSING_FULL_SONGS : MISSING_PREVIEWS;
+
+export const skipsQuietly = (track: QueueEntry, { missingStreak }: QueueState) =>
+  isFullSong(track) && missingStreak + 1 < MISSING_FULL_SONGS;
+
 function reduceRemoveMissing(
   state: QueueState,
   action: Extract<QueueAction, { type: "REMOVE_MISSING" }>,
@@ -909,7 +919,9 @@ function reduceRemoveMissing(
   return playAt(
     arrange(state, state.queue.filter(keep), playback),
     nextIndex,
-    action.autoplay && (!wraps || state.repeatMode === "all") && missingStreak < 2,
+    action.autoplay &&
+      (!wraps || state.repeatMode === "all") &&
+      missingStreak < missingLimit(current),
     missingStreak,
   );
 }

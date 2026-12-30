@@ -102,7 +102,7 @@ class Downloader:
             self.refuse = True
         if id == "limited":
             raise Exception("HTTP Error 429: Too Many Requests")
-        if id == "slow":
+        if id.startswith("slow"):
             time.sleep(1)
         return {"id": id, "ext": "m4a", "title": "Get Lucky", "track": "Get Lucky",
                 "artists": ["Daft Punk"], "album": "Random Access Memories", "protocol": "https",
@@ -236,6 +236,34 @@ test("a busy yt-dlp gets help, and a limit stops them all", withPython, async ()
   hourAgo.mockRestore();
   assert.ok(await audioOf(binary, "another"));
   onYoutubePaused(() => {});
+});
+
+test("stopping yt-dlp starts no other for the songs still waiting", withPython, async () => {
+  const { binary, read } = await fakeYtdlp("stopping", {
+    url: "https://audio.googlevideo.com/song",
+    size: 1234,
+  });
+  const songs = Array.from({ length: 4 }, (_, index) =>
+    extractAudio(setupOf(binary), `https://youtu.be/${index}?v=slow${index}`, {
+      allowInTest: true,
+    }),
+  );
+  await vi.waitFor(async () => assert.equal((await read()).length, 6));
+  stopYtdlpProcesses();
+  assert.deepEqual(await Promise.all(songs), [null, null, null, null]);
+  await vi.waitFor(
+    async () => assert.equal((await read()).filter((line) => line === "exit").length, 3),
+    { timeout: 5000 },
+  );
+  assert.equal((await read()).filter((line) => line.startsWith("song")).length, 3);
+});
+
+test("a download cancelled before it starts asks for no audio", async () => {
+  const getAudio = vi.fn(() => Promise.reject(new Error("late")));
+  const options = { url: songUrl("one"), directory: tempDir, isSong: true, timeoutMs: 1000 };
+  const signal = AbortSignal.abort(new Error("cancelled"));
+  await assert.rejects(downloadAudioFast({ getAudio, signal, ...options }), /cancelled/);
+  assert.equal(getAudio.mock.calls.length, 0);
 });
 
 test(

@@ -15,7 +15,12 @@ import { buildSourceCandidates, prefilterCandidates } from "./trackMatching/inde
 import type { SearchTrackRequest } from "./trackMatching/trackIdentity.ts";
 import { isRequestedYoutubeAlbum, readYoutubeUpload } from "./trackMatching/youtubeEvidence.ts";
 import { assertYoutubeReady } from "./apiClients/youtubeLimit.ts";
-import { publishedYoutubeSong, savedYoutubeSong, type YoutubeSong } from "./youtubeMatches.ts";
+import {
+  publishedYoutubeSong,
+  savedYoutubeSong,
+  videoAudio,
+  type YoutubeSong,
+} from "./youtubeMatches.ts";
 import {
   looksLikeInputUrl,
   parseYoutubeVideoUrl,
@@ -224,7 +229,11 @@ const couldBeTrack = async (track: ResolvedTrack, results: YtdlpResult[]) =>
 async function knownSong(track: ResolvedTrack, denied: ReadonlySet<string>, ephemeral: boolean) {
   const fits = async (song: YoutubeSong) =>
     !denied.has(song.id) && Boolean(song.cover || !ephemeral) && couldBeTrack(track, [song]);
-  const known = (await savedYoutubeSong(track, fits)) ?? (await publishedYoutubeSong(track, fits));
+  // YouTube may have removed the saved video. The download uses the same link right after.
+  const saved = await savedYoutubeSong(track, fits);
+  const playable = saved && (await videoAudio(saved.url)) ? saved : null;
+  // Published videos come without a cover, which a flow needs.
+  const known = playable ?? (ephemeral ? null : await publishedYoutubeSong(track, fits));
   if (!known) return null;
   const keepCover = ephemeral || (!track.albumMbid && isRequestedYoutubeAlbum(track, known.album));
   return { ...known, cover: keepCover ? known.cover : null };
@@ -258,7 +267,7 @@ async function searchTrack(
     }
   };
 
-  const known = await knownSong(track, denied, ephemeral).catch(() => null);
+  const known = await knownSong(track, denied, ephemeral);
   if (known) return toResults([known]);
 
   // YouTube Music lists the release audio with its artists, album, and length,

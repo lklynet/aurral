@@ -147,6 +147,7 @@ class YtdlpProcess {
   readonly ready: Promise<void>;
   busy = true;
   dead = false;
+  stopping = false;
   idleTimer: ReturnType<typeof setTimeout> | undefined;
   private child: ChildProcessWithoutNullStreams | null = null;
   private stderrTail = "";
@@ -194,10 +195,10 @@ class YtdlpProcess {
         throw new Error("yt-dlp did not load Aurral's plugin");
       }
     } catch (error) {
-      this.kill();
+      if (!this.stopping) this.kill();
       throw error;
     } finally {
-      if (cookies) await fsPromises.rm(cookies, { force: true });
+      if (cookies) await fsPromises.rm(cookies, { force: true }).catch(() => undefined);
     }
   }
 
@@ -243,6 +244,7 @@ class YtdlpProcess {
   // Desktop's Linux build unpacks itself into a temporary folder and removes it only when it
   // exits by itself, which it does once stdin closes.
   stop() {
+    this.stopping = true;
     this.fail(new Error("yt-dlp stopped"));
     const child = this.child;
     if (!child) return;
@@ -255,8 +257,8 @@ class YtdlpProcess {
 
 const processes = new Set<YtdlpProcess>();
 const unsupported = new Map<string, number>();
-const stopping = new WeakSet<YtdlpProcess>();
 const waiters: (() => void)[] = [];
+let stops = 0;
 
 // Tests and Eden bring a stand-in yt-dlp that has no Python to load the plugin.
 const isAllowed = (allowInTest: boolean) =>
@@ -275,9 +277,8 @@ export function canKeepYtdlpRunning(setup: YtdlpSetup, { allowInTest = false } =
 function release(entry: YtdlpProcess) {
   entry.busy = false;
   if (entry.dead) processes.delete(entry);
-  const waiter = waiters.shift();
-  if (waiter) waiter();
-  else if (!entry.dead && processes.size > 1) {
+  waiters.shift()?.();
+  if (!entry.dead && processes.size > 1) {
     entry.idleTimer = setTimeout(() => {
       if (!entry.busy && processes.size > 1) entry.stop();
     }, EXTRA_IDLE_MS);
@@ -290,7 +291,7 @@ function launch(setup: YtdlpSetup, key: string) {
   const entry = new YtdlpProcess(setup, key);
   processes.add(entry);
   entry.ready.catch((error) => {
-    if (stopping.has(entry)) return;
+    if (entry.stopping) return;
     unsupported.set(key, Date.now() + UNSUPPORTED_MS);
     logger.info("ytdlp", "Could not keep yt-dlp running, so each song starts its own", {
       error: asAppError(error)?.message || String(error),
@@ -314,7 +315,9 @@ function waitForRelease(timeoutMs: number) {
 
 // The running process is usually free again before a second one could start.
 async function borrow(setup: YtdlpSetup, key: string) {
+  const startedAt = stops;
   for (let waited = false; ; waited = true) {
+    if (stops !== startedAt || youtubeLimited()) throw new Error("yt-dlp stopped");
     const live = [...processes].filter((entry) => entry.key === key && !entry.dead);
     const free = live.find((entry) => !entry.busy);
     if (free) {
@@ -340,12 +343,10 @@ export function keepYtdlpRunning(setup: YtdlpSetup, { allowInTest = false } = {}
 }
 
 export function stopYtdlpProcesses() {
+  stops++;
   links.clear();
   unsupported.clear();
-  for (const entry of processes) {
-    stopping.add(entry);
-    entry.stop();
-  }
+  for (const entry of processes) entry.stop();
   for (const waiter of waiters.splice(0)) waiter();
 }
 

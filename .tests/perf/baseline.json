@@ -2084,16 +2084,16 @@
   },
   "track preview": {
     "queries": {
-      "cold": 4,
-      "warm": 4
+      "cold": 6,
+      "warm": 6
     },
     "rows": {
       "cold": 2,
       "warm": 2
     },
     "sorts": {
-      "cold": 3,
-      "warm": 3
+      "cold": 5,
+      "warm": 5
     },
     "bytes": 0,
     "scans": [],
@@ -2106,12 +2106,16 @@
   },
   "track download prepare": {
     "queries": {
-      "cold": 6,
+      "cold": 7,
       "warm": 4
     },
     "rows": {
       "cold": 2,
       "warm": 1
+    },
+    "sorts": {
+      "cold": 1,
+      "warm": 0
     },
     "bytes": 11,
     "scans": [],

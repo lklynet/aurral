@@ -118,14 +118,19 @@ export async function radioWithNewSongs({
   if (!canPlayNewSongs()) {
     return { tracks: toQueueTracks(await buildRadio(options)), newSongs: [] };
   }
+  const random = options.random ?? Math.random;
+  const nearSeed = similarSongs(seedRecordings(options.seed.trackIds ?? []), random);
   const fitting = await buildRadio({ ...options, onlyFitting: true });
   const wanted = Math.max(Math.round(limit * NEW_SONG_SHARE), limit - fitting.length);
   let picked: NewSong[] = [];
   // A long station runs out of songs close to where it started, so its own songs lead on.
-  for (const refs of [options.seed.trackIds ?? [], fitting.map(String)]) {
+  for (const nearby of [
+    () => nearSeed,
+    () => similarSongs(seedRecordings(fitting.map(String)), random),
+  ]) {
     if (picked.length >= wanted) break;
-    const songs = await similarSongs(seedRecordings(refs), options.random ?? Math.random);
-    picked = pickNewSongs(withoutUnwanted(songs, options.userId, heard), picked, wanted);
+    const songs = withoutUnwanted(await nearby(), options.userId, heard);
+    picked = pickNewSongs(songs, picked, wanted);
   }
   const room = limit - picked.length;
   const trackIds = fitting.length >= room ? fitting : await buildRadio(options);

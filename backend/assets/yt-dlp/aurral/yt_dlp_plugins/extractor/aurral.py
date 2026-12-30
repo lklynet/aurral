@@ -7,6 +7,7 @@ packaged ones that bring their own Python.
 """
 
 import json
+import os
 import re
 import sys
 import time
@@ -78,7 +79,9 @@ class AurralIE(InfoExtractor):
         # its copy once this is ready.
         ydl.cookiejar  # noqa: B018
         ydl.params['cookiefile'] = None
-        replies, sys.stdout = sys.stdout, sys.stderr
+        # Anything else that prints, even another program yt-dlp starts, goes to stderr.
+        replies = os.fdopen(os.dup(1), 'w', encoding='utf-8')
+        os.dup2(2, 1)
 
         def send(reply):
             replies.write(json.dumps(reply) + '\n')

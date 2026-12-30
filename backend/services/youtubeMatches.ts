@@ -3,6 +3,7 @@ import * as v from "valibot";
 import { UUID_REGEX } from "../../lib/uuid.ts";
 import { db } from "../config/db-sqlite.ts";
 import type { YoutubeMatchesRow } from "../db/rows.ts";
+import { handleYoutubeRateLimit } from "./apiClients/youtubeLimit.ts";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
 import { getRecordingVideos } from "./providers/metadataProvider.ts";
 import { songUrl } from "./ytdlpClient.ts";
@@ -23,6 +24,7 @@ const youtubeSongSchema = v.looseObject({
   cover: v.nullish(v.string()),
   durationSec: v.nullable(v.number()),
   durationMs: v.nullable(v.number()),
+  song: v.optional(v.literal(true)),
 });
 
 export type YoutubeSong = v.InferOutput<typeof youtubeSongSchema>;
@@ -93,7 +95,15 @@ function toSong(id: string, info: YtdlpInfo): YoutubeSong {
   };
   const [artist] = artists;
   return info.track && artist
-    ? { ...shared, url: songUrl(id), title: info.track, channel: artist, artist, artists }
+    ? {
+        ...shared,
+        url: songUrl(id),
+        title: info.track,
+        channel: artist,
+        artist,
+        artists,
+        song: true,
+      }
     : {
         ...shared,
         url: `https://www.youtube.com/watch?v=${id}`,
@@ -124,15 +134,23 @@ async function publishedIds(recordingId: string) {
   }
 }
 
+/** Null when YouTube no longer has the video. */
+export const videoAudio = (url: string) =>
+  getDownloadClient("ytdlp")
+    .audio(url)
+    .catch((error) => {
+      handleYoutubeRateLimit(error);
+      return null;
+    });
+
 // MusicBrainz also links music videos and other cuts, so YouTube's own title, artist and
 // length have to fit the track like those of a search result.
-export async function publishedYoutubeSong(track: MatchTrack, fits: Fits) {
+export async function publishedYoutubeSong(track: MatchTrack, fits: Fits, signal?: AbortSignal) {
   const recordingId = track.trackMbid?.toLowerCase() ?? "";
   if (!UUID_REGEX.test(recordingId)) return null;
   for (const id of (await publishedIds(recordingId)).slice(0, PUBLISHED_TRIES)) {
-    const audio = await getDownloadClient("ytdlp")
-      .audio(songUrl(id))
-      .catch(() => null);
+    if (signal?.aborted) return null;
+    const audio = await videoAudio(songUrl(id));
     if (audio?.info.id !== id) continue;
     const song = toSong(id, audio.info);
     if (await fits(song)) return song;

@@ -513,12 +513,14 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
           duration?: number;
           startAt?: number;
           canTranscode?: boolean;
+          fullSong?: boolean;
         },
     ) {
       const { onEnd, onStart, onLoadError, onPlayBlocked } = options;
       const sources = playbackSources(options);
       const { src } = sources;
-      const onPlayed = options.isPreview && !options.fullPreviewSrc ? undefined : options.onPlayed;
+      const wholeSong = !options.isPreview || options.fullSong || options.fullPreviewSrc;
+      const onPlayed = wholeSong ? options.onPlayed : undefined;
       const autoplay = options.autoplay ?? true;
       const startAt = options.startAt ?? 0;
       const loudness = takeLoudnessFor(src);
