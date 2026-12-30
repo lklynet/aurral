@@ -4,19 +4,28 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import Database from "better-sqlite3";
-import { afterAll, test } from "vite-plus/test";
+import { afterAll, test, vi } from "vite-plus/test";
 import { cleanupIsolatedState, setupIsolatedBackend } from "./helpers/backendTestHarness.ts";
 
-const [state, { db }, { userOps }, { createSession }, backup, { applyStagedRestore }, zip] =
-  await setupIsolatedBackend(
-    "app-backup",
-    () => import("../backend/config/db-sqlite.ts"),
-    () => import("../backend/db/helpers/index.ts"),
-    () => import("../backend/config/session-helpers.ts"),
-    () => import("../backend/services/appBackup.ts"),
-    () => import("../backend/config/stagedRestore.ts"),
-    () => import("../backend/services/zip.ts"),
-  );
+const [
+  state,
+  { db },
+  { userOps },
+  { createSession },
+  backup,
+  { applyStagedRestore },
+  zip,
+  { runLocalBackup },
+] = await setupIsolatedBackend(
+  "app-backup",
+  () => import("../backend/config/db-sqlite.ts"),
+  () => import("../backend/db/helpers/index.ts"),
+  () => import("../backend/config/session-helpers.ts"),
+  () => import("../backend/services/appBackup.ts"),
+  () => import("../backend/config/stagedRestore.ts"),
+  () => import("../backend/services/zip.ts"),
+  () => import("../backend/services/localBackup.ts"),
+);
 
 const artworkDir = path.join(state.dataDir, "custom-artwork");
 const restoreDir = path.join(state.dataDir, "restore");
@@ -167,4 +176,55 @@ test("staged restore preserves a symlinked database and backs up WAL/SHM from it
   assert.equal(await fs.readFile(path.join(previous, "aurral.db"), "utf8"), "old-db");
   assert.equal(await fs.readFile(path.join(previous, "aurral.db-wal"), "utf8"), "old-wal");
   assert.equal(await fs.readFile(path.join(previous, "aurral.db-shm"), "utf8"), "old-shm");
+});
+
+test("a nightly backup can be restored, and only the last three nights stay", async () => {
+  const folder = path.join(state.dataDir, "backups");
+  const night = (day: number, hour = 3) => new Date(2026, 5, day, hour);
+  const run = async (now: Date) => {
+    const before = await fs.readdir(folder).catch((): string[] => []);
+    await runLocalBackup(now);
+    for (const name of await fs.readdir(folder))
+      if (!before.includes(name)) await fs.utimes(path.join(folder, name), now, now);
+    return (await fs.readdir(folder)).sort();
+  };
+
+  assert.deepEqual(await run(night(9, 15)), ["nightly-2026-06-09.zip"]);
+  assert.deepEqual(await run(night(9, 16)), ["nightly-2026-06-09.zip"]);
+  await fs.writeFile(path.join(folder, "aurral-backup-2026-01-01.zip"), "my own copy");
+  for (const day of [11, 12]) await run(night(day));
+  assert.deepEqual(await run(night(13)), [
+    "aurral-backup-2026-01-01.zip",
+    "nightly-2026-06-11.zip",
+    "nightly-2026-06-12.zip",
+    "nightly-2026-06-13.zip",
+  ]);
+  assert.deepEqual(
+    (await fs.readdir(state.dataDir)).filter((name) => name.includes("snapshot")),
+    [],
+  );
+
+  await backup.stageRestore(await upload(path.join(folder, "nightly-2026-06-13.zip")));
+  assert.ok(await exists(path.join(restoreDir, "aurral.db")));
+  await fs.rm(restoreDir, { recursive: true });
+});
+
+test("a nightly backup is skipped when it could fill the disk", async () => {
+  const folder = path.join(state.dataDir, "backups");
+  await fs.rm(folder, { recursive: true, force: true });
+  const stats = await fs.statfs(state.dataDir);
+  const MB = 1024 ** 2;
+  const artwork = path.join(artworkDir, "large.image");
+  await fs.mkdir(artworkDir, { recursive: true });
+  await fs.writeFile(artwork, Buffer.alloc(4 * MB));
+  const database = Number(db.pragma("page_count", { simple: true })) * 4096;
+  const statfs = vi.spyOn(fs, "statfs");
+  for (const free of [0, 1024 * MB + database + MB]) {
+    statfs.mockResolvedValue({ ...stats, bsize: 1, bavail: free });
+    await runLocalBackup();
+    assert.deepEqual(await fs.readdir(folder), []);
+  }
+  statfs.mockRestore();
+  await runLocalBackup();
+  assert.equal((await fs.readdir(folder)).length, 1);
 });
