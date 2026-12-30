@@ -9,11 +9,11 @@ For the full mount setup, follow [Filesystem and mounts](/getting-started/storag
 
 ## Storage locations
 
-| Path           | Contents                                                                                                                                                                          |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/config`      | The database, settings, users, sessions, caches, playlist jobs, and the default yt-dlp staging folder. Mount it with `./config:/config`. Do not share it with other applications. |
-| `/data`        | The shared media root. Mount the same host folder here in Aurral, your download clients, and your playback servers.                                                               |
-| Library folder | Aurral's permanent tracks, temporary flow tracks, and playlist artwork. Set it in **Settings > Library > Library folder > Path**, for example `/data/downloads/aurral`.           |
+| Path           | Contents                                                                                                                                                                                           |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/config`      | The database, settings, users, sessions, caches, playlist jobs, nightly backups, and the default yt-dlp staging folder. Mount it with `./config:/config`. Do not share it with other applications. |
+| `/data`        | The shared media root. Mount the same host folder here in Aurral, your download clients, and your playback servers.                                                                                |
+| Library folder | Aurral's permanent tracks, temporary flow tracks, and playlist artwork. Set it in **Settings > Library > Library folder > Path**, for example `/data/downloads/aurral`.                            |
 
 yt-dlp writes downloads to `/config/_staging` first. To use another disk, mount it and select it in **Settings > Downloads > yt-dlp > Staging path**. Keep this folder outside every media server library, so that servers do not scan unfinished files.
 
@@ -23,7 +23,9 @@ Admins can download a backup in **Settings > System > Backup**. It holds setting
 
 To restore, choose **From a file** in the same place. Aurral replaces all of its data with the backup and restarts, and everyone signs in again. The data it replaced stays in `/config/before-restore-<date>`. Aurral comes back on its own when the container has a restart policy such as `restart: unless-stopped`. Otherwise, start it again to finish the restore.
 
-With [Aurral Connect](/using/connect/#nightly-backups), Aurral can also back itself up every night.
+Aurral also saves the same backup every night to `/config/backups` and keeps the last three. They sit on the same disk as Aurral, so point your own backup tool at that folder. If a new one could fill the disk, Aurral skips it and says so in the logs.
+
+With [Aurral Connect](/using/connect/#nightly-backups), Aurral can also keep nightly backups off your server.
 
 A restore keeps the folder paths from the backup. On a new host, mount your media at the same paths, or update them in Settings.
 

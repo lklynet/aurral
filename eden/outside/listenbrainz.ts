@@ -85,17 +85,6 @@ function respondUserEndpoint(
       }));
     return { payload: { count: rows.length, user_id: user, listens: rows } };
   }
-  if (part === "similar-users") return { payload: [{ user_name: "juniper", similarity: 0.81 }] };
-  if (part === "recordings") {
-    const recordings = music.hits.slice(0, 50).map((track) => ({
-      track_name: track.title,
-      recording_mbid: track.id,
-      artist_name: track.artist.name,
-      artist_mbids: [track.artist.id],
-      release_name: track.album.title,
-    }));
-    return { payload: { recordings, user_id: user, count: recordings.length } };
-  }
   if (part === "artists") {
     const artists = pageOf(music.popular, url, "count", "offset").map((artist, index) => ({
       artist_mbid: artist.id,

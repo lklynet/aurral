@@ -18,6 +18,8 @@ const RESTORE_DIR = path.join(DATA_DIR, STAGED_RESTORE_DIR);
 const ARTWORK_ENTRY = /^custom-artwork\/(\w[\w.-]*)$/;
 const NOT_A_BACKUP = "This file is not an Aurral backup.";
 
+const HOUR = 60 * 60 * 1000;
+
 let busy = false;
 
 function claim() {
@@ -25,12 +27,12 @@ function claim() {
   busy = true;
 }
 
-// Downloads run in the server and Connect backups in a worker, so each needs its own snapshot.
-export async function createBackup(kind: "download" | "connect" = "download") {
+// Downloads run in the server and nightly backups in a worker, so each needs its own snapshot.
+export async function createBackup(kind: "download" | "nightly" = "download") {
   claim();
   const snapshotPath = path.join(
     DATA_DIR,
-    kind === "connect" ? ".connect-backup-snapshot.db" : ".backup-snapshot.db",
+    kind === "nightly" ? ".nightly-backup-snapshot.db" : ".backup-snapshot.db",
   );
   const release = async () => {
     await fs.rm(snapshotPath, { force: true });
@@ -65,6 +67,13 @@ export async function createBackup(kind: "download" | "connect" = "download") {
     await release();
     throw error;
   }
+}
+
+export function isBackupDue(since: number, now = new Date()) {
+  const age = now.getTime() - since;
+  const night = now.getHours() >= 2 && now.getHours() < 6;
+  // A computer that sleeps at night still gets a backup once it's awake.
+  return age > 30 * HOUR || (night && age > 12 * HOUR);
 }
 
 function checkDatabase(file: string) {

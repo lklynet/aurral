@@ -4,7 +4,7 @@ import { createZstdCompress, createZstdDecompress } from "node:zlib";
 import * as v from "valibot";
 import { asAppError } from "../../../lib/errors.ts";
 import { dbOps } from "../../db/helpers/index.ts";
-import { createBackup, stageRestore } from "../appBackup.ts";
+import { createBackup, isBackupDue, stageRestore } from "../appBackup.ts";
 import { authorized, hubLinksEnabled, linkedLink, refusalOf } from "../hubLink.ts";
 import { enqueueSystemTask } from "../jobs/systemTasks.ts";
 import { logger } from "../logger.ts";
@@ -121,7 +121,7 @@ async function upload(userId: number, stillWanted: () => boolean) {
     authorized(link, "POST", { instanceId, secret }),
   );
 
-  const { plan, release } = await createBackup("connect");
+  const { plan, release } = await createBackup("nightly");
   const compressed = createZstdCompress();
   const zipping = pipeline(zipStream(plan), compressed);
   // Awaited below. A failure also ends the loop that reads the compressed stream.
@@ -155,13 +155,6 @@ async function upload(userId: number, stillWanted: () => boolean) {
     await zipping.catch(() => {});
     await release();
   }
-}
-
-export function isBackupDue(since: number, now = new Date()) {
-  const age = now.getTime() - since;
-  const night = now.getHours() >= 2 && now.getHours() < 6;
-  // A computer that sleeps at night still gets a backup once it's awake.
-  return age > 30 * HOUR || (night && age > 12 * HOUR);
 }
 
 const RETRY_NOTE = "Aurral tries again every hour.";

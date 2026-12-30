@@ -6,15 +6,13 @@ import { setupIsolatedBackend, cleanupIsolatedState } from "../helpers/backendTe
 
 const [
   state,
-  { db },
   { userOps },
   { updateListenHistory },
-  { musicNeighbor, playableTracks, weeklyCards, listenBrainzMix },
+  { playableTracks, weeklyCards, listenBrainzMix },
   { addDiscoveryFeedback },
   { requireImportList },
 ] = await setupIsolatedBackend(
   "listenbrainz-discovery",
-  () => import("../../backend/config/db-sqlite.ts"),
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/services/listeningHistory.ts"),
   () => import("../../backend/services/discovery/listenBrainz.ts"),
@@ -23,95 +21,6 @@ const [
 );
 afterAll(() => cleanupIsolatedState(state));
 const ok = (data: unknown) => ({ data, status: 200, statusText: "OK", headers: {} });
-test("neighbors use public data, skip played songs and respect the listener’s blocklist", async () => {
-  const user = userOps.createUser("neighbors", "hash");
-  assert.ok(user);
-  const get = vi.spyOn(http, "get").mockImplementation(async (url, options) => {
-    assert.equal(options?.headers?.Authorization, undefined);
-    if (url.endsWith("/similar-users"))
-      return ok({ payload: [{ user_name: "juniper", similarity: 0.7 }] });
-    if (url.endsWith("/artists"))
-      return ok({ payload: { artists: [{ artist_name: "Slowdive" }] } });
-    assert.ok(url.endsWith("/juniper/recordings"));
-    return ok({
-      payload: {
-        recordings: [
-          {
-            artist_name: "Slowdive",
-            track_name: "Spanish Air",
-            artist_mbids: [null, "a3cb23fc-acd3-4ce0-8f36-1e5aa6a18432"],
-            caa_id: 44218204547,
-            caa_release_mbid: "5c1f1a40-29a4-4b3d-9c3e-0e1f2a3b4c5d",
-          },
-          { artist_name: "Slowdive", track_name: "Alison" },
-          { artist_name: "Hidden", track_name: "Invisible" },
-        ],
-      },
-    });
-  });
-  assert.equal(await musicNeighbor(user.id), null);
-  assert.deepEqual(await weeklyCards(user.id), []);
-  assert.equal(get.mock.calls.length, 0);
-  updateListenHistory(user.id, { listenbrainz: "my-profile" });
-  addDiscoveryFeedback(user.id, { action: "block_artist", artistName: "Hidden" });
-  const play = db.prepare<[number, string]>(
-    "INSERT INTO play_events (user_id,track_id,artist,title,played_at,source,created_at) VALUES (?,'x','Slowdive',?,1,'test',1)",
-  );
-  play.run(user.id, "alison");
-  const neighbor = await musicNeighbor(user.id);
-  assert.equal(neighbor?.username, "juniper");
-  assert.deepEqual(neighbor.sharedArtists, ["Slowdive"]);
-  assert.deepEqual(
-    neighbor.tracks.map((t) => t.trackName),
-    ["Spanish Air"],
-  );
-  assert.equal(neighbor.tracks[0]?.artistMbid, "a3cb23fc-acd3-4ce0-8f36-1e5aa6a18432");
-  assert.equal(
-    neighbor.tracks[0]?.artworkUrl,
-    "https://coverartarchive.org/release/5c1f1a40-29a4-4b3d-9c3e-0e1f2a3b4c5d/44218204547-500.jpg",
-  );
-  play.run(user.id, "Spanish Air");
-  assert.equal(await musicNeighbor(user.id), null);
-  assert.equal(get.mock.calls.length, 3);
-  get.mockRestore();
-});
-
-test("neighbors skip 204 candidates and fall back to all_time artists for shared taste", async () => {
-  const user = userOps.createUser("neighbors-fallback", "hash");
-  assert.ok(user);
-  const noContent = () => ({ data: null, status: 204, statusText: "No Content", headers: {} });
-  const get = vi.spyOn(http, "get").mockImplementation(async (url, options) => {
-    if (url.endsWith("/similar-users")) {
-      return ok({
-        payload: [
-          { user_name: "quiet-a", similarity: 0.9 },
-          { user_name: "active-b", similarity: 0.8 },
-        ],
-      });
-    }
-    if (url.endsWith("/artists")) {
-      if (options?.query?.range === "month") return noContent();
-      return ok({ payload: { artists: [{ artist_name: "Boards of Canada" }] } });
-    }
-    if (url.endsWith("/quiet-a/recordings")) return noContent();
-    return ok({
-      payload: {
-        recordings: [{ artist_name: "Boards of Canada", track_name: "Roygbiv" }],
-      },
-    });
-  });
-  updateListenHistory(user.id, { listenbrainz: "fallback-profile" });
-  const neighbor = await musicNeighbor(user.id);
-  assert.equal(neighbor?.username, "active-b");
-  assert.deepEqual(neighbor.sharedArtists, ["Boards of Canada"]);
-  assert.deepEqual(
-    neighbor.tracks.map((t) => t.trackName),
-    ["Roygbiv"],
-  );
-  assert.equal(neighbor.tracks[0]?.artworkUrl, null);
-  get.mockRestore();
-});
-
 test("weekly mixes use the latest public edition and never switch the saved source to a different profile", async () => {
   const user = userOps.createUser("mixes", "hash");
   assert.ok(user);
@@ -156,6 +65,8 @@ test("weekly mixes use the latest public edition and never switch the saved sour
       },
     });
   });
+  assert.deepEqual(await weeklyCards(user.id), []);
+  assert.equal(get.mock.calls.length, 0);
   updateListenHistory(user.id, { listenbrainz: "river" });
   const [card] = await weeklyCards(user.id);
   assert.ok(card);

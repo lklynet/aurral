@@ -1,7 +1,12 @@
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 
-import { activitySearch, activityView } from "../../frontend/src/navigation/activityNavConfig.ts";
+import {
+  activitySearch,
+  activityView,
+  reviewPath,
+  reviewTrack,
+} from "../../frontend/src/navigation/activityNavConfig.ts";
 import {
   buildActivityPage,
   getActivityStatus,
@@ -23,6 +28,17 @@ test("old Activity links open the corresponding page without dropping the underl
     activitySearch(activitySearch("?page=3&tab=albums", "overview"), null),
     "page=3&tab=albums",
   );
+});
+
+test("a review link carries the song it opens", () => {
+  const song = "Q&A? 100% / Ænima";
+  const { pathname, search } = new URL(reviewPath(song), "http://aurral.test");
+  const view = activityView(pathname, search);
+  assert.equal(view, "review");
+  assert.equal(reviewTrack(view, search), song);
+  assert.equal(reviewTrack("review", "?track=Song%20Name"), "Song Name");
+  assert.equal(reviewTrack("queue", search), "");
+  assert.equal(reviewPath(null), "/activity/review");
 });
 
 test("blocked items with inQueue appear in the combined queue", () => {

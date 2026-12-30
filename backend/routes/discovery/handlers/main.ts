@@ -109,6 +109,7 @@ export default new Hono<AppEnv>()
         discover: {
           ...body,
           recommendations,
+          recentPicks: body.recentPicks.map(toDiscoveryArtist),
           globalTop,
         },
         status,
@@ -137,6 +138,7 @@ export default new Hono<AppEnv>()
       {
         ...body,
         recommendations: body.recommendations.map(toDiscoveryArtist),
+        recentPicks: body.recentPicks.map(toDiscoveryArtist),
         globalTop: body.globalTop.map(toDiscoveryArtist),
       },
       200,

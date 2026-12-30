@@ -140,7 +140,7 @@ async function tryGuest(page: Page, url: string) {
     });
   });
   await page.goto(url);
-  await page.getByRole("heading", { name: "Recommended artists", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Artists we think you’ll love", exact: true }).waitFor();
   await blockedStorage.dispose();
   await page.goto(url + "album/b1392450-e666-3926-a536-22c65f834433");
   await button("Preview OK Computer").click();

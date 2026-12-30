@@ -416,9 +416,12 @@ const SYSTEM_TASKS = {
   "connect-backup": {
     queue: "system",
     label: "Nightly backup",
-    description: "Saves an encrypted backup with Aurral Connect every night.",
+    description:
+      "Saves a backup in the config folder, and with Aurral Connect if you turn that on.",
     schedule: { everyMs: HOUR },
     async run() {
+      const { runLocalBackup } = await import("../localBackup.ts");
+      await runLocalBackup();
       const { runConnectBackup } = await import("../connect/connectBackup.ts");
       await runConnectBackup();
     },
