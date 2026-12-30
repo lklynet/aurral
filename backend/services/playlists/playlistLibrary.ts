@@ -56,11 +56,11 @@ const songPathsStmt = db.prepare<[string], { path: string }>(`
   WHERE track.identity_key = ?
 `);
 
-const playlistUsesFileStmt = db.prepare<[string, string], { 1: number }>(`
+const playlistUsesFileStmt = db.prepare<[string], { 1: number }>(`
   SELECT 1
   FROM library_media_files AS media
   JOIN playlist_tracks AS pt ON pt.library_track_id = media.track_id
-  WHERE media.path = ? AND pt.playlist_id != ?
+  WHERE media.path = ?
   LIMIT 1
 `);
 
@@ -185,8 +185,7 @@ function videoLibraryCopies(track: PlaylistTrack) {
       copy.trackName.toLowerCase() === credit.trackName.toLowerCase() &&
       lengthGap <= MATCH_POLICY.selectedDurationGapMs,
   );
-  const first = matches[0];
-  if (!first || matches.some(({ trackId }) => trackId !== first.trackId)) return [];
+  if (!matches.length) return [];
   const channelCopies = findLibraryCopies({ ...track, trackName: credit.trackName });
   return channelCopies.length ? [] : matches;
 }
@@ -196,7 +195,8 @@ export function playlistLibraryCopies(track: PlaylistTrack, purpose: "link" | "b
   if (copies.length) return copies;
   const matches = videoLibraryCopies(track);
   // A playlist stores the track and album, so playback could choose a different file.
-  return purpose === "link" ? matches.filter(({ fileCount }) => fileCount === 1) : matches;
+  if (purpose === "link" && (matches.length !== 1 || matches[0]?.fileCount !== 1)) return [];
+  return matches;
 }
 
 async function findLibraryTrackMatch(track: PlaylistTrack, readOnlyFolders: readonly string[]) {
@@ -491,7 +491,7 @@ function wantedElsewhere(job: DownloadJob, playlistId: string) {
   if (job.startedByPlaylist !== playlistId) return true;
   return (
     flowPlaylistConfig.getStaticPlaylistIdsUsingJobs([job.id]).length > 0 ||
-    Boolean(job.finalPath && playlistUsesFileStmt.get(job.finalPath, playlistId)) ||
+    Boolean(job.finalPath && playlistUsesFileStmt.get(job.finalPath)) ||
     Boolean(job.finalPath && starredFileStmt.get(job.finalPath))
   );
 }

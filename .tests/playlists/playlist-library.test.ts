@@ -1149,6 +1149,36 @@ test("releasing one copy of a doubled track keeps the download the other copy us
   assert.equal(downloadTracker.getJob(jobId)?.status, "pending");
 });
 
+test("sync keeps a downloaded song when a new video links to its file in the same playlist", async () => {
+  const song = {
+    artistName: "Mira Dawn",
+    trackName: "Night Sky",
+    albumName: "Moon",
+    sourceVideoId: "video000001",
+  };
+  const { playlist, jobFor } = await createPlaylist([song], {
+    importSource: { ...synced, provider: "youtube-music-playlist", externalId: "PLabcdefghij_456" },
+  });
+  const file = await finishDownload(jobFor(song));
+  db.prepare("UPDATE library_media_files SET duration_ms = ? WHERE path = ?").run(200_000, file);
+  const video = {
+    artistName: "Radio Garden",
+    trackName: "Mira Dawn - Night Sky",
+    sourceVideoId: "video000002",
+    sourceIsVideo: true,
+    durationMs: 200_000,
+  };
+  await operations.processPlaylistOperation({
+    kind: "static-playlist-update",
+    playlistId: playlist.id,
+    tracks: [video],
+    hasTracksUpdate: true,
+    mergeImportSource: true,
+  });
+  await assertStillInLibrary(file);
+  assert.equal(jobFor(video).finalPath, file);
+});
+
 for (const legacy of [false, true]) {
   test(`blocking a video performer hides the entry without deleting its file ${legacy ? "before video IDs were stored" : "on sync"}`, async () => {
     const owner = requireFixture(
@@ -1464,38 +1494,42 @@ test("a YouTube video can match a Library recording without changing its source 
   assert.equal(downloadTracker.getPlaylistSummaries("library").length, 0);
 });
 
-test("a video credit cannot pick between two files sharing one album track", async () => {
-  const song = {
-    artistName: "Artist One",
-    trackName: "Moonlight",
-    albumName: "Moon",
-    tags: recordingTag(studioId),
-  };
-  const file = await writeAudio(song);
-  const longer = path.join(path.dirname(file), "001.flac");
-  await fs.copyFile(file, longer);
-  await scan();
-  const duration = db.prepare("UPDATE library_media_files SET duration_ms = ? WHERE path = ?");
-  duration.run(200_000, file);
-  duration.run(350_000, longer);
-  const video = {
-    artistName: "Radio Garden",
-    trackName: "Artist One - Moonlight",
-    albumName: null,
-    sourceVideoId: "video000001",
-    sourceIsVideo: true,
-    durationMs: 200_000,
-  };
-  const { playlist } = await createPlaylist([video], { downloadMissing: false });
-  assert.ok(playlist.tracks[0]?.canonicalJobId);
-  assert.equal(playlist.tracks[0]?.libraryTrackId, undefined);
-  const owner = requireFixture(
-    userOps.createUser("owner", "hash", "user", { accessPlaylists: true, addAlbum: true }),
-  );
-  addDiscoveryFeedback(owner.id, { action: "block_artist", artistName: song.artistName });
-  const blocked = await createPlaylist([video], { ownerUserId: owner.id });
-  assert.equal(blocked.playlist.tracks.length, 0);
-});
+for (const sameAlbum of [true, false]) {
+  test(`a video credit cannot pick between files on ${sameAlbum ? "one album" : "different albums"}`, async () => {
+    const song = {
+      artistName: "Artist One",
+      trackName: "Moonlight",
+      albumName: "Moon",
+      tags: sameAlbum ? recordingTag(studioId) : {},
+    };
+    const file = await writeAudio(song);
+    const other = sameAlbum
+      ? path.join(path.dirname(file), "001.flac")
+      : await writeAudio({ ...song, albumName: "Night Sessions" });
+    if (sameAlbum) await fs.copyFile(file, other);
+    await scan();
+    const duration = db.prepare("UPDATE library_media_files SET duration_ms = ? WHERE path = ?");
+    duration.run(200_000, file);
+    duration.run(sameAlbum ? 350_000 : 200_000, other);
+    const video = {
+      artistName: "Radio Garden",
+      trackName: "Artist One - Moonlight",
+      albumName: null,
+      sourceVideoId: "video000001",
+      sourceIsVideo: true,
+      durationMs: 200_000,
+    };
+    const { playlist } = await createPlaylist([video], { downloadMissing: false });
+    assert.ok(playlist.tracks[0]?.canonicalJobId);
+    assert.equal(playlist.tracks[0]?.libraryTrackId, undefined);
+    const owner = requireFixture(
+      userOps.createUser("owner", "hash", "user", { accessPlaylists: true, addAlbum: true }),
+    );
+    addDiscoveryFeedback(owner.id, { action: "block_artist", artistName: song.artistName });
+    const blocked = await createPlaylist([video], { ownerUserId: owner.id });
+    assert.equal(blocked.playlist.tracks.length, 0);
+  });
+}
 
 test("video titles alone cannot displace a song credit or identify another recording", async () => {
   const file = await addLibraryFile({

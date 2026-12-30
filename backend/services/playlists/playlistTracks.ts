@@ -70,6 +70,16 @@ const normalizeAddedDates = (track: PlaylistTrackInput) => {
   return { ...(addedAt && { addedAt }), ...(sourceAddedAt && { sourceAddedAt }) };
 };
 
+const normalizeVideoFields = (track: PlaylistTrackInput) => {
+  const sourceVideoId = normalizedSourceVideoId(track.sourceVideoId);
+  return {
+    ...(sourceVideoId && {
+      sourceVideoId,
+      ...(track.sourceIsVideo === true && { sourceIsVideo: true }),
+    }),
+  };
+};
+
 const normalizeOptionalTrackExtras = (track: PlaylistTrackInput) => {
   const releaseMbid = firstText(track.releaseMbid);
   const trackNumber = positiveInteger(track.trackNumber);
@@ -79,7 +89,6 @@ const normalizeOptionalTrackExtras = (track: PlaylistTrackInput) => {
   const libraryAlbumId = positiveInteger(track.libraryAlbumId);
   const membershipId = String(track.membershipId || "").trim();
   const addedByUserId = positiveInteger(track.addedByUserId);
-  const sourceVideoId = normalizedSourceVideoId(track.sourceVideoId);
   return {
     ...(UUID_REGEX.test(releaseMbid) && { releaseMbid }),
     ...(trackNumber && { trackNumber }),
@@ -89,10 +98,7 @@ const normalizeOptionalTrackExtras = (track: PlaylistTrackInput) => {
     ...(libraryAlbumId && { libraryAlbumId }),
     ...(membershipId && { membershipId }),
     ...(addedByUserId && { addedByUserId }),
-    ...(sourceVideoId && {
-      sourceVideoId,
-      ...(track.sourceIsVideo === true && { sourceIsVideo: true }),
-    }),
+    ...normalizeVideoFields(track),
     ...normalizeAddedDates(track),
   };
 };
