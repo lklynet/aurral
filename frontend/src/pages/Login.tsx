@@ -16,6 +16,7 @@ import {
   forgetActiveServer,
   HOSTED,
   hostOf,
+  thisDevice,
   updateActiveServer,
 } from "../utils/server.ts";
 import {
@@ -152,8 +153,8 @@ function LoginBrowserWaitingCard({
 }) {
   const subtitle =
     provider === "oidc"
-      ? "Finish signing in with SSO in your browser. It will return to a local 127.0.0.1 address on this computer, then bring you back here."
-      : "Sign in with your Aurral account in your browser. It will return to a local 127.0.0.1 address on this computer, then bring you back here.";
+      ? `Finish signing in with SSO in your browser. It will return to a local 127.0.0.1 address on this ${thisDevice}, then bring you back here.`
+      : `Sign in with your Aurral account in your browser. It will return to a local 127.0.0.1 address on this ${thisDevice}, then bring you back here.`;
   return (
     <main className="login-page">
       <div className="login-card">

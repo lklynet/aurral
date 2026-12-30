@@ -56,6 +56,7 @@ function desktopPlatformName(platform: string): string | null {
   if (platform === "darwin") return "Mac";
   if (platform === "win32") return "Windows";
   if (platform === "linux") return "Linux";
+  if (platform === "android") return "Android";
   return null;
 }
 
@@ -86,7 +87,7 @@ export function detectDeviceIdentity(
     const platformName = desktopPlatformName(desktopPlatform);
     return {
       name: platformName ? `Aurral on ${platformName}` : "Aurral Desktop",
-      kind: "desktop",
+      kind: desktopPlatform === "android" ? "mobile" : "desktop",
       canSetVolume: true,
     };
   }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
 import type { UpdateState } from "../../lib/desktop.ts";
-import { normalizeDesktopUpdateReleaseNotes } from "../../desktop/src/releaseNotes.ts";
+import { normalizeDesktopUpdateReleaseNotes } from "../../lib/desktopReleaseNotes.ts";
 import { createUpdates, type Updater } from "../../desktop/src/updates.ts";
 import { formatDiscordReleaseNotes } from "../../scripts/announce-release.ts";
 import {

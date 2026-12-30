@@ -1,12 +1,13 @@
 import { API_VERSION } from "../../../lib/apiContract.ts";
-import { DESKTOP_API_FEATURE } from "../../../lib/desktop.ts";
 import { clearAllBootPrefetch } from "../utils/bootPrefetch.ts";
 import { desktop, onThisComputer, whenLocalServerSettles } from "../utils/desktop.ts";
 import {
+  INSTALLED_APP_FEATURE,
   activeServer,
   forgetActiveServer,
   hostOf,
   normalizeAddress,
+  onPhone,
   reloadWhenServerChanges,
   setActiveServerAddress,
 } from "../utils/server.ts";
@@ -15,6 +16,8 @@ import { checkServer } from "./checkServer.ts";
 import { connectAddressFromHash } from "./connectAuth.ts";
 import { resolveServerConnection } from "./lanPreference.ts";
 import type { HostedScreen } from "./screens.tsx";
+
+const titleBar = onPhone ? null : desktop?.platform;
 
 const show = (screen: HostedScreen) =>
   import("./screens.tsx").then(({ mountScreen }) => mountScreen(screen));
@@ -86,7 +89,7 @@ const unsupportedScreenFor = (
   address: string,
   server: { features: string[]; apiVersion: number; version: string },
 ): HostedScreen | null => {
-  if (desktop && !server.features.includes(DESKTOP_API_FEATURE)) {
+  if (desktop && !server.features.includes(INSTALLED_APP_FEATURE)) {
     return { kind: "unsupported", address, version: server.version, reason: "server_too_old" };
   }
   if (server.apiVersion !== API_VERSION) {
@@ -134,7 +137,7 @@ const mountMain = (loader = () => import("../main.tsx")) =>
   loader().then(({ mountApp }) => mountApp());
 
 const start = async () => {
-  if (desktop) document.documentElement.dataset.desktop = desktop.platform;
+  if (titleBar) document.documentElement.dataset.desktop = titleBar;
   const initialScreen = initialHostedScreen();
   if (initialScreen) {
     clearAllBootPrefetch();

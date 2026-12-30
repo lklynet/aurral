@@ -798,6 +798,7 @@ test("relay answers known CORS preflights at the edge, negotiates tunnel v2 fram
     for (const [origin, path, expectedOrigin] of [
       ["https://music.aurral.org", "/api/discover", "https://music.aurral.org"],
       ["aurral://app", "/api/library/home", "aurral://app"],
+      ["http://aurral.localhost", "/api/library/home", "http://aurral.localhost"],
       ["https://client.example", "/rest/ping.view", "*"],
     ] as const) {
       r2cTypes.length = 0;

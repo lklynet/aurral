@@ -15,7 +15,7 @@ import { connectAccountQueryOptions, connectStatusQueryOptions } from "../../../
 import { connectClient } from "../../../utils/api/clients/connect.ts";
 import { readApiError } from "../../../utils/api/errors.ts";
 import { onThisComputer } from "../../../utils/desktop.ts";
-import { HOSTED } from "../../../utils/server.ts";
+import { HOSTED, thisDevice } from "../../../utils/server.ts";
 import { AddressRow } from "../components/AddressRow";
 import { useMyIdentities } from "../components/ConnectedAccountsSection";
 import { HubLinkStartRow } from "../components/HubLinkGroup";
@@ -178,7 +178,7 @@ function SetupConnectFields({
   if (!showFields) {
     return (
       <SettingsRow
-        label={name.trim() || "This computer"}
+        label={name.trim() || `This ${thisDevice}`}
         help={`https://${normalizedSlug}.${connectDomain}`}
       >
         <button type="button" className="btn btn-secondary btn-sm" onClick={onCustomize}>
@@ -344,7 +344,7 @@ function SetupConnect({
   const { openConnectCheckout, openManageAccount } = useAurralAccount();
   const { showSuccess } = useToast();
   const [name, setName] = useState(
-    () => status.name || (onThisComputer ? "This computer" : "Home Server"),
+    () => status.name || (onThisComputer ? `This ${thisDevice}` : "Home Server"),
   );
   const [slug, setSlug] = useState(() => status.slug || handle.replace(/_/g, "-"));
   const [slugEdited, setSlugEdited] = useState(false);

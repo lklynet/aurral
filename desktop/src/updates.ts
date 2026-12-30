@@ -5,7 +5,7 @@ import { normalizeReleaseVersion, parseNightlyVersion } from "../../lib/release-
 import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
-} from "./releaseNotes.ts";
+} from "../../lib/desktopReleaseNotes.ts";
 
 const CHECK_EVERY_MS = 60 * 60_000;
 

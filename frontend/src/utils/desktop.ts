@@ -3,7 +3,7 @@ import {
   type AurralDesktop,
   type LocalServerState,
 } from "../../../lib/desktop.ts";
-import { HOSTED, activeServer, saveServer } from "./server.ts";
+import { HOSTED, activeServer, saveServer, thisDevice } from "./server.ts";
 
 declare global {
   interface Window {
@@ -45,7 +45,7 @@ export const localServerFetch = async (input: RequestInfo | URL, init?: RequestI
     headers: Object.fromEntries(request.headers),
     body: method === "POST" ? await request.text() : null,
   });
-  if (!response) throw new TypeError("Couldn't reach Aurral on this computer");
+  if (!response) throw new TypeError(`Couldn't reach Aurral on this ${thisDevice}`);
   return new Response(response.body, {
     status: response.status,
     headers: { "content-type": response.contentType },

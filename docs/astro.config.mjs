@@ -161,6 +161,7 @@ export default defineConfig({
             { slug: "using/music-aurral-org" },
             { slug: "using/connect" },
             { slug: "using/desktop" },
+            { slug: "using/android" },
           ],
         },
         {

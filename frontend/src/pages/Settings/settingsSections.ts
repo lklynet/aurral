@@ -1,3 +1,4 @@
+import { onPhone } from "../../utils/server.ts";
 import type { HistoryServerProvider } from "../../utils/api/endpoints/listeningHistory";
 import {
   Activity,
@@ -10,6 +11,7 @@ import {
   Library,
   Monitor,
   Puzzle,
+  Smartphone,
   User,
   Users,
 } from "../../components/icons";
@@ -19,7 +21,13 @@ const SETTINGS_SECTIONS = [
   { id: "listening", label: "Listening", icon: Headphones, group: "account" },
   { id: "appearance", label: "Appearance", icon: Monitor, group: "account" },
   { id: "my-plugins", label: "My plugins", icon: Puzzle, group: "account" },
-  { id: "desktop", label: "Desktop", icon: Laptop, group: "account", desktopOnly: true },
+  {
+    id: "desktop",
+    label: onPhone ? "This phone" : "Desktop",
+    icon: onPhone ? Smartphone : Laptop,
+    group: "account",
+    desktopOnly: true,
+  },
   { id: "library", label: "Library", icon: Library, group: "music" },
   { id: "downloads", label: "Downloads", icon: Download, group: "music" },
   { id: "connect", label: "Connect", icon: Globe, group: "server" },
@@ -163,10 +171,9 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     "My plugins": "personal plugin preferences credentials accounts pin sidebar hide sections",
   },
   desktop: {
-    App: "open at login startup run Aurral on this computer discord rich presence",
+    App: "open at login startup run in the background start with phone run Aurral on this computer discord rich presence",
     Updates: "version check for updates download restart channel stable nightly",
-    "Server on this computer":
-      "share on your network LAN address phone Subsonic server data folder",
+    "Local server": "share on your network LAN address phone Subsonic server data folder",
   },
   library: {
     Folders: "music",

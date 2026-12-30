@@ -1,0 +1,88 @@
+name: Android
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      sign:
+        type: boolean
+        required: true
+    secrets:
+      ANDROID_KEYSTORE:
+        required: true
+      ANDROID_KEYSTORE_PASSWORD:
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to stamp on the test build (for example 0.0.0-test.1).
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Android
+    if: github.repository == 'lklynet/aurral' && (!inputs.sign || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # A broken Android build must not hold back the server and desktop release.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
+        with:
+          node-version-file: .nvmrc
+          cache: true
+          run-install: |
+            - args: ["--frozen-lockfile"]
+
+      - name: Cache downloads and native builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            android/stage/downloads
+            android/stage/native
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: android-${{ hashFiles('android/scripts/build.ts', 'android/**/*.gradle.kts', 'android/gradle/wrapper/*.properties', 'pnpm-lock.yaml') }}
+
+      - name: Write signing key
+        if: inputs.sign
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          : "${KEYSTORE_B64:?Missing Android signing key}"
+          (umask 077 && base64 -d <<< "$KEYSTORE_B64" > "$RUNNER_TEMP/aurral.keystore")
+          echo "ANDROID_KEYSTORE=$RUNNER_TEMP/aurral.keystore" >> "$GITHUB_ENV"
+
+      - name: Build
+        env:
+          AURRAL_VERSION: ${{ inputs.version }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ inputs.sign && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          VITE_SUPPORTER_CHECKOUT_URL: ${{ vars.VITE_SUPPORTER_CHECKOUT_URL }}
+        run: JAVA_HOME="$JAVA_HOME_21_X64" node android/scripts/build.ts
+
+      # Phones refuse an update signed with any other key, so never publish one.
+      - name: Check the signature
+        if: inputs.sign
+        run: |
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$apksigner" verify --print-certs android/release/*.apk \
+            | grep -F "certificate SHA-256 digest: $(cat android/signing-certificate.sha256)"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: android/release/*.apk
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 7

@@ -51,7 +51,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ${{ runner.temp }}/release
-          pattern: desktop-*
+          pattern: "{desktop-*,android}"
           merge-multiple: true
 
       - name: Reject stale retries
@@ -98,7 +98,7 @@ jobs:
         working-directory: ${{ runner.temp }}/release
         run: |
           shopt -s nullglob
-          gh release upload "${TAG}" ./*.{dmg,zip,exe,AppImage,deb,blockmap} --clobber
+          gh release upload "${TAG}" ./*.{dmg,zip,exe,AppImage,deb,blockmap,apk} --clobber
           gh release upload "${TAG}" ./*.yml --clobber
 
       - name: Publish prerelease

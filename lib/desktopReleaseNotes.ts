@@ -1,6 +1,6 @@
-import type { DesktopUpdateReleaseNote, UpdateChannel } from "../../lib/desktop.ts";
-import { isRecord } from "../../lib/isRecord.ts";
-import { releaseChannel, releaseDateFromVersion } from "../../lib/release-version.ts";
+import type { DesktopUpdateReleaseNote, UpdateChannel } from "./desktop.ts";
+import { isRecord } from "./isRecord.ts";
+import { releaseChannel, releaseDateFromVersion } from "./release-version.ts";
 
 const MAX_RELEASE_NOTE_GROUPS = 6;
 const MAX_RELEASE_NOTE_ITEMS_PER_GROUP = 8;

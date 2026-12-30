@@ -85,6 +85,17 @@ jobs:
       WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
       WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
 
+  android:
+    needs: plan
+    if: needs.plan.outputs.changed == 'true'
+    uses: ./.github/workflows/android.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      sign: true
+    secrets:
+      ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+
   build:
     outputs:
       digest: ${{ steps.build.outputs.digest }}
@@ -175,7 +186,7 @@ jobs:
         run: docker buildx imagetools create --tag "$IMAGE" "ghcr.io/$GITHUB_REPOSITORY@$DIGEST"
 
   desktop-publish:
-    needs: [plan, hosted, promote]
+    needs: [plan, hosted, promote, android]
     if: >-
       ${{ !cancelled() && needs.hosted.result == 'success' &&
       (needs.promote.result == 'success' || (needs.plan.outputs.image == 'false' && needs.promote.result == 'skipped')) }}

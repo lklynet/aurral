@@ -6,6 +6,8 @@
     ".": {
       "entry": [
         "scripts/*.{ts,mts}",
+        "android/scripts/*.ts",
+        "android/src/main/assets/*.js",
         "vitest.oracle.config.ts",
         ".tests/**/*.oracle.ts",
         "eden/catalogue/record.ts",

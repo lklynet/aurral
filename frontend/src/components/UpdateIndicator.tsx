@@ -25,6 +25,7 @@ import { managedSlskdInstallClient } from "../utils/api/clients/downloadClientSe
 import { updatesClient } from "../utils/api/clients/updates.ts";
 import { readApiError } from "../utils/api/errors.ts";
 import { desktop, onThisComputer } from "../utils/desktop.ts";
+import { onPhone } from "../utils/server.ts";
 
 type ServerUpdateSummary = {
   channel: string;
@@ -262,7 +263,7 @@ function AppUpdateSection({
             bridge={desktop}
             update={app.update}
             channel={appChannel}
-            availableLabel={() => "Update and restart"}
+            availableLabel={() => (onPhone ? "Update" : "Update and restart")}
             restartWhenReady
           />
         ) : null}
@@ -374,7 +375,7 @@ const UpdateIndicator = ({ visible = true }: { visible?: boolean }) => {
   };
 
   return (
-    <div className="app-update-indicator">
+    <div className={`app-update-indicator${appUpdate ? " is-for-app" : ""}`}>
       <TooltipButton
         ref={triggerRef}
         label={updateLabel}

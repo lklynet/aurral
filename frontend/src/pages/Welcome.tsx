@@ -22,6 +22,7 @@ import { useDebouncedValue } from "../hooks/useDebouncedValue.ts";
 import ArtistImage from "../components/ArtistImage.tsx";
 import { Check, Search } from "../components/icons.tsx";
 import { onThisComputer } from "../utils/desktop.ts";
+import { thisDevice } from "../utils/server.ts";
 import { SettingsServiceRow } from "./Settings/SettingsLayout";
 import { readSettingsPath } from "../navigation/settingsRoute";
 import { configuredStatus } from "./Settings/utils/serviceStatus";
@@ -45,7 +46,7 @@ function AwayFromHome() {
           <p>
             Play your music on your phone anywhere, with no router setup. Aurral Connect gives this{" "}
             {onThisComputer ? "computer" : "server"} an address like <code>home.aurral.dev</code>.
-            {onThisComputer && " It works while Aurral is running and this computer is awake."}
+            {onThisComputer && ` It works while Aurral is running and this ${thisDevice} is awake.`}
           </p>
           <p>14 days free, no card. Then $5/month or $50/year for up to 3 servers.</p>
         </div>

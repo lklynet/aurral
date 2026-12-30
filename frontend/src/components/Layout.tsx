@@ -1,4 +1,3 @@
-import { GUEST } from "../utils/server.ts";
 import {
   lazy,
   Suspense,
@@ -59,7 +58,7 @@ import { useSectionNav } from "../navigation/useSectionNav.ts";
 import { isLibrarySectionPath, useDiscoverRecent } from "../contexts/DiscoverRecentProvider";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { serverMenuItems } from "./serverMenuItems";
-import { HOSTED } from "../utils/server.ts";
+import { GUEST, HOSTED, onPhone } from "../utils/server.ts";
 import { MainScrollContext } from "../contexts/mainScrollContext.ts";
 import { chromeModules } from "../navigation/chromeModules.ts";
 import { eagerLazy } from "../navigation/eagerLazy.tsx";
@@ -180,7 +179,7 @@ function ActivityToggle() {
         <Activity aria-hidden="true" />
         {needsReview && <span className="app-activity-link__alert" aria-hidden="true" />}
       </TooltipButton>
-      {desktop && (
+      {desktop && !onPhone && (
         <Suspense fallback={null}>
           <TrayPlayer bridge={desktop} needsReview={needsReview} />
         </Suspense>
@@ -225,7 +224,7 @@ function LayoutTopbar({
         </button>
       ) : null}
 
-      {desktop ? <DesktopHistoryButtons platform={desktop.platform} /> : null}
+      {desktop && !onPhone ? <DesktopHistoryButtons platform={desktop.platform} /> : null}
 
       {sectionNav ? (
         <nav className="app-topbar-tabs" aria-label={sectionNav.label}>

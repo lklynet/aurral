@@ -4,6 +4,7 @@ import {
   type UpdateChannel,
   type UpdateState,
 } from "../../../lib/desktop.ts";
+import { onPhone } from "../utils/server.ts";
 import { ExternalLink } from "./icons";
 
 function updateAction(
@@ -21,7 +22,10 @@ function updateAction(
     case "downloading":
       return { label: `Downloading ${update.percent}%` };
     case "ready":
-      return { label: "Restart to update", run: () => bridge.invoke("update:install") };
+      return {
+        label: onPhone ? "Install update" : "Restart to update",
+        run: () => bridge.invoke("update:install"),
+      };
     case "checking":
       return { label: "Checking…" };
     case "current":

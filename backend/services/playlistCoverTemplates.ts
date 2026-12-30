@@ -1,5 +1,7 @@
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
+import { buffer } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import type Sharp from "sharp";
 import getSharp from "./sharpConfig.ts";
@@ -35,23 +37,39 @@ async function samplePhotoColors(sharp: SharpModule, photo: Buffer) {
   return sharp(photo).resize(SAMPLE, SAMPLE, { fit: "fill" }).removeAlpha().raw().toBuffer();
 }
 
+type Lettering = { text: string; size: number; color: string; letterSpacing: number };
+
+// Android's sharp build has no text engine, so the app draws the text and answers with a PNG.
+async function drawInApp(socketPath: string, lettering: Lettering) {
+  const socket = net.connect(socketPath);
+  socket.setTimeout(10_000, () => socket.destroy(new Error("The app didn't draw the title")));
+  socket.end(JSON.stringify({ ...lettering, fontFile: FONT_FILE }));
+  return buffer(socket);
+}
+
+async function drawText(sharp: SharpModule, lettering: Lettering) {
+  const socketPath = process.env.AURRAL_TEXT_SOCKET;
+  if (socketPath) return sharp(await drawInApp(socketPath, lettering));
+  const { text, size, color, letterSpacing } = lettering;
+  return sharp({
+    text: {
+      text: `<span foreground="${color}" letter_spacing="${Math.round(letterSpacing * 1024)}">${xml(text)}</span>`,
+      font: `${PLAYLIST_COVER_FONT} ${size}`,
+      fontfile: FONT_FILE,
+      dpi: 72,
+      rgba: true,
+    },
+  });
+}
+
 function coverText(sharp: SharpModule) {
   const rendered = new Map<string, Promise<Line>>();
   const line = (text: string, size: number, color: string) => {
     const key = `${size}:${color}:${text}`;
     let result = rendered.get(key);
     if (!result) {
-      result = sharp({
-        text: {
-          text: `<span foreground="${color}" letter_spacing="${Math.round(letterSpacing(size) * 1024)}">${xml(text)}</span>`,
-          font: `${PLAYLIST_COVER_FONT} ${size}`,
-          fontfile: FONT_FILE,
-          dpi: 72,
-          rgba: true,
-        },
-      })
-        .png()
-        .toBuffer({ resolveWithObject: true })
+      result = drawText(sharp, { text, size, color, letterSpacing: letterSpacing(size) })
+        .then((image) => image.png().toBuffer({ resolveWithObject: true }))
         .then(({ data, info }) => ({ buffer: data, width: info.width }));
       rendered.set(key, result);
     }
@@ -59,18 +77,8 @@ function coverText(sharp: SharpModule) {
   };
 
   const cap = async (size: number) => {
-    const { info } = await sharp({
-      text: {
-        text: "H",
-        font: `${PLAYLIST_COVER_FONT} ${size}`,
-        fontfile: FONT_FILE,
-        dpi: 72,
-        rgba: true,
-      },
-    })
-      .trim({ threshold: 1 })
-      .png()
-      .toBuffer({ resolveWithObject: true });
+    const image = await drawText(sharp, { text: "H", size, color: "#000000", letterSpacing: 0 });
+    const { info } = await image.trim({ threshold: 1 }).png().toBuffer({ resolveWithObject: true });
     return {
       capTop: -(info.trimOffsetTop ?? 0),
       capLeft: -(info.trimOffsetLeft ?? 0),

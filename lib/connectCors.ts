@@ -1,4 +1,4 @@
-import { DESKTOP_ORIGIN } from "./desktop.ts";
+import { ANDROID_ORIGIN, DESKTOP_ORIGIN } from "./desktop.ts";
 
 // The relay answers preflights itself, so a header added here needs a relay deploy before servers use it.
 export const API_CORS_EXPOSE_HEADERS = "Content-Range, Content-Disposition, X-Aurral-Loudness";
@@ -21,4 +21,4 @@ export const shareCorsPreflightHeaders = (path: string) => {
 };
 
 export const isAppOrigin = (origin: string | undefined, appOrigin: string): origin is string =>
-  origin === appOrigin || origin === DESKTOP_ORIGIN;
+  origin === appOrigin || origin === DESKTOP_ORIGIN || origin === ANDROID_ORIGIN;

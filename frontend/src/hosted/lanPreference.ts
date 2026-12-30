@@ -1,5 +1,5 @@
-import { DESKTOP_API_FEATURE, type ServerProbe } from "../../../lib/desktop.ts";
-import type { SavedServer } from "../utils/server.ts";
+import type { ServerProbe } from "../../../lib/desktop.ts";
+import { INSTALLED_APP_FEATURE, type SavedServer } from "../utils/server.ts";
 
 type ServerProbeFn = (address: string, timeoutMs?: number) => Promise<ServerProbe | null>;
 
@@ -69,7 +69,7 @@ export async function findMatchingLanServer(
           const valid =
             server !== null &&
             server.connectInstanceId === instanceId &&
-            (!requireDesktop || server.features.includes(DESKTOP_API_FEATURE));
+            (!requireDesktop || server.features.includes(INSTALLED_APP_FEATURE));
           finish(valid ? { address, server } : null);
         })
         .catch(() => finish(null));

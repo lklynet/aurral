@@ -1,6 +1,7 @@
 import { test, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import net from "node:net";
 import path from "node:path";
 import sharp from "sharp";
 import { setupIsolatedBackend, cleanupIsolatedState } from "../helpers/backendTestHarness.ts";
@@ -206,4 +207,43 @@ test("a pinned redraw keeps the existing cover when its artist photo is unavaila
     /photo unavailable/,
   );
   assert.equal(await fs.readFile(outputPath, "utf8"), "existing cover");
+});
+
+test("the app that runs the server can draw the title", async () => {
+  const requests: unknown[] = [];
+  const drawn = await sharp({
+    create: { width: 80, height: 60, channels: 4, background: "#ff0000" },
+  })
+    .png()
+    .toBuffer();
+  const app = net.createServer({ allowHalfOpen: true }, (socket) => {
+    let request = "";
+    socket.on("data", (chunk) => (request += chunk.toString("utf8")));
+    socket.on("end", () => {
+      requests.push(JSON.parse(request));
+      socket.end(drawn);
+    });
+  });
+  const socketPath = path.join(state.dataDir, "text.sock");
+  await new Promise<void>((resolve) => app.listen(socketPath, resolve));
+  vi.stubEnv("AURRAL_TEXT_SOCKET", socketPath);
+  try {
+    const cover = await renderPlaylistCover({ title: "夜 & Day", layout: "plain" });
+    const { data, info } = await sharp(cover).raw().toBuffer({ resolveWithObject: true });
+    const red = Array.from({ length: data.length / info.channels }, (_, pixel) =>
+      data.subarray(pixel * info.channels, pixel * info.channels + 3),
+    ).filter(([r = 0, g = 0, b = 0]) => r > 200 && g < 60 && b < 60).length;
+    assert.ok(red > 80 * 60 * 0.9, `${red} red pixels`);
+  } finally {
+    vi.unstubAllEnvs();
+    await new Promise((resolve) => app.close(resolve));
+  }
+  assert.ok(
+    requests.some(
+      (request) =>
+        JSON.stringify(Object.keys(request as object).sort()) ===
+          '["color","fontFile","letterSpacing","size","text"]' &&
+        (request as { text: string }).text === "夜 & Day",
+    ),
+  );
 });

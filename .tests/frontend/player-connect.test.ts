@@ -47,6 +47,11 @@ test("detectDeviceIdentity names desktop, mobile, and web devices and detects iO
     kind: "desktop",
     canSetVolume: true,
   });
+  assert.deepEqual(detectDeviceIdentity({ desktopPlatform: "android" }), {
+    name: "Aurral on Android",
+    kind: "mobile",
+    canSetVolume: true,
+  });
   assert.deepEqual(detectDeviceIdentity({ desktopPlatform: "linux" }), {
     name: "Aurral on Linux",
     kind: "desktop",

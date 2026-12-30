@@ -3,6 +3,10 @@ import { normalizeReleaseVersion } from "./release-version.ts";
 
 export const DESKTOP_ORIGIN = "aurral://app";
 
+// Android WebViews can't give a custom scheme an origin, so the app uses a name
+// that browsers reserve for the device itself.
+export const ANDROID_ORIGIN = "http://aurral.localhost";
+
 export const DESKTOP_SERVER_PORT = 2875;
 
 export const SERVER_EXIT_CODE_DATA_DIR_OWNED = 75;
@@ -10,6 +14,8 @@ export const SERVER_EXIT_CODE_DATA_DIR_OWNED = 75;
 export const DESKTOP_SERVER_ADDRESS = `http://127.0.0.1:${DESKTOP_SERVER_PORT}`;
 
 export const DESKTOP_API_FEATURE = "desktopApp";
+
+export const ANDROID_API_FEATURE = "androidApp";
 
 export const DESKTOP_HUB_SIGN_IN_FEATURE = "desktopHubSignIn";
 

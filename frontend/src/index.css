@@ -1654,7 +1654,7 @@ textarea:disabled {
     display: flex;
   }
 
-  .app-header-actions > :not(.app-profile-menu, .app-activity) {
+  .app-header-actions > :not(.app-profile-menu, .app-activity, .app-update-indicator.is-for-app) {
     display: none;
   }
 

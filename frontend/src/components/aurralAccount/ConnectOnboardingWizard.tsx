@@ -19,7 +19,7 @@ import { hubLinkClient } from "../../utils/api/clients/hubLink.ts";
 import { readApiError } from "../../utils/api/errors.ts";
 import { onThisComputer } from "../../utils/desktop.ts";
 import { isReauthRequiredError, promptReauth } from "../../utils/reauth.ts";
-import { activeServer, hostOf, HOSTED } from "../../utils/server.ts";
+import { activeServer, hostOf, HOSTED, thisDevice } from "../../utils/server.ts";
 import { DotLoader } from "../DotLoader";
 import { Check, ExternalLink, X } from "../icons";
 import { ModalBackdrop } from "../ModalBackdrop";
@@ -564,7 +564,9 @@ export function ConnectOnboardingWizard({
   const [loadingInit, setLoadingInit] = useState(true);
 
   const [enableConnect, setEnableConnect] = useState(true);
-  const [serverName, setServerName] = useState(onThisComputer ? "This computer" : "Home Server");
+  const [serverName, setServerName] = useState(
+    onThisComputer ? `This ${thisDevice}` : "Home Server",
+  );
   const [slug, setSlug] = useState("");
   const [allowSignIn, setAllowSignIn] = useState(true);
   const [shareListening, setShareListening] = useState(true);

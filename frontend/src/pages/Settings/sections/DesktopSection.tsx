@@ -22,7 +22,7 @@ import { libraryFilesClient } from "../../../utils/api/clients/libraryFiles.ts";
 import { settingsClient } from "../../../utils/api/clients/settings.ts";
 import { readApiError } from "../../../utils/api/errors.ts";
 import { desktop, onThisComputer, openThisComputer } from "../../../utils/desktop.ts";
-import { forgetActiveServer, forgetServer } from "../../../utils/server.ts";
+import { forgetActiveServer, forgetServer, onPhone, thisDevice } from "../../../utils/server.ts";
 import { AddressRow } from "../components/AddressRow";
 import { SettingsGroup, SettingsPage, SettingsRow, SettingsServiceRow } from "../SettingsLayout";
 import { configuredStatus } from "../utils/serviceStatus";
@@ -98,7 +98,7 @@ function ServerOnThisComputer({
   };
 
   return (
-    <SettingsGroup title="Server on this computer">
+    <SettingsGroup title="Local server">
       <SettingsRow
         label="Share on your network"
         help="Lets phones, browsers, and Subsonic apps on your network connect. Restarts the server."
@@ -126,16 +126,18 @@ function ServerOnThisComputer({
         status={connect ? configuredStatus(connect.enabled) : null}
       />
       <SettingsRow label="Server data" help={info.dataDir}>
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={() => void bridge.invoke("server:reveal", "data")}
-        >
-          Show
-        </button>
+        {onPhone ? null : (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => void bridge.invoke("server:reveal", "data")}
+          >
+            Show
+          </button>
+        )}
       </SettingsRow>
       <SettingsRow
-        label="Remove server on this computer"
+        label={`Remove server on this ${thisDevice}`}
         help="Turns off Connect, stops the local server, and deletes its database. Your music files stay untouched."
       >
         <button
@@ -149,7 +151,7 @@ function ServerOnThisComputer({
       </SettingsRow>
       <ConfirmModal
         open={confirmRemove}
-        title="Remove server on this computer?"
+        title={`Remove server on this ${thisDevice}?`}
         body="This stops the local server, turns off Aurral Connect for it if enabled, and deletes its database and settings. Your music files stay untouched."
         confirmLabel="Remove server"
         busyLabel="Removing…"
@@ -219,6 +221,13 @@ function UpdatesGroup({
   );
 }
 
+const runServerHelp = (closeToTray: boolean) => {
+  if (onPhone) return "Turn off to only use other servers.";
+  return closeToTray
+    ? "Keeps running when you close the window. Quitting Aurral stops it."
+    : "Closing the window or quitting Aurral stops it.";
+};
+
 function DesktopGroups({
   bridge,
   state,
@@ -231,6 +240,7 @@ function DesktopGroups({
   const { hasPermission } = useAuth();
   const { settings, server } = state;
   const trayName = bridge.platform === "darwin" ? "menu bar" : "tray";
+  const closeLabel = onPhone ? "Run in the background" : `Close to ${trayName}`;
 
   const setRunServer = async (run: boolean) => {
     if (run) {
@@ -248,14 +258,18 @@ function DesktopGroups({
     <>
       <SettingsGroup title="App">
         <SettingsRow
-          label="Open at login"
-          help={`Starts in the ${trayName}`}
+          label={onPhone ? "Start with phone" : "Open at login"}
+          help={
+            onPhone
+              ? "Starts the server on this phone after a restart"
+              : `Starts in the ${trayName}`
+          }
           htmlFor="desktop-login"
         >
           <PillToggle
             id="desktop-login"
             checked={settings.openAtLogin}
-            aria-label="Open at login"
+            aria-label={onPhone ? "Start with phone" : "Open at login"}
             onChange={(event) =>
               void bridge
                 .invoke("settings:update", { openAtLogin: event.target.checked })
@@ -263,31 +277,37 @@ function DesktopGroups({
             }
           />
         </SettingsRow>
+        {onPhone ? null : (
+          <SettingsRow
+            label="Discord Rich Presence"
+            help="Shares the playing track while Discord is running"
+            htmlFor="desktop-discord"
+          >
+            <PillToggle
+              id="desktop-discord"
+              checked={settings.discordPresence}
+              aria-label="Discord Rich Presence"
+              onChange={(event) =>
+                void bridge
+                  .invoke("settings:update", { discordPresence: event.target.checked })
+                  .then(setSettings)
+              }
+            />
+          </SettingsRow>
+        )}
         <SettingsRow
-          label="Discord Rich Presence"
-          help="Shares the playing track while Discord is running"
-          htmlFor="desktop-discord"
-        >
-          <PillToggle
-            id="desktop-discord"
-            checked={settings.discordPresence}
-            aria-label="Discord Rich Presence"
-            onChange={(event) =>
-              void bridge
-                .invoke("settings:update", { discordPresence: event.target.checked })
-                .then(setSettings)
-            }
-          />
-        </SettingsRow>
-        <SettingsRow
-          label={`Close to ${trayName}`}
-          help="Keeps Aurral running when you close the window. Turn off to quit instead."
+          label={closeLabel}
+          help={
+            onPhone
+              ? "Keeps the server on this phone running while you use other apps. Uses more battery."
+              : "Keeps Aurral running when you close the window. Turn off to quit instead."
+          }
           htmlFor="desktop-close-to-tray"
         >
           <PillToggle
             id="desktop-close-to-tray"
             checked={settings.closeToTray}
-            aria-label={`Close to ${trayName}`}
+            aria-label={closeLabel}
             onChange={(event) =>
               void bridge
                 .invoke("settings:update", { closeToTray: event.target.checked })
@@ -296,19 +316,15 @@ function DesktopGroups({
           />
         </SettingsRow>
         <SettingsRow
-          label="Run Aurral on this computer"
-          help={
-            settings.closeToTray
-              ? "Keeps running when you close the window. Quitting Aurral stops it."
-              : "Closing the window or quitting Aurral stops it."
-          }
+          label={`Run Aurral on this ${thisDevice}`}
+          help={runServerHelp(settings.closeToTray)}
           htmlFor="desktop-run"
         >
           <PillToggle
             id="desktop-run"
             checked={settings.runServer}
             disabled={server.status === "starting"}
-            aria-label="Run Aurral on this computer"
+            aria-label={`Run Aurral on this ${thisDevice}`}
             onChange={(event) => void setRunServer(event.target.checked)}
           />
         </SettingsRow>
@@ -323,7 +339,9 @@ function DesktopGroups({
 
 export function DesktopSection() {
   return (
-    <SettingsPage title="Desktop">{desktop ? <DesktopPage bridge={desktop} /> : null}</SettingsPage>
+    <SettingsPage title={onPhone ? "This phone" : "Desktop"}>
+      {desktop ? <DesktopPage bridge={desktop} /> : null}
+    </SettingsPage>
   );
 }
 

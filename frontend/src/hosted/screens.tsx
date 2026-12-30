@@ -14,7 +14,6 @@ import "@fontsource-variable/archivo";
 import "../index.css";
 import { API_VERSION } from "../../../lib/apiContract.ts";
 import {
-  DESKTOP_API_FEATURE,
   DESKTOP_SERVER_ADDRESS,
   DESKTOP_SERVER_PORT,
   type AurralDesktop,
@@ -38,6 +37,10 @@ import {
   hostOf,
   normalizeAddress,
   saveServer,
+  INSTALLED_APP_FEATURE,
+  installedAppName,
+  onPhone,
+  thisDevice,
 } from "../utils/server.ts";
 import { needsHostedChannelSwitch, setHostedChannelCookie } from "./channel.ts";
 import { checkServer } from "./checkServer.ts";
@@ -122,7 +125,7 @@ function Card({
           {account ? (
             <AurralBrandMark size={50} />
           ) : (
-            <SuiteLockup suffix={desktop ? "Desktop" : undefined} />
+            <SuiteLockup suffix={desktop && !onPhone ? "Desktop" : undefined} />
           )}
           {title ? <h1 className="login-title">{title}</h1> : null}
           {address ? <p className="hosted-address">{address}</p> : null}
@@ -146,7 +149,7 @@ function UnreachableCauses({ isConnect, typed }: { isConnect?: boolean; typed?: 
   if (desktop) {
     return (
       <ul className="hosted-list">
-        <li>The server is off, or this computer can&apos;t reach it</li>
+        <li>The server is off, or this {thisDevice} can&apos;t reach it</li>
         {typed ? <li>A home network address usually needs http:// in front</li> : null}
         <li>A sign-in proxy like Authelia or Authentik sits in front of it</li>
       </ul>
@@ -474,7 +477,7 @@ function CustomServerForm({
       return;
     }
     if (
-      (desktop && !server.features.includes(DESKTOP_API_FEATURE)) ||
+      (desktop && !server.features.includes(INSTALLED_APP_FEATURE)) ||
       server.apiVersion < API_VERSION
     ) {
       onError(
@@ -484,7 +487,7 @@ function CustomServerForm({
     }
     if (server.apiVersion > API_VERSION) {
       onError(
-        `${hostOf(normalized)} runs Aurral ${server.version}, which needs a newer version of ${desktop ? "Aurral Desktop" : "music.aurral.org"}.`,
+        `${hostOf(normalized)} runs Aurral ${server.version}, which needs a newer version of ${desktop ? installedAppName : "music.aurral.org"}.`,
       );
       return;
     }
@@ -619,7 +622,7 @@ function ChooseMenuCard({
       <Card
         account
         title="Welcome to Aurral"
-        subtitle="Sign in to find your servers or set up Aurral on this computer."
+        subtitle={`Sign in to find your servers or set up Aurral on this ${thisDevice}.`}
       >
         {error ? (
           <p className="login-error" role="alert">
@@ -633,7 +636,7 @@ function ChooseMenuCard({
             className="btn btn-ghost account-methods__local"
             onClick={onRunHere}
           >
-            Use offline on this computer
+            Use offline on this {thisDevice}
           </button>
           <button type="button" className="login-local-toggle" onClick={onCustom}>
             Connect to a server address
@@ -649,7 +652,7 @@ function ChooseMenuCard({
       subtitle={
         onThisComputer
           ? "Sign in with your Aurral account to add another server, or enter an address directly."
-          : "Sign in with your Aurral account, switch to this computer, or enter a server address."
+          : `Sign in with your Aurral account, switch to this ${thisDevice}, or enter a server address.`
       }
     >
       <div className="hosted-actions">
@@ -660,7 +663,7 @@ function ChooseMenuCard({
             className="btn btn-secondary btn--full login-submit"
             onClick={onRunHere}
           >
-            Run on this computer
+            Run on this {thisDevice}
           </button>
         )}
       </div>
@@ -1109,7 +1112,7 @@ function ConnectPickerServerList({
         </button>
         {onSetupLocal ? (
           <button type="button" className="login-local-toggle" onClick={onSetupLocal}>
-            Set up on this computer
+            Set up on this {thisDevice}
           </button>
         ) : null}
       </div>
@@ -1146,7 +1149,7 @@ function ConnectPickerEmptyCard({
             className="btn btn-primary btn--full login-submit"
             onClick={onSetupLocal}
           >
-            Set up Aurral on this computer
+            Set up Aurral on this {thisDevice}
           </button>
         ) : null}
         <button
@@ -1964,7 +1967,7 @@ const retryLocalServer = () =>
 function unsupportedSubtitle(version: string, reason: "server_too_old" | "client_too_old") {
   if (reason === "client_too_old") {
     return desktop
-      ? `It runs Aurral ${version}, which needs a newer version of Aurral Desktop. Update the app, or open the server in your browser.`
+      ? `It runs Aurral ${version}, which needs a newer version of ${installedAppName}. Update the app, or open the server in your browser.`
       : `It runs Aurral ${version}, which needs a newer version of music.aurral.org. Open it at its own address.`;
   }
   return desktop

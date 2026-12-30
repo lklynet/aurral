@@ -33,3 +33,11 @@ coverage/
 /desktop/.data/
 /desktop/build/
 /desktop/release/
+
+# Android app
+/android/stage/
+/android/build/
+/android/release/
+/android/.gradle/
+/android/.kotlin/
+/android/local.properties

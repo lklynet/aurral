@@ -42,9 +42,14 @@ test("CSP permits artwork, preview audio and WebAssembly without JavaScript eval
   assert.ok(sources("media-src").includes("https:"));
 });
 
-test("CORS allows only the hosted app, the desktop app, and configured origins on the JSON API", async () => {
+test("CORS allows only the hosted app, the desktop and Android apps, and configured origins on the JSON API", async () => {
   const url = `http://127.0.0.1:${server.port}/api/health/live`;
-  for (const origin of ["https://allowed.example", "https://music.aurral.org", "aurral://app"]) {
+  for (const origin of [
+    "https://allowed.example",
+    "https://music.aurral.org",
+    "aurral://app",
+    "http://aurral.localhost",
+  ]) {
     const allowed = await fetch(url, { headers: { Origin: origin } });
     assert.equal(allowed.headers.get("access-control-allow-origin"), origin);
     assert.match(allowed.headers.get("access-control-expose-headers") || "", /X-Aurral-Loudness/);

@@ -1,4 +1,8 @@
-import { DESKTOP_SERVER_ADDRESS } from "../../../lib/desktop.ts";
+import {
+  ANDROID_API_FEATURE,
+  DESKTOP_API_FEATURE,
+  DESKTOP_SERVER_ADDRESS,
+} from "../../../lib/desktop.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { getAppBasePath } from "./basePath.ts";
 
@@ -84,9 +88,17 @@ export const isConnectServer = (
   }
 };
 
+export const onPhone = HOSTED && window.aurralDesktop?.platform === "android";
+
+export const thisDevice = onPhone ? "phone" : "computer";
+
+export const installedAppName = onPhone ? "the Aurral app" : "Aurral Desktop";
+
+export const INSTALLED_APP_FEATURE = onPhone ? ANDROID_API_FEATURE : DESKTOP_API_FEATURE;
+
 export const serverLabel = (server: SavedServer) =>
   server.address === DESKTOP_SERVER_ADDRESS
-    ? "This computer"
+    ? `This ${thisDevice}`
     : server.name || hostOf(server.address);
 
 const sameServer = (entry: SavedServer, candidate: SavedServer) =>
