@@ -67,6 +67,7 @@ import {
   linkTracksToLibrary,
   releaseLibraryJobs,
 } from "./playlistLibrary.ts";
+import { creditVideoPerformers } from "../importLists/youtubeVideoCredits.ts";
 import { unknownList } from "../../../lib/unknownList.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { reorderInPlace } from "../../../lib/reorderInPlace.ts";
@@ -472,7 +473,9 @@ async function createStaticPlaylist(payload: OperationPayload = {}) {
   const ownerUserId = payload.ownerUserId ?? null;
   const allowedTracks = filterBlockedPlaylistTracks(
     ownerUserId,
-    normalizeTrackList(await linkIndexedFiles(payload.tracks ?? [], ownerUserId)),
+    await creditVideoPerformers(
+      normalizeTrackList(await linkIndexedFiles(payload.tracks ?? [], ownerUserId)),
+    ),
   );
   const linked = await linkTracksToLibrary(allowedTracks, {
     startedByPlaylist: safePlaylistId,

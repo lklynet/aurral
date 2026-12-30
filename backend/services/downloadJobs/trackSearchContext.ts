@@ -500,16 +500,15 @@ const titleNumbers = (title: string) => {
   return (text.match(/\p{N}+|\b(?:ii|iii|iv|v|vi|vii|viii|ix|x)\b/gu) || []).sort().join(" ");
 };
 
-// A wrong length rejects the right file, so a Deezer length counts only when
+type NamedTrack = { artistName: string; trackName: string; artistAliases?: string[] };
+
+// A wrong length rejects the right file, so a Deezer track counts only when
 // artist, title, numbers, and version all agree.
-export function pickDeezerTrackLength(
-  candidates: DeezerTrack[],
-  track: { artistName: string; trackName: string; artistAliases?: string[] },
-): number | null {
+function sameDeezerTracks(candidates: DeezerTrack[], track: NamedTrack) {
   const names = [track.artistName, ...(track.artistAliases || [])].filter(
     (name) => !isVariousArtistsCredit(name),
   );
-  const match = candidates.find(
+  return candidates.filter(
     (candidate) =>
       Number.isFinite(candidate.duration) &&
       Number(candidate.duration) > 0 &&
@@ -518,8 +517,22 @@ export function pickDeezerTrackLength(
       titleSimilarity(track.trackName, candidate.title) >= 0.9 &&
       titleNumbers(candidate.title) === titleNumbers(track.trackName),
   );
+}
+
+export function pickDeezerTrackLength(candidates: DeezerTrack[], track: NamedTrack): number | null {
+  const [match] = sameDeezerTracks(candidates, track);
   return match ? Math.round(Number(match.duration) * 1000) : null;
 }
+
+/** Whether Deezer has the artist's recording at this length. */
+export const isDeezerRecording = (track: NamedTrack & { durationMs: number }) =>
+  searchDeezerTracks(`${track.artistName} ${track.trackName}`)
+    .then((candidates) =>
+      sameDeezerTracks(candidates, track).some(
+        ({ duration }) => Math.abs(Number(duration) * 1000 - track.durationMs) <= 2_000,
+      ),
+    )
+    .catch(() => false);
 
 const deezerTrackLength = (track: ResolvedTrack) =>
   searchDeezerTracks(`${trackSearchArtist(track)} ${track.trackName}`.trim())
