@@ -54,6 +54,7 @@ export const normalizeDiscoveryData = (value: unknown) => {
   if (!isRecord(value)) return null;
   return {
     recommendations: unknownList(value.recommendations).filter(isDiscoverArtist),
+    recentPicks: unknownList(value.recentPicks).filter(isDiscoverArtist),
     globalTop: unknownList(value.globalTop).filter(isDiscoverArtist),
     basedOn: unknownList(value.basedOn).filter(isDiscoverSeed),
     topTags: unknownList(value.topTags).filter(isString),

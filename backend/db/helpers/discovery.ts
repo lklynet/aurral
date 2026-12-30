@@ -47,6 +47,8 @@ const recommendationsSchema = listOf(discoveryRecommendationSchema);
 
 export interface DiscoveryCache {
   recommendations: DiscoveryRecommendation[];
+  /** Only a listener's own picks have these. */
+  recentPicks?: DiscoveryRecommendation[];
   globalTop: DiscoveryRecommendation[];
   basedOn: DiscoveryBasedOn[];
   topTags: unknown[];
@@ -64,6 +66,7 @@ export interface DiscoveryCache {
 
 export interface DiscoveryCacheUpdate extends DiscoveryMetadata {
   recommendations?: DiscoveryRecommendation[] | null;
+  recentPicks?: DiscoveryRecommendation[] | null;
   globalTop?: DiscoveryRecommendation[] | null;
   basedOn?: DiscoveryBasedOn[] | null;
   topTags?: unknown[] | null;
@@ -195,7 +198,7 @@ export const discoveryOps: DiscoveryCacheOps = {
       `${prefix}topTags`,
       `${prefix}topGenres`,
       `${prefix}provider`,
-      ...(cacheNamespace ? [`${prefix}lastUpdated`] : []),
+      ...(cacheNamespace ? [`${prefix}lastUpdated`, `${prefix}recentPicks`] : []),
     ];
     const entries = readCacheBatch(keys);
     const readEntry = <Schema extends v.GenericSchema>(field: string, schema: Schema) => {
@@ -214,6 +217,7 @@ export const discoveryOps: DiscoveryCacheOps = {
     });
     const result = {
       recommendations: orEmpty(readEntry("recommendations", recommendationsSchema)),
+      recentPicks: orEmpty(readEntry("recentPicks", recommendationsSchema)),
       globalTop: orEmpty(readEntry("globalTop", recommendationsSchema)),
       basedOn: orEmpty(readEntry("basedOn", listOf(basedOnSchema))),
       topTags: orEmpty(readEntry("topTags", v.array(v.unknown()))),
@@ -237,6 +241,7 @@ export const discoveryOps: DiscoveryCacheOps = {
     if (cacheNamespace) discoveryUserCache.delete(cacheNamespace);
     const jsonFields = [
       ["recommendations", discovery.recommendations],
+      ["recentPicks", discovery.recentPicks],
       ["globalTop", discovery.globalTop],
       ["basedOn", discovery.basedOn],
       ["topTags", discovery.topTags],

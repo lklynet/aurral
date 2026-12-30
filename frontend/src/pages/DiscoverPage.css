@@ -14,7 +14,7 @@
   display: flex;
   overflow: clip;
   gap: 0.5rem;
-  margin-block: -0.625rem 0.875rem;
+  margin-block: 0.75rem -0.25rem;
   padding-block: 0.25rem;
 }
 
@@ -42,6 +42,7 @@
   margin-bottom: 1.25rem;
 }
 
+.discover-home__genre-title,
 .discover-home__artists .music-card__detail {
   text-transform: capitalize;
 }
