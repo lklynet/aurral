@@ -19,11 +19,10 @@ export function getPlaylistTrackStreamUrl(job: {
   durationMs?: number | null;
   libraryAlbumId?: number;
   libraryTrackId?: number;
-  usePlaylistStream?: boolean;
 }) {
   if (GUEST)
     return catalogPreviewPath(job.artistName, job.trackName, job.durationMs, job.albumName);
-  if (job.status === "done" && !job.usePlaylistStream && job.libraryAlbumId && job.libraryTrackId) {
+  if (job.status === "done" && job.libraryAlbumId && job.libraryTrackId) {
     return buildAuthenticatedApiUrl(`/library/stream/${job.libraryAlbumId}/${job.libraryTrackId}`);
   }
   if (!job.id || (job.status !== "done" && job.status !== "saved")) return null;

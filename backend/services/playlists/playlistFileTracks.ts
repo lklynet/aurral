@@ -15,7 +15,7 @@ async function isFile(filePath: string) {
 }
 
 const liveLibraryTrackStmt = db.prepare<
-  [number, number | null, number | null],
+  [number, number | null],
   {
     path: string;
     title: string;
@@ -34,7 +34,6 @@ const liveLibraryTrackStmt = db.prepare<
   LEFT JOIN library_albums AS album ON album.id = media.album_id
   LEFT JOIN library_artists AS artist ON artist.id = album.artist_id
   WHERE media.track_id = ? AND media.available = 1 AND media.source != 'flow'
-    AND media.id = coalesce(?, media.id)
   ORDER BY (media.album_id IS ?) DESC, (media.source = 'aurral') DESC, media.path
 `);
 
@@ -78,11 +77,7 @@ async function resolveLiveLibraryTrackEntry(
   job: PlaylistJobEntry | undefined,
 ) {
   if (!track.libraryTrackId) return null;
-  for (const live of liveLibraryTrackStmt.all(
-    track.libraryTrackId,
-    track.matchedFileId ?? null,
-    track.libraryAlbumId ?? null,
-  )) {
+  for (const live of liveLibraryTrackStmt.all(track.libraryTrackId, track.libraryAlbumId ?? null)) {
     if (!(await isFile(live.path))) continue;
     return formatFileTrackEntry({
       filePath: live.path,

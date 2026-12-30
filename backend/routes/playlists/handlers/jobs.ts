@@ -696,13 +696,9 @@ export default new Hono<AppEnv>()
       const favoriteIds = playlistTrackFavoriteIds(playlistId, accessibleJobs);
       const trackArtwork = trackArtworkFor(accessibleJobs);
       const addedBy = staticPlaylist?.memberUserIds ? trackAdders(staticPlaylist) : null;
-      const membership = paired?.map(({ trackIndex }) => {
-        const track = staticPlaylist?.tracks[trackIndex];
-        return {
-          addedAt: track?.addedAt ?? null,
-          ...(track?.matchedFileId && { usePlaylistStream: true }),
-        };
-      });
+      const addedAt = paired?.map(
+        ({ trackIndex }) => staticPlaylist?.tracks[trackIndex]?.addedAt ?? null,
+      );
       const playlistOverride = staticPlaylist ? playlistId : undefined;
       return c.json(
         accessibleJobs.map((job, index) => {
@@ -717,13 +713,13 @@ export default new Hono<AppEnv>()
           return {
             ...publicJob,
             ...currentTags,
-            ...membership?.[index],
             ...(currentTags &&
               currentTags.artistMbid === undefined &&
               isVariousArtistsCredit(null, publicJob.artistMbid) && { artistMbid: null }),
             libraryOwned: Boolean(currentTags) || ownedByIndex.has(index),
             favoriteId: favoriteIds[index],
             ...(addedBy && { addedBy: addedBy.get(job.id) ?? null }),
+            ...(addedAt && { addedAt: addedAt[index] ?? null }),
             ...trackArtwork(job, playlistId),
           };
         }),

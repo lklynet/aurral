@@ -1464,12 +1464,12 @@ test("a YouTube video can match a Library recording without changing its source 
   assert.equal(downloadTracker.getPlaylistSummaries("library").length, 0);
 });
 
-async function videoWithTwoCuts(withRecordingId: boolean) {
+test("a video credit cannot pick between two files sharing one album track", async () => {
   const song = {
     artistName: "Artist One",
     trackName: "Moonlight",
     albumName: "Moon",
-    tags: withRecordingId ? recordingTag(studioId) : {},
+    tags: recordingTag(studioId),
   };
   const file = await writeAudio(song);
   const longer = path.join(path.dirname(file), "001.flac");
@@ -1486,93 +1486,15 @@ async function videoWithTwoCuts(withRecordingId: boolean) {
     sourceIsVideo: true,
     durationMs: 200_000,
   };
+  const { playlist } = await createPlaylist([video], { downloadMissing: false });
+  assert.ok(playlist.tracks[0]?.canonicalJobId);
+  assert.equal(playlist.tracks[0]?.libraryTrackId, undefined);
   const owner = requireFixture(
-    userOps.createUser("owner", "hash", "user", { accessPlaylists: true }),
+    userOps.createUser("owner", "hash", "user", { accessPlaylists: true, addAlbum: true }),
   );
-  const user = testUser(owner.id, { permissions: { accessPlaylists: true } });
-  const { playlist, jobFor } = await createPlaylist([video], { ownerUserId: owner.id });
-  return { playlist, jobFor, video, file, user, owner };
-}
-
-test("copying and starring a matched video without a recording ID keeps the Library file", async () => {
-  const { playlist, user, file } = await videoWithTwoCuts(false);
-  const item = requireFixture(
-    subsonic.getSubsonicPlaylist(subsonic.idFor("shared", playlist.id), user)?.entry[0],
-  );
-  const copy = requireFixture(
-    await subsonic.createSubsonicPlaylist(user, { name: "Copy", songIds: [item.id] }),
-  );
-  assert.equal(await subsonic.star(user, item.id), true);
-  assert.equal(downloadTracker.getPlaylistSummaries("library").length, 0);
-  const { staticPlaylistJobs } = await import("../../backend/services/playlists/playlistJobs.ts");
-  assert.notEqual(copy.tracks[0]?.membershipId, playlist.tracks[0]?.membershipId);
-  assert.equal(staticPlaylistJobs(copy)[0]?.finalPath, file);
-  config.flowPlaylistConfig.deleteStaticPlaylist(playlist.id);
-  assert.equal(subsonic.getStarred(user).song.length, 1);
-});
-
-test("a video uses the matching cut when the same album track has two files", async () => {
-  const { playlist, jobFor, video, file, user, owner } = await videoWithTwoCuts(true);
-  const {
-    resolveDirectLibraryPlaylistTrack,
-    staticPlaylistTrackSummaries,
-    staticPlaylistStatusCounts,
-    staticPlaylistJobs,
-  } = await import("../../backend/services/playlists/playlistJobs.ts");
-  const { collectPlaylistFileTracks } =
-    await import("../../backend/services/playlists/playlistFileTracks.ts");
-  const saved = requireFixture(config.flowPlaylistConfig.getStaticPlaylist(playlist.id, true));
-  const track = requireFixture(saved.tracks[0]);
-  const { pickPinnedLibraryPath, pinnedLibraryPaths } =
-    await import("../../backend/services/playlists/libraryTrackPin.ts");
-  assert.equal(jobFor(video).finalPath, file);
-  assert.equal(staticPlaylistTrackSummaries([saved]).get(playlist.id)?.[0]?.durationMs, 200_000);
-  assert.equal(resolveDirectLibraryPlaylistTrack(track.membershipId)?.finalPath, file);
-  assert.equal((await collectPlaylistFileTracks(playlist.id))[0]?.path, file);
-  assert.equal(pickPinnedLibraryPath(pinnedLibraryPaths(saved.tracks), track), file);
-
-  const { resolveQueueTracks } = await import("../../backend/services/queueResolution.ts");
-  const refs = [{ jobId: track.membershipId, songId: "song:recording:" + studioId }];
-  const restored = requireFixture(resolveQueueTracks(user, refs)[0]);
-  assert.equal(restored.durationMs, 200_000);
-  assert.equal(restored.streamPath, "/playlists/stream/" + track.membershipId);
-  const { savePlayerQueue, getPlayerQueue } =
-    await import("../../backend/services/playQueueService.ts");
-  const { entryForStreamPath } = await import("../../backend/services/queueEntry.ts");
-  const queue = {
-    entries: [entryForStreamPath(restored.streamPath)],
-    current: 0,
-    positionMs: 42,
-    device: "web",
-  };
-  assert.equal(savePlayerQueue(testUser(owner.id + 1), queue), null);
-  assert.ok(savePlayerQueue(user, queue));
-  assert.equal(getPlayerQueue(user)?.entries[0]?.job?.finalPath, file);
-  const response = await signedInAs(user)
-    .route("/", api)
-    .request("/playlists/jobs/" + playlist.id);
-  assert.equal(response.status, 200);
-  assert.partialDeepStrictEqual(await response.json(), [
-    {
-      id: track.membershipId,
-      usePlaylistStream: true,
-      libraryTrackId: track.libraryTrackId,
-      libraryAlbumId: track.libraryAlbumId,
-    },
-  ]);
-  const item = requireFixture(
-    subsonic.getSubsonicPlaylist(subsonic.idFor("shared", playlist.id), user)?.entry[0],
-  );
-  assert.equal(subsonic.resolveStreamPath(item.id, user), file);
-  assert.equal(item.duration, 200);
-  assert.equal(subsonic.resolveStreamPath(item.id, testUser(owner.id + 1)), null);
-  db.prepare("UPDATE library_media_files SET available = 0 WHERE path = ?").run(file);
-  assert.equal(subsonic.resolveStreamPath(item.id, user), null);
-  assert.deepEqual(resolveQueueTracks(user, refs), [null]);
-  assert.equal(resolveDirectLibraryPlaylistTrack(track.membershipId), null);
-  assert.deepEqual(await collectPlaylistFileTracks(playlist.id), []);
-  assert.deepEqual(staticPlaylistJobs(saved), []);
-  assert.equal(staticPlaylistStatusCounts([saved]).get(saved.id)?.done ?? 0, 0);
+  addDiscoveryFeedback(owner.id, { action: "block_artist", artistName: song.artistName });
+  const blocked = await createPlaylist([video], { ownerUserId: owner.id });
+  assert.equal(blocked.playlist.tracks.length, 0);
 });
 
 test("video titles alone cannot displace a song credit or identify another recording", async () => {

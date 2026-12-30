@@ -660,7 +660,6 @@ export interface PlaylistTracksRow {
   smart_pending: number;
   added_at: number | null;
   source_video_id: string | null;
-  matched_file_id: number | null;
 }
 
 export interface PlaylistsRow {

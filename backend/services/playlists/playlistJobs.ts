@@ -11,7 +11,6 @@ import type { LibraryMediaFilesRow, PlaylistTracksRow } from "../../db/rows.ts";
 
 type HydratedMediaRow = Pick<
   LibraryMediaFilesRow,
-  | "id"
   | "track_id"
   | "album_id"
   | "source"
@@ -36,19 +35,27 @@ type HydratedMediaRow = Pick<
   disc_number: number | null;
 };
 
-const availableMediaSql = `
-  SELECT media.id, media.track_id, media.album_id, media.duration_ms
+const availableTrackIdsStmt = db.prepare<[string], { track_id: number }>(`
+  SELECT DISTINCT track_id
+  FROM library_media_files
+  WHERE track_id IN (SELECT value FROM json_each(?))
+    AND available = 1
+    AND source NOT IN ('flow', 'friend')
+`);
+
+const mediaDurationByTrackIdsStmt = db.prepare<
+  [string],
+  Pick<LibraryMediaFilesRow, "track_id" | "album_id" | "duration_ms">
+>(`
+  SELECT media.track_id, media.album_id, media.duration_ms
   FROM json_each(?) AS wanted
   JOIN library_media_files AS media
     ON media.track_id = wanted.value AND media.available = 1 AND media.source NOT IN ('flow', 'friend')
-`;
-const availableMediaStmt = db.prepare<[string], MediaDurationRow>(availableMediaSql);
-const mediaDurationByTrackIdsStmt = db.prepare<[string], MediaDurationRow>(
-  availableMediaSql + " ORDER BY (media.source = 'aurral') DESC, media.path",
-);
+  ORDER BY (media.source = 'aurral') DESC, media.path
+`);
 
 const hydratedMediaByTrackIdsStmt = db.prepare<[string], HydratedMediaRow>(`
-  SELECT media.id, media.track_id, media.album_id, media.source, media.path, media.format,
+  SELECT media.track_id, media.album_id, media.source, media.path, media.format,
          media.size, media.duration_ms, media.quality_json, media.created_at,
          track.title, track.artist_name AS track_artist, track.mbid AS track_mbid,
          track.artist_mbid AS track_artist_mbid,
@@ -200,7 +207,6 @@ function pickMedia<Row extends MediaDurationRow>(
   const rows = byTrackId.get(track.libraryTrackId);
   const first = rows?.[0];
   if (!first) return null;
-  if (track.matchedFileId) return rows.find((row) => row.id === track.matchedFileId) ?? null;
   if (typeof track.libraryAlbumId === "number") {
     const exact = rows.find((row) => row.album_id === track.libraryAlbumId);
     if (exact) return exact;
@@ -263,22 +269,10 @@ const isNamedLibraryTrack = (
 ): track is PlaylistTrackInput & { artistName: string; trackName: string } =>
   typeof track.artistName === "string" && typeof track.trackName === "string";
 
-function availableMedia(trackIds: number[], statement: typeof availableMediaStmt) {
-  const mediaByTrackId = new Map<number, MediaDurationRow[]>();
-  if (trackIds.length) {
-    for (const row of statement.all(JSON.stringify(trackIds))) {
-      const list = mediaByTrackId.get(row.track_id);
-      if (list) list.push(row);
-      else mediaByTrackId.set(row.track_id, [row]);
-    }
-  }
-  return mediaByTrackId;
-}
-
 function countStatusesForPlaylist(
   tracks: readonly PlaylistTrackInput[],
   statuses: Map<string, string>,
-  mediaByTrackId: Map<number, MediaDurationRow[]>,
+  availableTracks: Set<number>,
 ) {
   const counts: Record<string, number> = {};
   const seenJobIds = new Set<string>();
@@ -289,7 +283,11 @@ function countStatusesForPlaylist(
       seenJobIds.add(canonicalJobId);
       const status = statuses.get(canonicalJobId);
       if (status) counts[status] = (counts[status] ?? 0) + 1;
-    } else if (pickMedia(mediaByTrackId, track) && isNamedLibraryTrack(track)) {
+    } else if (
+      typeof track.libraryTrackId === "number" &&
+      availableTracks.has(track.libraryTrackId) &&
+      isNamedLibraryTrack(track)
+    ) {
       counts.done = (counts.done ?? 0) + 1;
     }
   }
@@ -303,17 +301,19 @@ export function staticPlaylistStatusCounts(
   if (!playlists.length) return countsById;
   const { jobIds, trackIds } = collectStaticTrackIds(playlists);
   const statuses = downloadTracker.getJobStatusesByIds(jobIds);
-  const mediaByTrackId = availableMedia(trackIds, availableMediaStmt);
+  const availableTracks = trackIds.length
+    ? new Set(availableTrackIdsStmt.all(JSON.stringify(trackIds)).map((row) => row.track_id))
+    : new Set<number>();
   for (const playlist of playlists) {
     countsById.set(
       playlist.id,
-      countStatusesForPlaylist(playlist.tracks ?? [], statuses, mediaByTrackId),
+      countStatusesForPlaylist(playlist.tracks ?? [], statuses, availableTracks),
     );
   }
   return countsById;
 }
 
-type MediaDurationRow = Pick<LibraryMediaFilesRow, "id" | "track_id" | "album_id" | "duration_ms">;
+type MediaDurationRow = Pick<LibraryMediaFilesRow, "track_id" | "album_id" | "duration_ms">;
 
 function summarizeTracksForPlaylist(
   tracks: readonly PlaylistTrackInput[],
@@ -348,7 +348,14 @@ export function staticPlaylistTrackSummaries(
   if (!playlists.length) return summariesById;
   const { jobIds, trackIds } = collectStaticTrackIds(playlists);
   const durations = downloadTracker.getJobDurationsByIds(jobIds);
-  const mediaByTrackId = availableMedia(trackIds, mediaDurationByTrackIdsStmt);
+  const mediaByTrackId = new Map<number, MediaDurationRow[]>();
+  if (trackIds.length) {
+    for (const row of mediaDurationByTrackIdsStmt.all(JSON.stringify(trackIds))) {
+      const list = mediaByTrackId.get(row.track_id);
+      if (list) list.push(row);
+      else mediaByTrackId.set(row.track_id, [row]);
+    }
+  }
   for (const playlist of playlists) {
     summariesById.set(
       playlist.id,
@@ -358,23 +365,18 @@ export function staticPlaylistTrackSummaries(
   return summariesById;
 }
 
-// Keep unavailable file matches visible to queue resolution so it cannot
-// silently replace them with a different cut sharing the same recording ID.
 const directStreams = db.prepare<
   [string],
-  Pick<PlaylistTracksRow, "membership_id" | "playlist_id" | "matched_file_id"> &
-    Pick<LibraryMediaFilesRow, "track_id" | "album_id"> & { path: string | null }
+  Pick<PlaylistTracksRow, "membership_id" | "playlist_id"> &
+    Pick<LibraryMediaFilesRow, "path" | "track_id" | "album_id">
 >(`
-  SELECT pt.membership_id, pt.playlist_id, pt.matched_file_id, media.path,
-         pt.library_track_id AS track_id, media.album_id
+  SELECT pt.membership_id, pt.playlist_id, media.path, media.track_id, media.album_id
   FROM playlist_tracks AS pt
-  LEFT JOIN library_media_files AS media
+  JOIN library_media_files AS media
     ON media.track_id = pt.library_track_id AND media.available = 1 AND media.source NOT IN ('flow', 'friend')
-    AND (pt.matched_file_id IS NULL OR media.id = pt.matched_file_id)
   WHERE pt.membership_id IN (SELECT value FROM json_each(?))
     AND pt.canonical_job_id IS NULL
     AND pt.library_track_id IS NOT NULL
-    AND (media.id IS NOT NULL OR pt.matched_file_id IS NOT NULL)
   ORDER BY
     (pt.library_album_id IS NOT NULL AND media.album_id = pt.library_album_id) DESC,
     (media.source = 'aurral') DESC,
@@ -392,7 +394,7 @@ export function directLibraryPlaylistTracks(membershipIds: string[]) {
 
 export function resolveDirectLibraryPlaylistTrack(membershipId: string) {
   const row = directLibraryPlaylistTracks([membershipId]).get(membershipId);
-  return row?.path ? { playlistId: row.playlist_id, finalPath: row.path } : null;
+  return row ? { playlistId: row.playlist_id, finalPath: row.path } : null;
 }
 
 export function playlistJobEntries(

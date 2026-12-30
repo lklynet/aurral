@@ -191,13 +191,16 @@ function videoLibraryCopies(track: PlaylistTrack) {
   return channelCopies.length ? [] : matches;
 }
 
-export function playlistLibraryCopies(track: PlaylistTrack) {
+export function playlistLibraryCopies(track: PlaylistTrack, purpose: "link" | "block") {
   const copies = findLibraryCopies(track);
-  return copies.length ? copies : videoLibraryCopies(track);
+  if (copies.length) return copies;
+  const matches = videoLibraryCopies(track);
+  // A playlist stores the track and album, so playback could choose a different file.
+  return purpose === "link" ? matches.filter(({ fileCount }) => fileCount === 1) : matches;
 }
 
 async function findLibraryTrackMatch(track: PlaylistTrack, readOnlyFolders: readonly string[]) {
-  for (const { trackId, file, album } of playlistLibraryCopies(track)) {
+  for (const { trackId, file, album } of playlistLibraryCopies(track, "link")) {
     if (
       file.source === "readonly" &&
       !readOnlyFolders.some((folder) => isPathWithin(folder, file.path))
@@ -205,12 +208,7 @@ async function findLibraryTrackMatch(track: PlaylistTrack, readOnlyFolders: read
       continue;
     }
     if (await fileExists(file.path)) {
-      return {
-        libraryTrackId: trackId,
-        libraryAlbumId: album.id,
-        albumName: album.title || null,
-        ...(track.sourceIsVideo && { matchedFileId: file.id }),
-      };
+      return { libraryTrackId: trackId, libraryAlbumId: album.id, albumName: album.title || null };
     }
   }
   return null;
@@ -236,7 +234,6 @@ export function keepSongsInLibrary(songKeys: string[]) {
 }
 
 type DirectLibraryMatch = {
-  matchedFileId?: number;
   libraryTrackId: number;
   libraryAlbumId?: number;
   albumName?: string | null;
@@ -251,7 +248,6 @@ async function resolvePinnedDirectMatches(tracks: PlaylistTrack[]) {
     if (pinned && (await fileExists(pinned))) {
       directLibraryByIndex.set(i, {
         libraryTrackId: track.libraryTrackId,
-        matchedFileId: track.matchedFileId,
         libraryAlbumId: track.libraryAlbumId,
       });
     }
@@ -390,7 +386,6 @@ function linkSingleTrackInTransaction(params: {
         canonicalJobId: undefined,
         libraryTrackId: directMatch.libraryTrackId,
         libraryAlbumId: directMatch.libraryAlbumId,
-        ...(directMatch.matchedFileId && { matchedFileId: directMatch.matchedFileId }),
       },
     };
   }

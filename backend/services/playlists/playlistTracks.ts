@@ -37,7 +37,6 @@ export interface PlaylistTrackInput {
   sourceAddedAt?: unknown;
   sourceVideoId?: unknown;
   sourceIsVideo?: unknown;
-  matchedFileId?: unknown;
 }
 
 /** Date an import source reports for a track, or "unknown" when the source knows none. */
@@ -71,18 +70,6 @@ const normalizeAddedDates = (track: PlaylistTrackInput) => {
   return { ...(addedAt && { addedAt }), ...(sourceAddedAt && { sourceAddedAt }) };
 };
 
-const normalizeVideoFields = (track: PlaylistTrackInput) => {
-  const sourceVideoId = normalizedSourceVideoId(track.sourceVideoId);
-  const matchedFileId = positiveInteger(track.matchedFileId);
-  return {
-    ...(sourceVideoId && {
-      sourceVideoId,
-      ...(track.sourceIsVideo === true && { sourceIsVideo: true }),
-      ...(matchedFileId && { matchedFileId }),
-    }),
-  };
-};
-
 const normalizeOptionalTrackExtras = (track: PlaylistTrackInput) => {
   const releaseMbid = firstText(track.releaseMbid);
   const trackNumber = positiveInteger(track.trackNumber);
@@ -92,8 +79,8 @@ const normalizeOptionalTrackExtras = (track: PlaylistTrackInput) => {
   const libraryAlbumId = positiveInteger(track.libraryAlbumId);
   const membershipId = String(track.membershipId || "").trim();
   const addedByUserId = positiveInteger(track.addedByUserId);
+  const sourceVideoId = normalizedSourceVideoId(track.sourceVideoId);
   return {
-    ...normalizeVideoFields(track),
     ...(UUID_REGEX.test(releaseMbid) && { releaseMbid }),
     ...(trackNumber && { trackNumber }),
     ...(discNumber && { discNumber }),
@@ -102,6 +89,10 @@ const normalizeOptionalTrackExtras = (track: PlaylistTrackInput) => {
     ...(libraryAlbumId && { libraryAlbumId }),
     ...(membershipId && { membershipId }),
     ...(addedByUserId && { addedByUserId }),
+    ...(sourceVideoId && {
+      sourceVideoId,
+      ...(track.sourceIsVideo === true && { sourceIsVideo: true }),
+    }),
     ...normalizeAddedDates(track),
   };
 };

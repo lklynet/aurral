@@ -128,7 +128,7 @@ const filterBlockedPlaylistTracks = (ownerUserId: unknown, tracks: PlaylistTrack
     // A blocked recording must not fall through to a new job under the channel name.
     return (
       !track.sourceIsVideo ||
-      !playlistLibraryCopies(track).some(({ copy }) => matchesArtistKeys(copy, blocked))
+      !playlistLibraryCopies(track, "block").some(({ copy }) => matchesArtistKeys(copy, blocked))
     );
   });
 };

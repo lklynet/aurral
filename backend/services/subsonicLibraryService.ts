@@ -6,13 +6,11 @@ import * as v from "valibot";
 import { lenientCount, lenientText } from "./integrationData.ts";
 import { audioContentType } from "./audioFileStream.ts";
 import {
-  directLibraryPlaylistTracks,
   playlistJobEntries,
   staticPlaylistJobs,
   staticPlaylistTrackSummaries,
 } from "./playlists/playlistJobs.ts";
 import { randomUUID } from "node:crypto";
-import { playlistAccessFor } from "./downloadJobs/jobAccess.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import { dbOps, userOps } from "../db/helpers/index.ts";
 import { db } from "../config/db-sqlite.ts";
@@ -1326,8 +1324,6 @@ function toPlaylistSong(
       })
     : null;
   if (owned) {
-    // A Library song ID only identifies an album track, which may have other cuts.
-    const id = listed.matchedFileId ? playlistSongId("shared-song", playlist.id, job) : null;
     return {
       ...toSong(
         {
@@ -1337,15 +1333,9 @@ function toPlaylistSong(
           ratings: viewer.ratings,
           playStats: viewer.playStats,
         },
-        id
-          ? {
-              ...owned.track,
-              files: owned.track.files.filter((file) => file.path === job.finalPath),
-            }
-          : owned.track,
+        owned.track,
         playlistCopyAlbum(owned, listed),
       ),
-      ...(id && { id, path: id }),
       ...(customCoverArt && { coverArt: customCoverArt }),
     };
   }
@@ -1362,27 +1352,16 @@ function playlistOwnsJob(
   if (!playlist || !job) return false;
   if (String(job.playlistType || "") === String(playlist.id || "")) return true;
   return (playlist.tracks || []).some(
-    (track) =>
-      track.canonicalJobId === job.id ||
-      (Boolean(track.matchedFileId) && track.membershipId === job.id),
+    (track) => String(track.canonicalJobId || "") === String(job.id || ""),
   );
 }
-
-const matchedPlaylistTrack = (playlist: PlaylistOwner, key: string) =>
-  playlist.tracks?.find((track) => track.matchedFileId && track.membershipId === key);
 
 // A flow song id names the song, not the job that downloaded it, so look through
 // the flow's current jobs as well. Ids a client still holds from before are the
 // job id, and resolve directly for as long as that job exists.
 function jobForPlaylistSongKey(playlist: PlaylistOwner, songKind: string, key: string) {
   const direct = downloadTracker.getJob(key);
-  if (direct) return direct;
-  if (songKind === "shared-song") {
-    const track = matchedPlaylistTrack(playlist, key);
-    return track
-      ? (playlistJobEntries({ id: playlist.id, tracks: [track] })[0]?.job ?? null)
-      : null;
-  }
+  if (direct || songKind !== "flow-song") return direct ?? null;
   return playlistJobs(playlist).find((job) => flowSongIdentity(job) === key) ?? null;
 }
 
@@ -1625,7 +1604,7 @@ function resolvePlaylistSongEntry(
     viewerForTargets(user, targets, Boolean(owned)),
     owned,
     customArtwork.get(String(job.id)) || null,
-    matchedPlaylistTrack(playlist, job.id) ?? job,
+    job,
     owned ? null : singlePathLoudness(job.finalPath),
   );
   return {
@@ -1970,20 +1949,10 @@ const resolvePlaylistSong = (
   const kind = parsed.kind === "flow-song" ? "flow" : "shared";
   const playlist = findPlaylist(user, idFor(kind, parsed.key.slice(0, separator)));
   if (!playlist) return null;
-  const key = parsed.key.slice(separator + 1);
-  const job = jobForPlaylistSongKey(playlist, parsed.kind, key);
+  const job = jobForPlaylistSongKey(playlist, parsed.kind, parsed.key.slice(separator + 1));
   if (!playlistOwnsJob(playlist, job) && job?.playlistType !== "library") return null;
   const track = trackFromJob(job);
-  if (!track) return null;
-  const matched = matchedPlaylistTrack(playlist, key);
-  if (matched) {
-    track.libraryTrackId = matched.libraryTrackId;
-    track.libraryAlbumId = matched.libraryAlbumId;
-    track.sourceVideoId = matched.sourceVideoId;
-    track.sourceIsVideo = matched.sourceIsVideo;
-    track.matchedFileId = matched.matchedFileId;
-  }
-  return { kind, playlist, job, track };
+  return track ? { kind, playlist, job, track } : null;
 };
 
 const libraryTrackIdsByKeysStmt = db
@@ -2403,18 +2372,14 @@ function resolveStarTargets(user: SubsonicUser, values: string[], skipLibraryVal
   const starTargets = values.map(starTarget);
   const parsed = starTargets.flatMap((target) => (target ? [target] : []));
   if (!starTargets.length || parsed.length !== starTargets.length || !user?.id) return null;
-  const playlistSongs = parsed.map((target, index) => {
-    if (!["flow-song", "shared-song"].includes(target.kind)) return null;
-    const song = resolvePlaylistSong(user, idFor(target.kind, target.key));
-    // A file-specific playlist ID can disappear while the Library song stays starred.
-    if (!song?.track.matchedFileId || !song.track.libraryTrackId) return song;
-    const row = libraryTrackKey.get(song.track.libraryTrackId);
-    if (row) parsed[index] = { kind: "song", key: row.identity_key };
-    return null;
-  });
   const libraryTargets = parsed
     .filter((target) => ["artist", "album", "song"].includes(target.kind))
     .map((target) => idFor(target.kind, target.key));
+  const playlistSongs = parsed.map((target) =>
+    ["flow-song", "shared-song"].includes(target.kind)
+      ? resolvePlaylistSong(user, idFor(target.kind, target.key))
+      : null,
+  );
   const libraryTargetKeys = skipLibraryValidation
     ? null
     : getLibraryFavoriteTargetKeys(libraryTargets);
@@ -3529,25 +3494,20 @@ function playlistSongIdsFor(user: SubsonicUser) {
 }
 
 export function songIdsForQueueEntries(user: SubsonicUser, entries: (QueueEntry | null)[]) {
-  const ids = entries.flatMap((entry) => (entry && "jobId" in entry ? [entry.jobId] : []));
-  const jobs = downloadTracker.getJobs(ids);
+  const jobs = downloadTracker.getJobs(
+    entries.flatMap((entry) => (entry && "jobId" in entry ? [entry.jobId] : [])),
+  );
   const playableJob = (entry: QueueEntry | null) => {
     const job = entry && "jobId" in entry ? jobs.get(entry.jobId) : undefined;
     return job && isPlayableJob(job) ? job : null;
   };
   const owned = resolveLibraryTracks(entries.map((entry) => trackFromJob(playableJob(entry))));
   const playlistSongId = playlistSongIdsFor(user);
-  const direct = directLibraryPlaylistTracks(ids.filter((id) => !jobs.has(id)));
-  const access = playlistAccessFor(user ?? undefined);
   return entries.map((entry, index) => {
     if (!entry) return null;
     if ("trackId" in entry) {
       const row = libraryTrackKey.get(entry.trackId);
       return row ? idFor("song", row.identity_key) : null;
-    }
-    const member = direct.get(entry.jobId);
-    if (member?.matched_file_id && member.path && access.canAccessStatic(member.playlist_id)) {
-      return idFor("shared-song", `${member.playlist_id}:${entry.jobId}`);
     }
     const job = playableJob(entry);
     if (!job) return null;

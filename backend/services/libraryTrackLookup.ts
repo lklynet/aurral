@@ -1057,6 +1057,7 @@ function evaluateLibraryCopyFile(
       : Infinity;
   return {
     trackId: entry.id,
+    fileCount: entry.files.length,
     copy: { artistName: copy.artistName, trackName: copy.trackName, artistMbid: entry.artistMbid },
     file,
     album,

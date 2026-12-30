@@ -57,10 +57,6 @@ test("playlist playback uses the Library file even if a refresh replaces the pla
   const job = { id: "membership", status: "done", libraryAlbumId: 7, libraryTrackId: 42 } as const;
   assert.equal(getPlaylistTrackStreamUrl(job), "/api/library/stream/7/42");
   assert.equal(
-    getPlaylistTrackStreamUrl({ ...job, usePlaylistStream: true }),
-    "/api/playlists/stream/membership",
-  );
-  assert.equal(
     getPlaylistTrackStreamUrl({ ...job, status: "saved" }),
     "/api/playlists/stream/membership",
   );
