@@ -664,6 +664,7 @@ test("normalizes YouTube Music import sources without a schema migration", () =>
     lastSyncFailedAt: null,
     lastSyncError: null,
     lastSyncTrackCount: 8,
+    sourceVersion: null,
   });
 });
 

@@ -115,6 +115,7 @@ interface StoredImportSource {
   lastSyncFailedAt?: unknown;
   lastSyncError?: unknown;
   lastSyncTrackCount?: unknown;
+  sourceVersion?: unknown;
 }
 
 interface StoredStaticPlaylist {
@@ -345,6 +346,7 @@ export function normalizeImportSource(value: StoredImportSource | null | undefin
     lastSyncFailedAt: positiveTimestampOrNull(value.lastSyncFailedAt),
     lastSyncError: trimmedOrNull(value.lastSyncError),
     lastSyncTrackCount: finiteNumberOrNull(value.lastSyncTrackCount),
+    sourceVersion: trimmedOrNull(value.sourceVersion),
   };
 }
 
