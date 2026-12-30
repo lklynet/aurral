@@ -913,7 +913,6 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         .map((track) => normalizeQueueTrack(track))
         .filter((track) => track.src);
       if (normalized.length === 0) return false;
-      systemMediaGuard.reset();
       dispatch({
         type: "PLAY_QUEUE",
         tracks: normalized,
@@ -923,7 +922,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       });
       return true;
     },
-    [dispatch, systemMediaGuard],
+    [dispatch],
   );
 
   const playTrack = useCallback(
@@ -1048,11 +1047,10 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         .map((track) => ({ ...track, queueSource: source }));
       if (!normalized.some(canQueueTrack)) return false;
       const started = stateRef.current.currentIndex < 0;
-      systemMediaGuard.reset();
       dispatch({ type: "INSERT_TRACKS", tracks: normalized, position, source });
       return started ? "started" : "queued";
     },
-    [dispatch, systemMediaGuard],
+    [dispatch],
   );
 
   const queueNext = useCallback(
@@ -1096,7 +1094,6 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   );
 
   const togglePlayPause = useCallback(() => {
-    systemMediaGuard.reset();
     const { queue, error } = stateRef.current;
     if (queue.length === 0) return;
     if (error) {
@@ -1118,12 +1115,11 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       if (stateRef.current.missingStreak > 0) dispatch({ type: "CLEAR_ERROR" });
       loadTrackAtIndex(stateRef.current.currentIndex);
     }
-  }, [dispatch, engine, loadTrackAtIndex, systemMediaGuard]);
+  }, [dispatch, engine, loadTrackAtIndex]);
 
   const playNext = useCallback(() => {
-    systemMediaGuard.reset();
     dispatch({ type: "NEXT" });
-  }, [dispatch, systemMediaGuard]);
+  }, [dispatch]);
 
   const updatePositionState = useCallback(
     (position = engine.getPosition()) => {
@@ -1153,7 +1149,6 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
 
   const seek = useCallback(
     (position: number) => {
-      systemMediaGuard.reset();
       const { duration } = engine.getSnapshot();
       if (!Number.isFinite(position)) return;
       const target = Math.max(0, duration > 0 ? Math.min(position, duration) : position);
@@ -1161,11 +1156,10 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       updatePositionState(target);
       syncDesktopNowPlaying(target);
     },
-    [engine, syncDesktopNowPlaying, systemMediaGuard, updatePositionState],
+    [engine, syncDesktopNowPlaying, updatePositionState],
   );
 
   const playPrevious = useCallback(() => {
-    systemMediaGuard.reset();
     const s = stateRef.current;
     if (s.queue.length === 0) return;
     if (shouldRestartTrack(s, engine.getPosition())) {
@@ -1173,15 +1167,14 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       return;
     }
     dispatch({ type: "PREVIOUS" });
-  }, [dispatch, engine, seek, systemMediaGuard]);
+  }, [dispatch, engine, seek]);
 
   const skipTo = useCallback(
     (playbackIndex: number) => {
       if (playbackIndex === stateRef.current.currentIndex) return;
-      systemMediaGuard.reset();
       dispatch({ type: "SKIP_TO", index: playbackIndex });
     },
-    [dispatch, systemMediaGuard],
+    [dispatch],
   );
 
   const isRunning = useCallback(() => {
@@ -1202,7 +1195,6 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   );
 
   const clearQueue = useCallback(() => {
-    systemMediaGuard.reset();
     const stopped = stateRef.current;
     const track = trackAt(stopped, stopped.currentIndex);
     const position = positionOf(stopped, track);
@@ -1232,7 +1224,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       resumeAtRef.current = { entryId: restoredTrack.entryId, position };
       dispatch(action);
     };
-  }, [device, dispatch, engine, isRunning, owner, positionOf, systemMediaGuard]);
+  }, [device, dispatch, engine, isRunning, owner, positionOf]);
 
   const markSaved = useCallback((changed: number) => {
     remoteSeenRef.current = Math.max(remoteSeenRef.current, changed);
@@ -1296,7 +1288,6 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const takeRemote = useCallback(
     (queue: RemoteQueue, autoplay: boolean) => {
       if (!owner) return;
-      systemMediaGuard.reset();
       remoteSeenRef.current = Math.max(remoteSeenRef.current, queue.changed);
       remoteSentRef.current = null;
       setRemoteOffer(null);
@@ -1322,7 +1313,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       applyAction(action);
       writeStoredQueue(serializeQueue(restored, { owner, position, seen: remoteSeenRef.current }));
     },
-    [engine, owner, systemMediaGuard],
+    [engine, owner],
   );
 
   const applyPulledRemote = useCallback(
@@ -1399,7 +1390,6 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
 
   const applyResolvedQueue = useCallback(
     (resolution: QueueAction, resolvedOwner: string, autoplay: boolean) => {
-      systemMediaGuard.reset();
       const cur = stateRef.current;
       const next = queueReducer(cur, resolution);
       if (!hasResolvedQueueChanges(cur, next)) return false;
@@ -1423,7 +1413,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       }
       return true;
     },
-    [loadTrack, positionOf, showInfo, systemMediaGuard],
+    [loadTrack, positionOf, showInfo],
   );
 
   useEffect(() => {
@@ -1703,11 +1693,9 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       systemMediaGuard.reset();
       if (action === "playpause") togglePlayPause();
       else handlers[action]();
-      systemMediaGuard.reset();
     };
     window.addEventListener("keydown", handleMediaKey);
     const stopTrayCommands = desktop?.on("media:command", (command) => {
-      systemMediaGuard.reset();
       if (command === "toggle") togglePlayPause();
       else if (command === "next") playNext();
       else playPrevious();
@@ -1753,7 +1741,6 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   }, [engine]);
 
   const playLocal = useCallback((): Promise<AudioPlayAttemptResult> => {
-    systemMediaGuard.reset();
     const currentState = stateRef.current;
     if (currentState.queue.length === 0 || currentState.currentIndex < 0) {
       return Promise.resolve("failed");
@@ -1771,7 +1758,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     if (currentState.missingStreak > 0) dispatch({ type: "CLEAR_ERROR" });
     loadTrack(currentState, currentState.currentIndex, { autoplay: true });
     return engine.waitForPlayResult();
-  }, [dispatch, engine, loadTrack, systemMediaGuard]);
+  }, [dispatch, engine, loadTrack]);
 
   const exportLocalSnapshot = useCallback((): ConnectTransferPayload | null => {
     const s = stateRef.current;
@@ -1790,7 +1777,6 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
 
   const importLocalSnapshot = useCallback(
     async (snapshot: ConnectTransferPayload) => {
-      systemMediaGuard.reset();
       const restored = deserializeTransferPayload(snapshot);
       const action: QueueAction = {
         type: "RESTORE_QUEUE",
@@ -1829,11 +1815,10 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         revision: nextState.queueRevision,
       };
     },
-    [engine, loadTrack, systemMediaGuard],
+    [engine, loadTrack],
   );
 
   const clearLocalSilently = useCallback(() => {
-    systemMediaGuard.reset();
     loadedSignatureRef.current = null;
     ownsQueueRef.current = false;
     resumeAtRef.current = null;
@@ -1841,7 +1826,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     engine.unload();
     applyAction({ type: "CLEAR_QUEUE" });
     writeStoredQueue(null);
-  }, [engine, systemMediaGuard]);
+  }, [engine]);
 
   useEffect(() => {
     pendingUndosRef.current.clear();

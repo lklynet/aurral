@@ -53,12 +53,9 @@ export function mediaSessionPosition(duration: number, position: number) {
   };
 }
 
-/**
- * On macOS, the system media controls can send Pause when the Mac sleeps and Play
- * when it wakes, even when the player was already paused. Remember a system Pause
- * on a paused player so the matching wake Play stays paused instead of being
- * mistaken for someone pressing Play.
- */
+// Safari sends Pause when a Mac sleeps and Play when it wakes, even to a paused
+// player. A Pause that finds the player already paused marks the next Play as
+// that wake, not someone pressing Play.
 export function createSystemMediaControlGuard() {
   let pausedBySystem = false;
 
