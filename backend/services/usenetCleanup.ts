@@ -7,7 +7,13 @@ import { getPathMappings, resolveLocalPath } from "./pathMappings.ts";
 import type { NzbgetClient } from "./nzbgetClient.ts";
 
 const isPresent = (value: string | null): value is string => Boolean(value);
-const realpathOr = (dir: string) => fs.realpath(dir).catch(() => dir);
+// A missing path resolves through its nearest folder that exists, so it still
+// compares with resolved paths when a link leads there.
+const realpathOr = (dir: string): Promise<string> =>
+  fs.realpath(dir).catch(async () => {
+    const parent = path.dirname(dir);
+    return parent === dir ? dir : path.join(await realpathOr(parent), path.basename(dir));
+  });
 
 function safePathParts(value: unknown) {
   const parts = String(value || "").split(/[\\/]/);
@@ -268,8 +274,9 @@ async function checkMissingSabnzbdStorage(
 ) {
   if (client !== "sabnzbd" || status !== "Completed") return;
   // A reachable download root does not imply its separately mounted category is reachable.
+  const missing = await realpathOr(target);
   const [parent] = parents
-    .filter((candidate) => isPathInsideRoot(target, candidate))
+    .filter((candidate) => isPathInsideRoot(missing, candidate))
     .sort((a, b) => b.length - a.length);
   if (!parent || !(await lstatIfExists(parent))?.isDirectory())
     throw new Error("SABnzbd completed download path is unavailable");

@@ -310,6 +310,25 @@ test("removes history for an absent download in the old destination", async () =
   assert.equal(listed(), false);
 });
 
+test("removes history for an absent download when the completed folder is a link", async () => {
+  const link = `${root}-link`;
+  await fs.symlink(root, link, "junction");
+  const categoryDir = path.join(link, "music");
+  const job = {
+    nzo_id: "job",
+    status: "Completed",
+    storage: path.join(categoryDir, "gone", "track.flac"),
+    path: path.join(link, "incomplete", "release"),
+    category: "aurral",
+  };
+  const { client, listed } = serveHistory("sabnzbd", job, [{ name: "aurral", dir: categoryDir }]);
+
+  await assert.rejects(client.deleteHistoryItem("job", { deleteFiles: true }), /unavailable/);
+  await fs.mkdir(categoryDir);
+  assert.equal(await client.deleteHistoryItem("job", { deleteFiles: true }), true);
+  assert.equal(listed(), false);
+});
+
 test.each([
   { name: "in the temporary folder", storage: "incomplete/release" },
   { name: "in the completed folder", storage: "aurral/_FAILED_release" },
