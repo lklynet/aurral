@@ -130,7 +130,7 @@ const normalizedField = (value: unknown, lowercase = false) => {
 };
 
 export const buildPlaylistTrackIdentity = (track: PlaylistTrackInput | null | undefined) => {
-  if (!track) return "\u0001\u0001\u0001\u0001\u0001\u0001";
+  if (!track) return "\u0001\u0001\u0001\u0001\u0001";
   const sourceVideoId = normalizedSourceVideoId(track.sourceVideoId);
   return [
     normalizedField(track.artistName, true),
@@ -139,7 +139,6 @@ export const buildPlaylistTrackIdentity = (track: PlaylistTrackInput | null | un
     normalizedField(track.artistMbid),
     normalizedField(track.albumMbid),
     normalizedField(track.trackMbid),
-    normalizedField(track.releaseYear),
     ...(sourceVideoId ? [sourceVideoId] : []),
   ].join("\u0001");
 };
