@@ -80,7 +80,7 @@ export function TrackDownloadButton({
   const Icon = download.status ? actionIcons[download.status] : Download;
   return (
     <TooltipButton
-      className="native-library-track__download"
+      className={`native-library-track__download${download.status ? "" : " native-library-track__hover-action"}`}
       onClick={download.onSelect}
       onPointerDown={download.onPrepareNow}
       onMouseEnter={download.onPrepare}
