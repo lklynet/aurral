@@ -890,7 +890,7 @@ function reduceRemoveEntry(
 
 const MISSING_PREVIEWS = 2;
 // Radio skips new songs that can't play, but stops when YouTube plays none at all.
-const MISSING_FULL_SONGS = 6;
+export const MISSING_FULL_SONGS = 6;
 
 const missingLimit = (track: QueueEntry | undefined) =>
   track && isFullSong(track) ? MISSING_FULL_SONGS : MISSING_PREVIEWS;

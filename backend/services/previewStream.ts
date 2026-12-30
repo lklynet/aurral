@@ -3,7 +3,7 @@ import createCache from "./apiClients/simpleCache.ts";
 import { pauseYoutube, youtubeLimited } from "./apiClients/youtubeLimit.ts";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
 import { fetchAudioRange } from "./ytdlpFast.ts";
-import { linkExpiresAt, type DirectAudio } from "./ytdlpProcess.ts";
+import { clearAudioLinks, linkExpiresAt, type DirectAudio } from "./ytdlpProcess.ts";
 import {
   deniedVideos,
   resolvePreviewHere,
@@ -29,6 +29,7 @@ type Transfer = {
 const pending = new Map<string, Transfer>();
 
 export function clearPreviews() {
+  clearAudioLinks();
   resolutions.flushAll();
   blocks.flushAll();
 }

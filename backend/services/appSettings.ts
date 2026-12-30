@@ -19,6 +19,7 @@ import { logger } from "./logger.ts";
 import { normalizeQualityProfile } from "./qualityProfileModel.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { downloadClientRegistry, getDownloadClient } from "./download/downloadClientSettings.ts";
+import { clearPreviews } from "./previewStream.ts";
 import { enqueueSystemTask } from "./jobs/systemTasks.ts";
 
 const objectValue = v.record(v.string(), v.unknown());
@@ -453,6 +454,7 @@ async function applySavedSettingsSideEffects({
   }
   downloadClientRegistry.updateConfig(updatedSettings.integrations);
   getDownloadClient("ytdlp").keepRunning();
+  clearPreviews();
   const folderChanged = path.resolve(resolveDownloadRoot()) !== libraryFolder;
   if (folderChanged) scheduleLibraryScan();
   if (input.integrations?.slskd !== undefined || folderChanged) {

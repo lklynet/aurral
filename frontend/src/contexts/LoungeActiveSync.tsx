@@ -324,9 +324,11 @@ export default function LoungeActiveSync({
   // Listeners stream from the host's Library, so they would hear nothing during a new song.
   useEffect(() => {
     if (!hostSyncReady) return;
-    for (const { track } of audio.upcoming) {
+    const next = audio.upcoming.filter(({ track }) => {
       if (isFullSong(track)) audio.removeFromQueue(track.entryId);
-    }
+      return !isFullSong(track);
+    });
+    if (next.length > 0 && audio.currentTrack && isFullSong(audio.currentTrack)) audio.playNext();
   }, [audio, hostSyncReady]);
 
   useEffect(() => {

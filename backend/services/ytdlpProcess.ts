@@ -157,7 +157,6 @@ class YtdlpProcess {
   constructor(setup: YtdlpSetup, key: string) {
     this.key = key;
     this.ready = this.start(setup);
-    this.ready.catch(() => undefined);
   }
 
   private async start({ binary, cookiesPath }: YtdlpSetup) {
@@ -230,7 +229,7 @@ class YtdlpProcess {
   async request(payload: { url: string; refresh: boolean }, timeoutMs: number) {
     await this.ready;
     const child = this.child;
-    if (this.dead || !child) throw new Error("yt-dlp stopped");
+    if (this.dead || !child || youtubeLimited()) throw new Error("yt-dlp stopped");
     const reply = this.nextLine(timeoutMs);
     child.stdin.write(`${JSON.stringify(payload)}\n`);
     return JSON.parse(await reply) as unknown;
@@ -258,7 +257,9 @@ class YtdlpProcess {
 const processes = new Set<YtdlpProcess>();
 const unsupported = new Map<string, number>();
 const waiters: (() => void)[] = [];
-let stops = 0;
+// Songs still waiting give up once yt-dlp stops or gets a new setup.
+let generation = 0;
+let currentKey = "";
 
 // Tests and Eden bring a stand-in yt-dlp that has no Python to load the plugin.
 const isAllowed = (allowInTest: boolean) =>
@@ -277,6 +278,7 @@ export function canKeepYtdlpRunning(setup: YtdlpSetup, { allowInTest = false } =
 function release(entry: YtdlpProcess) {
   entry.busy = false;
   if (entry.dead) processes.delete(entry);
+  else if (entry.key !== currentKey) entry.stop();
   waiters.shift()?.();
   if (!entry.dead && processes.size > 1) {
     entry.idleTimer = setTimeout(() => {
@@ -287,6 +289,8 @@ function release(entry: YtdlpProcess) {
 }
 
 function launch(setup: YtdlpSetup, key: string) {
+  if (key !== currentKey) generation++;
+  currentKey = key;
   for (const entry of processes) if (entry.key !== key && !entry.busy) entry.stop();
   const entry = new YtdlpProcess(setup, key);
   processes.add(entry);
@@ -315,9 +319,9 @@ function waitForRelease(timeoutMs: number) {
 
 // The running process is usually free again before a second one could start.
 async function borrow(setup: YtdlpSetup, key: string) {
-  const startedAt = stops;
+  const startedAt = generation;
   for (let waited = false; ; waited = true) {
-    if (stops !== startedAt || youtubeLimited()) throw new Error("yt-dlp stopped");
+    if (generation !== startedAt || youtubeLimited()) throw new Error("yt-dlp stopped");
     const live = [...processes].filter((entry) => entry.key === key && !entry.dead);
     const free = live.find((entry) => !entry.busy);
     if (free) {
@@ -342,8 +346,10 @@ export function keepYtdlpRunning(setup: YtdlpSetup, { allowInTest = false } = {}
   );
 }
 
+export const clearAudioLinks = () => links.clear();
+
 export function stopYtdlpProcesses() {
-  stops++;
+  generation++;
   links.clear();
   unsupported.clear();
   for (const entry of processes) entry.stop();
@@ -378,6 +384,10 @@ async function extract(
     if (reply.protocol !== "https" && reply.protocol !== "http") return null;
     const audio = v.safeParse(directAudioSchema, reply);
     return audio.success ? audio.output : null;
+  } catch (error) {
+    // The next song waits for this process, so it has to learn about the limit first.
+    if (isRateLimitMessage(asAppError(error)?.message || "")) pauseYoutube();
+    throw error;
   } finally {
     release(entry);
   }
@@ -391,10 +401,7 @@ function findLink(id: string) {
 
 function reportFailure(url: string, error: unknown) {
   const reason = asAppError(error)?.message || String(error);
-  if (isRateLimitMessage(reason)) {
-    pauseYoutube();
-    throw error;
-  }
+  if (isRateLimitMessage(reason)) throw error;
   logger.debug("ytdlp", "Could not get a song's audio link", { url, reason });
   return null;
 }

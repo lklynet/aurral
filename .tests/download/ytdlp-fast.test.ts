@@ -258,6 +258,32 @@ test("stopping yt-dlp starts no other for the songs still waiting", withPython, 
   assert.equal((await read()).filter((line) => line.startsWith("song")).length, 3);
 });
 
+test("a waiting song gives up after a limit or a new setup", withPython, async () => {
+  const audio = { url: "https://audio.googlevideo.com/song", size: 1234 };
+  const old = await fakeYtdlp("old-setup", audio);
+  const next = await fakeYtdlp("new-setup", audio);
+  const songs = async ({ read }: typeof old) =>
+    (await read()).flatMap((line) => (line.startsWith("song") ? [line.split(" ")[1]] : []));
+  assert.ok(await audioOf(old.binary, "one"));
+  const earlier = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 30 * 60_000);
+  const [, behind] = await Promise.allSettled([
+    audioOf(old.binary, "limited"),
+    audioOf(old.binary, "behind"),
+  ]);
+  earlier.mockRestore();
+  assert.deepEqual(behind, { status: "fulfilled", value: null });
+  assert.deepEqual(await songs(old), ["one", "limited"]);
+
+  const results = Promise.all([audioOf(old.binary, "slow"), audioOf(old.binary, "behind")]);
+  assert.ok(await audioOf(next.binary, "one"));
+  const [playing, waiting] = await results;
+  assert.ok(playing);
+  assert.equal(waiting, null);
+  assert.ok(await audioOf(next.binary, "two"));
+  await vi.waitFor(async () => assert.equal((await old.read()).at(-1), "exit"));
+  assert.deepEqual(await songs(old), ["one", "limited", "slow"]);
+});
+
 test("a download cancelled before it starts asks for no audio", async () => {
   const getAudio = vi.fn(() => Promise.reject(new Error("late")));
   const options = { url: songUrl("one"), directory: tempDir, isSong: true, timeoutMs: 1000 };

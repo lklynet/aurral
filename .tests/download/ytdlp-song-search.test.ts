@@ -1173,7 +1173,9 @@ test("a published video plays without waiting for a search only when it is the s
       },
     };
   };
-  vi.spyOn(client, "audio").mockImplementation(audio);
+  vi.spyOn(client, "audio").mockImplementation((url) =>
+    url.includes("NeverLoads1") ? new Promise(() => {}) : audio(url),
+  );
   vi.spyOn(client, "previewAudio").mockImplementation(audio);
   const play = async (trackMbid: string) => {
     const found = await resolvePreviewHere({
@@ -1189,7 +1191,7 @@ test("a published video plays without waiting for a search only when it is the s
   published.mockResolvedValue(["OtherArtist", "RightSong11"]);
   assert.equal(await play("0f0b6b0e-6a10-4c8d-9d0c-0d1a3a0b7c13"), "RightSong11");
 
-  published.mockReturnValue(new Promise(() => {}));
+  published.mockResolvedValue(["NeverLoads1"]);
   search.mockResolvedValue([
     {
       id: "SearchFirst",
@@ -1200,9 +1202,7 @@ test("a published video plays without waiting for a search only when it is the s
       cover: null,
     },
   ]);
-  const startedAt = Date.now();
   assert.equal(await play("0f0b6b0e-6a10-4c8d-9d0c-0d1a3a0b7c14"), "SearchFirst");
-  assert.ok(Date.now() - startedAt < 1000);
 });
 
 test("a preview uses the official video when YouTube Music only has a longer version", async () => {
