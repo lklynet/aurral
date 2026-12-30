@@ -693,16 +693,24 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     (s: QueueState, playbackIndex: number, options?: LoadTrackOptions) => void
   >(() => {});
 
-  const noteFullSong = useCallback((track: QueueEntry, playable: boolean) => {
-    if (!isFullSong(track)) return;
-    const { ids, inARow } = failedSongsRef.current;
-    failedSongsRef.current = {
-      ids: playable || !track.trackMbid ? ids : [...ids, track.trackMbid],
-      inARow: playable ? 0 : inARow + 1,
-    };
-  }, []);
-
   // Every new song failing means YouTube is the problem, so the station stays in the Library.
+  const noteFullSong = useCallback(
+    (track: QueueEntry, playable: boolean) => {
+      if (!isFullSong(track)) return;
+      const { ids, inARow } = failedSongsRef.current;
+      failedSongsRef.current = {
+        ids: playable || !track.trackMbid ? ids : [...ids, track.trackMbid],
+        inARow: playable ? 0 : inARow + 1,
+      };
+      if (failedSongsRef.current.inARow < MISSING_FULL_SONGS) return;
+      for (const upcoming of getUpcomingTracks(stateRef.current)) {
+        if (isFullSong(upcoming.track))
+          dispatch({ type: "REMOVE_ENTRY", entryId: upcoming.track.entryId });
+      }
+    },
+    [dispatch],
+  );
+
   const wantsNewSongs = useCallback(
     () =>
       hasFeature("radioNewSongs") &&
@@ -754,8 +762,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
           if (trackAt(cur, cur.currentIndex)?.entryId !== track.entryId) return;
           if (missing) {
             resumeAtRef.current = null;
-            dispatch({ type: "REMOVE_MISSING", entryId: track.entryId, autoplay });
             noteFullSong(track, false);
+            dispatch({ type: "REMOVE_MISSING", entryId: track.entryId, autoplay });
             if (skipsQuietly(track, cur)) return;
             showInfo(
               track.isPreview
@@ -842,14 +850,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         if (controller.signal.aborted || !isFullSong(upcomingTrack)) return;
         noteFullSong(upcomingTrack, playable);
         // Radio moves on to the next song instead of playing half a minute of this one.
-        if (playable) return;
-        const failed =
-          failedSongsRef.current.inARow < MISSING_FULL_SONGS
-            ? [upcomingTrack]
-            : getUpcomingTracks(stateRef.current)
-                .map(({ track }) => track)
-                .filter(isFullSong);
-        for (const { entryId } of failed) dispatch({ type: "REMOVE_ENTRY", entryId });
+        if (!playable) dispatch({ type: "REMOVE_ENTRY", entryId: upcomingTrack.entryId });
       },
       controller.signal,
     );
