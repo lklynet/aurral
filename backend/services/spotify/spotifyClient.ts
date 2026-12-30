@@ -187,14 +187,14 @@ async function renewFailure(response: Response) {
     await response.body?.cancel();
     return renewUnavailableError(response.status);
   }
+  // The reply can be another site's error page, so only its short reason is kept.
   const body = await response.text().catch(() => "");
+  const reason = /"error"\s*:\s*"([a-z_]{1,40})"/.exec(body)?.[1];
   const error: SpotifyError = new Error(
-    body || `Spotify token refresh failed (${response.status})`,
+    `Spotify token refresh failed (${response.status}${reason ? `: ${reason}` : ""})`,
   );
   error.statusCode = response.status;
-  if (response.status === 400 && /"error"\s*:\s*"invalid_grant"/.test(body)) {
-    error.code = INVALID_GRANT;
-  }
+  if (response.status === 400 && reason === INVALID_GRANT) error.code = INVALID_GRANT;
   return error;
 }
 

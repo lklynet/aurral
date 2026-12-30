@@ -73,3 +73,22 @@ test("each server renews its own login, survives a lookup outage and stops when 
   assert.deepEqual(requests, [LOOKUP]);
   assert.equal(spotifyConnectionStore.getConnection(7)?.refreshToken, "secret");
 });
+
+test("a rejected renewal reports the reason without the page it came from", async () => {
+  let rejection = () =>
+    new Response("<html><title>Access denied | relay.example.test</title></html>", { status: 403 });
+  globalThis.fetch = async (input) =>
+    String(input) === LOOKUP ? Response.json({ url: RELAY }) : rejection();
+  spotifyConnectionStore.saveConnection(7, {
+    accessToken: "expired",
+    refreshToken: "secret",
+    expiresAt: Date.now() - 1000,
+  });
+  await assert.rejects(spotifyClient.listPlaylists(7), {
+    message: "Spotify token refresh failed (403)",
+  });
+  rejection = () => Response.json({ error: "invalid_client", from: RELAY }, { status: 400 });
+  await assert.rejects(spotifyClient.listPlaylists(7), {
+    message: "Spotify token refresh failed (400: invalid_client)",
+  });
+});
