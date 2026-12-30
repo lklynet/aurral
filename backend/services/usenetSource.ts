@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
@@ -12,6 +13,7 @@ import {
   type Upgrade,
 } from "./download/downloadSource.ts";
 import { getDownloadClient, getUsenetClient } from "./download/downloadClientSettings.ts";
+import { enqueueSystemTask } from "./jobs/systemTasks.ts";
 import { createSearchResultCache } from "./downloadJobs/searchResultCache.ts";
 import {
   buildUsenetSearchQueries,
@@ -63,6 +65,12 @@ type HistoryItem = {
 
 const failure = (error: unknown) => asAppError(error)?.message || String(error);
 
+function missingDownloadPath(error: unknown) {
+  const code = asAppError(error)?.code;
+  if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+  return null;
+}
+
 const releaseKey = (release: UsenetRelease) =>
   [release.guid, release.downloadUrl, release.indexerId, release.title]
     .map((entry) =>
@@ -82,7 +90,8 @@ function historyState(item: HistoryItem) {
 
 async function audioFilesUnder(root: string, depth = 0): Promise<string[]> {
   if (depth > 7) return [];
-  const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
+  const entries =
+    (await fs.readdir(root, { withFileTypes: true }).catch(missingDownloadPath)) ?? [];
   const files = entries
     .filter((entry) => entry.isFile() && isAudioFile(entry.name))
     .map((entry) => path.join(root, entry.name));
@@ -91,6 +100,12 @@ async function audioFilesUnder(root: string, depth = 0): Promise<string[]> {
       files.push(...(await audioFilesUnder(path.join(root, entry.name), depth + 1)));
   }
   return files;
+}
+
+async function audioFilesAt(root: string) {
+  const stat = await fs.stat(root).catch(missingDownloadPath);
+  if (stat?.isDirectory()) return audioFilesUnder(root);
+  return stat?.isFile() && isAudioFile(root) ? [root] : [];
 }
 
 // The audio files of a finished download, each with its place under the
@@ -104,13 +119,16 @@ export async function downloadedAudioFiles(item: HistoryItem, clientKey: string)
       .map((value) => path.resolve(resolveLocalPath(value, mappings))),
   );
   const found = new Map<string, string>();
+  let unreadable: unknown;
   for (const root of roots) {
-    const stat = await fs.stat(root).catch(() => null);
-    if (stat?.isFile() && isAudioFile(root)) found.set(root, path.basename(root));
-    if (!stat?.isDirectory()) continue;
-    for (const file of await audioFilesUnder(root))
-      if (!found.has(file)) found.set(file, path.relative(root, file));
+    const files = await audioFilesAt(root).catch((error: unknown) => {
+      unreadable ??= error;
+      return [];
+    });
+    for (const file of files)
+      if (!found.has(file)) found.set(file, path.relative(root, file) || path.basename(file));
   }
+  if (!found.size && unreadable) throw unreadable;
   return [...found].map(([file, name]) => ({ file, name }));
 }
 
@@ -118,6 +136,11 @@ export async function downloadedAudioFiles(item: HistoryItem, clientKey: string)
 // download, or copies them across disks, and the client lets go of its copy.
 async function handOver(item: HistoryItem, clientKey: string, directory: string) {
   const files = await downloadedAudioFiles(item, clientKey);
+  if (files.length === 0 && clientKey === "sabnzbd") {
+    const storage = item.storage && resolveLocalPath(item.storage, getPathMappings(clientKey));
+    if (!storage || !(await fs.stat(storage).catch(missingDownloadPath)))
+      throw new Error("SABnzbd completed download path is unavailable");
+  }
   for (const { file, name } of files) {
     const target = path.join(directory, name);
     await fs.mkdir(path.dirname(target), { recursive: true });
@@ -135,6 +158,45 @@ function pendingDownload(id: string) {
   if (at < 1 || !nzbId || !(key === "tidarr" || isUsenetClientKey(key)))
     throw new DownloadSourceError("this isn't one of its downloads");
   return { client: getUsenetClient(key), nzbId };
+}
+
+const cleanupFingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
+
+export async function retrySabnzbdCleanup(nzbId: string, server: string, storage: string) {
+  const client = getDownloadClient("sabnzbd");
+  if (cleanupFingerprint(client._getSettings().url) !== server) return;
+  if (!client.isConfigured()) throw new Error("SABnzbd is not configured");
+  const item = await client.getHistoryItem(nzbId);
+  if (
+    !item ||
+    historyState(item) !== "success" ||
+    cleanupFingerprint(item.storage ?? "") !== storage
+  )
+    return;
+  if (!(await client.deleteHistoryItem(nzbId, { deleteFiles: true, historyItem: item }))) {
+    throw new Error("SABnzbd did not confirm removal of the completed download");
+  }
+}
+
+async function cleanHandedOverDownload(
+  { client, nzbId }: ReturnType<typeof pendingDownload>,
+  item: HistoryItem,
+) {
+  const server = client.key === "sabnzbd" ? cleanupFingerprint(client._getSettings().url) : null;
+  const removed = await client
+    .deleteHistoryItem(nzbId, { deleteFiles: true, historyItem: item })
+    .catch((error: unknown) => {
+      logger.warn("usenet", `Could not remove the ${client.key} history item`, {
+        nzbId,
+        reason: failure(error),
+      });
+      return false;
+    });
+  if (removed || !server || !item.storage) return;
+  enqueueSystemTask(
+    { kind: "sabnzbd-cleanup", nzbId, server, storage: cleanupFingerprint(item.storage) },
+    { dedupeKey: `sabnzbd-cleanup:${server}:${nzbId}`, delayMs: 120_000 },
+  );
 }
 
 function nzbSource(id: NzbSourceId) {
@@ -293,14 +355,7 @@ function nzbSource(id: NzbSourceId) {
       if (state === "failed")
         throw new Failed(`${label} download failed: ${item.Status || item.status || "failed"}`);
       const files = await handOver(item, client.key, directory);
-      await client
-        .deleteHistoryItem(nzbId, { deleteFiles: true, historyItem: item })
-        .catch((error: unknown) =>
-          logger.warn("usenet", `Could not remove the ${client.key} history item`, {
-            nzbId,
-            reason: failure(error),
-          }),
-        );
+      await cleanHandedOverDownload({ client, nzbId }, item);
       if (files === 0)
         throw new DownloadSourceError(`${label} download completed without audio files`);
       return { done: true };

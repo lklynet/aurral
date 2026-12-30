@@ -250,6 +250,17 @@ const SYSTEM_TASKS = {
       await removeSeededTorrents();
     },
   },
+  "sabnzbd-cleanup": {
+    queue: "maintenance",
+    label: "SABnzbd cleanup retry",
+    description: "Removes a completed download after a temporary cleanup failure.",
+    async run({ nzbId, server, storage }) {
+      if (typeof nzbId !== "string" || typeof server !== "string" || typeof storage !== "string")
+        throw new Error("Invalid SABnzbd cleanup job");
+      const { retrySabnzbdCleanup } = await import("../usenetSource.ts");
+      await retrySabnzbdCleanup(nzbId, server, storage);
+    },
+  },
   "flow-reuse-repair": {
     queue: "system",
     label: "Playlist file reuse repair",

@@ -7,6 +7,7 @@ import {
 import { ownerCan } from "../downloadJobs/playlistOwnerStatus.ts";
 import { withPlaylistMutationLock } from "../downloadJobs/downloadLocks.ts";
 import { importListFor, requireImportList } from "./importPlaylist.ts";
+import { creditVideoPerformers } from "./youtubeVideoCredits.ts";
 import { updateStaticPlaylist } from "../playlists/playlistOperations.ts";
 import {
   buildCoreTrackIdentity,
@@ -256,8 +257,12 @@ async function applyFetchedImportSource(
   playlist: StaticPlaylist,
   importSource: ImportSource,
   externalPlaylistId: string,
-  source: FetchedImportSource,
+  fetched: FetchedImportSource,
 ) {
+  const source = {
+    ...fetched,
+    tracks: await creditVideoPerformers(fetched.tracks, playlist.tracks),
+  };
   const result = await updateStaticPlaylist({
     playlistId: playlist.id,
     tracks: source.tracks,
