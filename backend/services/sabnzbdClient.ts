@@ -297,16 +297,21 @@ export class SabnzbdClient {
   ) {
     const id = String(nzoId || "").trim();
     if (!id) return false;
-    const removeHistory = async () => {
-      const result = await this.api("history", { name: "delete", value: id, del_files: 1 });
+    const removeHistory = async (deleteFiles = true) => {
+      const result = await this.api("history", {
+        name: "delete",
+        value: id,
+        del_files: deleteFiles ? 1 : 0,
+      });
       return result.status === true;
     };
     if (!deleteFiles) return removeHistory();
     const settings = this._getSettings();
     const cleanup = folderCleanup.then(async () => {
       const item = historyItem || (await this.getHistoryItem(id));
-      const others = item && !this.deletesFailedFiles(item) ? await this.otherStorages(item) : null;
-      if (item && others && !sharesStorage(item, others)) {
+      if (!item || this.deletesFailedFiles(item)) return removeHistory();
+      const others = await this.otherStorages(item);
+      if (!sharesStorage(item, others)) {
         const category = item.category || settings.category;
         await removeSabnzbdDownloadFolder(
           item,
@@ -316,7 +321,8 @@ export class SabnzbdClient {
           others,
         );
       }
-      return removeHistory();
+      // Completed files were already handled locally or belong to another job.
+      return removeHistory(this.key !== "sabnzbd" || item.status !== "Completed");
     });
     folderCleanup = cleanup.catch(() => {});
     return cleanup;

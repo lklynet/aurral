@@ -190,7 +190,15 @@ async function resolveSabnzbdAllowedParents(
   const defaultCategoryDirs = categoryParts.length
     ? rootPaths.map((root) => toLocal(appendExternalPath(root, categoryParts))).filter(isPresent)
     : [];
-  return Promise.all([...roots, ...configuredCategoryDirs, ...defaultCategoryDirs].map(realpathOr));
+  const [completed, configured, defaults] = await Promise.all([
+    Promise.all(roots.map(realpathOr)),
+    Promise.all(configuredCategoryDirs.map(realpathOr)),
+    Promise.all(defaultCategoryDirs.map(realpathOr)),
+  ]);
+  return {
+    parents: [...completed, ...configured, ...defaults],
+    categoryParents: configured.filter((dir) => !completed.includes(dir)),
+  };
 }
 
 async function locateSabnzbdJobFolder({
@@ -260,24 +268,89 @@ function assertSafeAncestryMatch({
   }
 }
 
+async function removeSabnzbdStorage({
+  realTarget,
+  below,
+  categoryParents,
+  status,
+  otherStorages,
+  toLocal,
+  client,
+}: {
+  realTarget: string;
+  below: string[];
+  categoryParents: string[];
+  status?: string | null;
+  otherStorages: string[];
+  toLocal: (value: unknown) => string | null;
+  client: { key: string; name: string };
+}) {
+  const entry = await fs.lstat(realTarget);
+  const singleFile =
+    entry.isFile() &&
+    client.key === "sabnzbd" &&
+    status === "Completed" &&
+    categoryParents.includes(path.dirname(realTarget));
+  if (!entry.isDirectory() && !singleFile) {
+    throw new Error(`${client.name} download folder is not a directory`);
+  }
+  assertNotOverlappingLibraries(realTarget, await resolveLibraryRealpaths(), client.name);
+  if (singleFile) {
+    const others = await Promise.all(otherStorages.map(toLocal).filter(isPresent).map(realpathOr));
+    if (others.some((other) => other === realTarget || isPathInsideRoot(realTarget, other))) {
+      throw new Error(`${client.name} download file belongs to another download`);
+    }
+    await fs.unlink(realTarget);
+    return;
+  }
+
+  // Only what SABnzbd reported goes recursively, so a file that lands beside it survives.
+  await fs.rm(path.join(realTarget, ...below), { recursive: true, force: true });
+  while (below.pop()) await fs.rmdir(path.join(realTarget, ...below));
+}
+
+async function checkMissingSabnzbdStorage(
+  target: string,
+  parents: string[],
+  categoryParents: string[],
+  client: string,
+  status?: string | null,
+) {
+  if (client !== "sabnzbd" || status !== "Completed") return;
+  const candidates = categoryParents.length ? categoryParents : parents;
+  const parent = candidates.find((candidate) => isPathInsideRoot(target, candidate));
+  if (!parent || !(await lstatIfExists(parent))?.isDirectory())
+    throw new Error("SABnzbd completed download path is unavailable");
+}
+
 export async function removeSabnzbdDownloadFolder(
-  historyItem: { storage?: string | null; name?: string | null } | null | undefined,
+  historyItem:
+    | { storage?: string | null; name?: string | null; status?: string | null }
+    | null
+    | undefined,
   directories: SabnzbdDirectories,
   category: unknown,
   client: { key: string; name: string },
   otherStorages: string[] = [],
 ) {
-  const storage = String(historyItem?.storage || "").trim();
+  const { storage: reportedStorage, name, status } = historyItem ?? {};
+  const storage = String(reportedStorage || "").trim();
   if (!storage) return;
 
   const toLocal = buildExternalLocalMapper(client.key);
   const target = toLocal(storage);
   if (!target) throw new Error(`${client.name} download folder is missing or unmapped`);
 
-  const stat = await lstatIfExists(target);
-  if (!stat) return;
-
-  const parents = await resolveSabnzbdAllowedParents(directories, category, client.name, toLocal);
+  const { parents, categoryParents } = await resolveSabnzbdAllowedParents(
+    directories,
+    category,
+    client.name,
+    toLocal,
+  );
+  if (!(await lstatIfExists(target))) {
+    await checkMissingSabnzbdStorage(target, parents, categoryParents, client.key, status);
+    return;
+  }
   const { download, below, realTarget } = await locateSabnzbdJobFolder({
     target,
     parents,
@@ -287,7 +360,7 @@ export async function removeSabnzbdDownloadFolder(
   assertSafeAncestryMatch({
     below,
     download,
-    jobName: String(historyItem?.name || "").trim(),
+    jobName: String(name || "").trim(),
     otherStorages,
     toLocal,
     clientName: client.name,
@@ -297,13 +370,13 @@ export async function removeSabnzbdDownloadFolder(
       `${client.name} download folder is not inside ${client.name}'s completed folders`,
     );
   }
-  if (!(await fs.lstat(realTarget)).isDirectory()) {
-    throw new Error(`${client.name} download folder is not a directory`);
-  }
-
-  assertNotOverlappingLibraries(realTarget, await resolveLibraryRealpaths(), client.name);
-
-  // Only what SABnzbd reported goes recursively, so a file that lands beside it survives.
-  await fs.rm(path.join(realTarget, ...below), { recursive: true, force: true });
-  while (below.pop()) await fs.rmdir(path.join(realTarget, ...below));
+  await removeSabnzbdStorage({
+    realTarget,
+    below,
+    categoryParents,
+    status,
+    otherStorages,
+    toLocal,
+    client,
+  });
 }

@@ -277,6 +277,78 @@ const serveHistory = (
 };
 
 test.each([
+  { layout: "relative", directory: () => "aurral" },
+  { layout: "absolute", directory: () => path.join(root, "aurral") },
+])("removes a completed single-file download in a $layout category", async ({ directory }) => {
+  const reported = path.join(root, "aurral", "track.flac");
+  const sibling = path.join(root, "aurral", "other.flac");
+  await fs.writeFile(reported, "audio");
+  await fs.writeFile(sibling, "unrelated audio");
+  const { client, listed } = serveHistory(
+    "sabnzbd",
+    {
+      nzo_id: "job",
+      status: "Completed",
+      storage: reported,
+      path: path.join(root, "incomplete", "release"),
+      category: "aurral",
+    },
+    [{ name: "aurral", dir: directory() }],
+  );
+
+  assert.equal(await client.deleteHistoryItem("job", { deleteFiles: true }), true);
+  assert.equal(await exists(reported), false);
+  assert.equal(await fs.readFile(sibling, "utf8"), "unrelated audio");
+  assert.equal(listed(), false);
+  assert.ok(
+    vi
+      .mocked(client.api)
+      .mock.calls.some(
+        ([mode, params]) =>
+          mode === "history" && params?.name === "delete" && params.del_files === 0,
+      ),
+  );
+});
+
+test("keeps a completed file at the top-level destination", async () => {
+  const reported = path.join(root, "track.flac");
+  await fs.writeFile(reported, "audio");
+  const { client, listed } = serveHistory(
+    "sabnzbd",
+    {
+      nzo_id: "job",
+      status: "Completed",
+      storage: reported,
+      path: path.join(root, "incomplete", "release"),
+      category: "aurral",
+    },
+    [{ name: "aurral", dir: root }],
+  );
+
+  await assert.rejects(client.deleteHistoryItem("job", { deleteFiles: true }), /not a directory/);
+  assert.equal(await exists(reported), true);
+  assert.equal(listed(), true);
+});
+
+test("keeps history while the completed category is unavailable", async () => {
+  const categoryDir = path.join(root, "music");
+  const job = {
+    nzo_id: "job",
+    status: "Completed",
+    storage: path.join(categoryDir, "release"),
+    path: path.join(root, "incomplete", "release"),
+    category: "aurral",
+  };
+  const { client, listed } = serveHistory("sabnzbd", job, [{ name: "aurral", dir: categoryDir }]);
+
+  await assert.rejects(client.deleteHistoryItem("job", { deleteFiles: true }), /unavailable/);
+  assert.equal(listed(), true);
+  await fs.mkdir(categoryDir);
+  assert.equal(await client.deleteHistoryItem("job", { deleteFiles: true }), true);
+  assert.equal(listed(), false);
+});
+
+test.each([
   { name: "in the temporary folder", storage: "incomplete/release" },
   { name: "in the completed folder", storage: "aurral/_FAILED_release" },
 ])("removes a failed job left $name with its history", async ({ storage }) => {
