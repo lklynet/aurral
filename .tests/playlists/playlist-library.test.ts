@@ -152,7 +152,10 @@ async function assertStillInLibrary(file: string) {
 }
 
 async function createPlaylist(
-  tracks: (Omit<Track, "albumName"> & ({ albumName: string | null } | { path: string }))[],
+  tracks: (Omit<Track, "albumName"> & { releaseYear?: string } & (
+      | { albumName: string | null }
+      | { path: string }
+    ))[],
   extra: {
     name?: string;
     playlistId?: string;
@@ -259,6 +262,23 @@ test("appending a track with an existing Library job does not scan the library",
   assert.equal(scheduleScanLibrary.mock.calls.length, 0);
   const stored = config.flowPlaylistConfig.getStaticPlaylist(playlist.id)?.tracks[0];
   assert.equal(stored?.canonicalJobId, jobId);
+});
+
+test("adding an album again without its release year skips the songs already in the playlist", async () => {
+  const song = { artistName: "Year Band", albumName: "Year Record", trackName: "Same Song" };
+  const { playlist } = await createPlaylist([{ ...song, releaseYear: "2015" }]);
+
+  await operations.processPlaylistOperation({
+    kind: "static-playlist-append-tracks",
+    playlistId: playlist.id,
+    tracks: [song, { ...song, albumName: "Live Record" }],
+  });
+
+  const stored = config.flowPlaylistConfig.getStaticPlaylist(playlist.id)?.tracks;
+  assert.deepEqual(
+    stored?.map((track) => track.albumName),
+    ["Year Record", "Live Record"],
+  );
 });
 
 test("syncing an imported playlist onto an existing Library job does not scan the library", async () => {
