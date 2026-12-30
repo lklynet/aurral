@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import { dbOps } from "../db/helpers/index.ts";
 import { readIntegrationSettings } from "../db/helpers/integrationSettings.ts";
@@ -454,7 +455,11 @@ async function applySavedSettingsSideEffects({
   }
   downloadClientRegistry.updateConfig(updatedSettings.integrations);
   getDownloadClient("ytdlp").keepRunning();
-  clearPreviews();
+  const ytdlpChanged = !isDeepStrictEqual(
+    currentSettings.integrations.ytdlp,
+    updatedSettings.integrations.ytdlp,
+  );
+  if (ytdlpChanged) clearPreviews();
   const folderChanged = path.resolve(resolveDownloadRoot()) !== libraryFolder;
   if (folderChanged) scheduleLibraryScan();
   if (input.integrations?.slskd !== undefined || folderChanged) {

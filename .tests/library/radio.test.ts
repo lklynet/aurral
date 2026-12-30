@@ -846,6 +846,15 @@ test("every fifth radio song is new, more fill a small Library, and nothing bloc
   for (const name of ["Slowdive", "Artist 1", "Artist 2"]) assert.ok(!artists.includes(name));
   assert.match(small.newSongs[0]!.streamPath, /^\/previews\?artistName=Artist.*trackMbid=/);
 
+  // Songs that barely fit still keep a station going when no new song can play.
+  addArtist("Polka Trio", 6, ["polka"]);
+  const unrelated = await play({
+    limit: 10,
+    newSongs: true,
+    exclude: tracks.map(({ id }) => String(id)),
+  });
+  assert.deepEqual([unrelated.tracks.length, unrelated.newSongs.length], [2, 8]);
+
   for (let n = 0; n < 8; n++) addArtist(`Band ${n}`, 6, ["shoegaze"]);
   const full = await play({ newSongs: true });
   assert.deepEqual([full.tracks.length, full.newSongs.length], [20, 5]);

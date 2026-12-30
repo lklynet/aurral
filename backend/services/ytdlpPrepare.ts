@@ -114,10 +114,11 @@ function toEvalTrack(track: FastYtdlpPrepareTrack) {
 async function fallbackVideos(
   request: ReturnType<typeof toEvalTrack>,
   query: string,
+  denied: ReadonlySet<string>,
   signal: AbortSignal,
 ) {
   const combined: YoutubeWebVideoResult[] = [];
-  const seen = new Set<string>();
+  const seen = new Set(denied);
   for (const candidateQuery of [query, `${query} official audio`]) {
     if (signal.aborted || youtubeLimited()) break;
     if (combined.length > 0 && hasOfficialYoutubeAudio(combined, request)) break;
@@ -162,11 +163,11 @@ async function searchYoutube(
   denied: ReadonlySet<string>,
   signal: AbortSignal,
 ) {
-  const allowed = (found: YoutubeSong[]) => found.filter((song) => !denied.has(song.id));
   const songs = mapYoutubeSongResults((await prefetchYoutubeSongSearch(query)) ?? [], () => true);
-  const song = await pickSong(request, allowed(songs), purpose);
+  const allowed = songs.filter(({ id }) => !denied.has(id));
+  const song = await pickSong(request, allowed, purpose);
   if (song || purpose === "hover" || youtubeLimited()) return song;
-  const videos = allowed(await fallbackVideos(request, query, signal));
+  const videos = await fallbackVideos(request, query, denied, signal);
   return pickSong(request, videos, purpose, purpose === "prefetch");
 }
 

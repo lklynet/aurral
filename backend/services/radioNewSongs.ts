@@ -121,7 +121,9 @@ export async function radioWithNewSongs({
   const random = options.random ?? Math.random;
   const nearSeed = similarSongs(seedRecordings(options.seed.trackIds ?? []), random);
   const fitting = await buildRadio({ ...options, onlyFitting: true });
-  const wanted = Math.max(Math.round(limit * NEW_SONG_SHARE), limit - fitting.length);
+  const share = Math.round(limit * NEW_SONG_SHARE);
+  // Some Library songs always stay, so the station goes on when no new song can play.
+  const wanted = Math.min(Math.max(share, limit - fitting.length), limit - share);
   let picked: NewSong[] = [];
   // A long station runs out of songs close to where it started, so its own songs lead on.
   for (const nearby of [

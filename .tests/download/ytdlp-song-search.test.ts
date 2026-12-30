@@ -1473,7 +1473,7 @@ test("prepareFastYtdlpTrackHere respects busy downloads by default and bypasses 
   resetFastYtdlpPrepareState();
 });
 
-test("prepareFastYtdlpTrackHere skips non-active live statuses and keeps searching for official audio", async () => {
+test("prepareFastYtdlpTrackHere skips past streams and denied videos and keeps searching for official audio", async () => {
   resetFastYtdlpPrepareState();
   clearPrefetchedYoutubeSongSearches();
   clearPrefetchedYoutubeWebVideoSearches();
@@ -1502,8 +1502,23 @@ test("prepareFastYtdlpTrackHere skips non-active live statuses and keeps searchi
               durationSec: 200,
               liveStatus: "was_live",
             },
+            {
+              id: "denied11111",
+              title: "Artist Name - Target Song",
+              url: "https://www.youtube.com/watch?v=denied11111",
+              channel: "Artist Name - Topic",
+              durationSec: 200,
+              liveStatus: "",
+            },
           ],
     );
+  const jobId = downloadTracker.addJob(
+    { artistName: "Artist Name", trackName: "Target Song" },
+    "ytdlp-song-search",
+  );
+  assert.ok(jobId);
+  downloadTracker.recordDeniedSource(jobId, "ytdlp", "denied11111");
+  downloadTracker.setDone(jobId, "/music/target.flac");
   const ytdlp = getDownloadClient("ytdlp");
   const prefetchedUrls: string[] = [];
   vi.spyOn(ytdlp, "keepRunning").mockImplementation(() => {});
