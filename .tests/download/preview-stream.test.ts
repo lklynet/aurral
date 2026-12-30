@@ -29,26 +29,6 @@ const header = (version: 0 | 1, size: number) => Buffer.concat([Buffer.of(versio
 const cleared = (source: Buffer, start: number, end: number) =>
   Buffer.from(source).fill(0, start, end);
 
-test("the preview worker has time for search and a nine-second YouTube challenge", async () => {
-  const owner = await import("../../backend/services/downloadJobs/downloadOwnerClient.ts");
-  vi.spyOn(owner, "isDownloadOwnerProcess").mockReturnValue(false);
-  vi.spyOn(getDownloadClient("ytdlp"), "isEnabled").mockReturnValue(true);
-  owner.configureDownloadOwnerClient({
-    getStatus: () => null,
-    request: async (_, __, { timeoutMs }) =>
-      timeoutMs > 10_000 ? { info: { id: "slow", ext: "m4a" }, filesize: 123 } : null,
-  });
-  try {
-    const response = await previewStream(
-      { ...track, albumName: "Slow" },
-      new Request(request(), { method: "HEAD" }),
-    );
-    assert.equal(response?.status, 200);
-  } finally {
-    owner.configureDownloadOwnerClient({ request: null, getStatus: () => null });
-  }
-});
-
 test("fragmented audio states its length only in its fragments, so Safari doesn't add the two", async () => {
   const page: unknown = JSON.parse(
     await readFile(new URL("./youtube-music-search.fixtures.json", import.meta.url), "utf8"),
@@ -56,7 +36,7 @@ test("fragmented audio states its length only in its fragments, so Safari doesn'
   const client = getDownloadClient("ytdlp");
   vi.spyOn(client, "isConfigured").mockReturnValue(true);
   vi.spyOn(client, "isEnabled").mockReturnValue(true);
-  vi.spyOn(client, "warmUp").mockImplementation(() => {});
+  vi.spyOn(client, "keepRunning").mockImplementation(() => {});
   let audio: Buffer = Buffer.alloc(0);
   vi.spyOn(client, "previewAudio").mockImplementation(async () => ({
     info: { id: "FfaeB0jZAso", ext: "m4a" },
@@ -102,7 +82,7 @@ test("concurrent listeners reuse the prepared URL and audio, refresh a stale URL
   const client = getDownloadClient("ytdlp");
   vi.spyOn(client, "isConfigured").mockReturnValue(true);
   vi.spyOn(client, "isEnabled").mockReturnValue(true);
-  vi.spyOn(client, "warmUp").mockImplementation(() => {});
+  vi.spyOn(client, "keepRunning").mockImplementation(() => {});
   const size = 2 * 1024 * 1024;
   let version = 0;
   let refreshed = false;

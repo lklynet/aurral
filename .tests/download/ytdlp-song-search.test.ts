@@ -6,6 +6,7 @@ import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseFile } from "music-metadata";
 import sharp from "sharp";
+import * as v from "valibot";
 
 import {
   setupIsolatedBackend,
@@ -279,6 +280,57 @@ test("prefetched YouTube Music song search reuses the in-flight request once and
   assert.equal(calls, 3);
   assert.equal(retried[0]?.id, "FfaeB0jZAso");
   clearPrefetchedYoutubeSongSearches();
+});
+
+test("a download uses the search the main server already started", async () => {
+  const page: unknown = JSON.parse(
+    await readFile(new URL("./youtube-music-search.fixtures.json", import.meta.url), "utf8"),
+  );
+  vi.restoreAllMocks();
+  clearPrefetchedYoutubeSongSearches();
+  let calls = 0;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+    calls += 1;
+    return Response.json(page);
+  });
+  const { runYtdlpCommand } = await import("../../backend/services/ytdlpClient.ts");
+  const request = v.object({
+    requestId: v.number(),
+    method: v.string(),
+    args: v.array(v.unknown()),
+  });
+  void prefetchYoutubeSongSearch("The Used I Caught Fire");
+  const [started, none] = [
+    await runYtdlpCommand("ytdlp:songSearch", ["The Used I Caught Fire"]),
+    await runYtdlpCommand("ytdlp:songSearch", ["The Used I Caught Fire"]),
+  ];
+  assert.equal(none, null);
+  const asked: string[] = [];
+  const send = process.send;
+  vi.stubEnv("AURRAL_BACKGROUND_WORKER_GROUP", "download-pipeline");
+  Object.assign(process, {
+    send(message: unknown) {
+      const { requestId, method } = v.parse(request, message);
+      asked.push(method);
+      const result = asked.length === 1 ? started : null;
+      process.emit(
+        "message",
+        { type: "download-owner-client-response", requestId, result },
+        undefined,
+      );
+      return true;
+    },
+  });
+  try {
+    assert.equal((await youtubeSongSearch.search("The Used I Caught Fire"))[0]?.id, "FfaeB0jZAso");
+    assert.equal(calls, 1);
+    await youtubeSongSearch.search("The Used I Caught Fire");
+    assert.equal(calls, 2);
+  } finally {
+    Object.assign(process, { send });
+    vi.unstubAllEnvs();
+  }
+  assert.deepEqual(asked, ["ytdlp:songSearch", "ytdlp:songSearch"]);
 });
 
 for (const { name, track, chosen } of [
@@ -935,6 +987,13 @@ test("yt-dlp waits out YouTube's limit without asking YouTube again and then fin
   assert.equal(downloadTracker.getJob(jobId)?.status, "done");
 });
 
+const audioFor = (url: string) => ({
+  url: "https://audio.googlevideo.com/song",
+  filesize: 1234,
+  httpHeaders: {},
+  info: { id: new URL(url).searchParams.get("v"), ext: "m4a" },
+});
+
 test("a rate limit on a prepared song stops fallback searches and further preparations", async () => {
   const at = usePastClock();
   const fetchSpy = vi
@@ -1003,7 +1062,7 @@ test("ListenBrainz previews without a duration need an exact YouTube Music match
   vi.spyOn(youtube, "prefetchYoutubeSongSearch").mockResolvedValue([song]);
   const videos = vi.spyOn(youtube, "prefetchYoutubeWebVideoSearch").mockResolvedValue([]);
   const client = getDownloadClient("ytdlp");
-  vi.spyOn(client, "warmUp").mockImplementation(() => {});
+  vi.spyOn(client, "keepRunning").mockImplementation(() => {});
   const preview = vi.spyOn(client, "previewAudio").mockResolvedValue({
     info: { id: song.id, ext: "m4a" },
     url: "https://audio.googlevideo.com/preview",
@@ -1021,6 +1080,86 @@ test("ListenBrainz previews without a duration need an exact YouTube Music match
   assert.equal(await resolvePreviewHere({ ...track, artistName: "Other Artist" }), null);
   assert.equal(await resolvePreviewHere({ ...track, durationMs: 300_000 }), null);
   assert.equal(preview.mock.calls.length, 2);
+});
+
+test("a found song plays again without a search, until YouTube removes it", async () => {
+  const youtube = await import("../../backend/services/apiClients/youtube.ts");
+  const metadata = await import("../../backend/services/providers/metadataProvider.ts");
+  const published = vi.spyOn(metadata, "getRecordingVideos").mockResolvedValue([]);
+  const songOf = (id: string) => ({
+    id,
+    title: "I Caught Fire",
+    artists: ["The Used"],
+    album: "In Love and Death",
+    durationSec: 205,
+    cover: null,
+  });
+  const search = vi
+    .spyOn(youtube, "prefetchYoutubeSongSearch")
+    .mockResolvedValue([songOf("FfaeB0jZAso")]);
+  vi.spyOn(youtube, "prefetchYoutubeWebVideoSearch").mockResolvedValue([]);
+  const client = getDownloadClient("ytdlp");
+  vi.spyOn(client, "keepRunning").mockImplementation(() => {});
+  let removed = "";
+  vi.spyOn(client, "previewAudio").mockImplementation(async (url) =>
+    url.includes(removed || "none") ? null : audioFor(url),
+  );
+  const track = {
+    artistName: "The Used",
+    trackName: "I Caught Fire",
+    albumName: "In Love and Death",
+    trackMbid: "0f0b6b0e-6a10-4c8d-9d0c-0d1a3a0b7c11",
+    durationMs: 205_000,
+  };
+  const played = async (from = track) => (await resolvePreviewHere(from))?.info.id;
+  assert.equal(await played(), "FfaeB0jZAso");
+  search.mockClear();
+  published.mockClear();
+  assert.equal(await played(), "FfaeB0jZAso");
+  assert.equal(search.mock.calls.length + published.mock.calls.length, 0);
+
+  assert.equal(await played({ ...track, trackName: "Take It Away" }), undefined);
+  assert.equal(await played(), "FfaeB0jZAso");
+
+  removed = "FfaeB0jZAso";
+  search.mockResolvedValue([songOf("AbaeB0jZAso")]);
+  assert.equal(await played(), "AbaeB0jZAso");
+  search.mockClear();
+  assert.equal(await played(), "AbaeB0jZAso");
+  assert.equal(search.mock.calls.length, 0);
+});
+
+test("a published video plays without waiting for a search only when it is the song", async () => {
+  const youtube = await import("../../backend/services/apiClients/youtube.ts");
+  const metadata = await import("../../backend/services/providers/metadataProvider.ts");
+  vi.spyOn(metadata, "getRecordingVideos").mockResolvedValue(["LiveVersion", "RightSong11"]);
+  vi.spyOn(youtube, "prefetchYoutubeSongSearch").mockReturnValue(new Promise(() => {}));
+  const client = getDownloadClient("ytdlp");
+  vi.spyOn(client, "keepRunning").mockImplementation(() => {});
+  const audio = async (url: string) => {
+    const found = audioFor(url);
+    const live = found.info.id === "LiveVersion";
+    return {
+      ...found,
+      info: {
+        ...found.info,
+        track: live ? "I Caught Fire (Live)" : "I Caught Fire",
+        artists: ["The Used"],
+        album: live ? "Live" : "In Love and Death",
+        duration: live ? 290 : 205,
+      },
+    };
+  };
+  vi.spyOn(client, "audio").mockImplementation(audio);
+  vi.spyOn(client, "previewAudio").mockImplementation(audio);
+  const found = await resolvePreviewHere({
+    artistName: "The Used",
+    trackName: "I Caught Fire",
+    albumName: "In Love and Death",
+    trackMbid: "0f0b6b0e-6a10-4c8d-9d0c-0d1a3a0b7c12",
+    durationMs: 205_000,
+  });
+  assert.equal(found?.info.id, "RightSong11");
 });
 
 test("a preview uses the official video when YouTube Music only has a longer version", async () => {
@@ -1047,7 +1186,7 @@ test("a preview uses the official video when YouTube Music only has a longer ver
     },
   ]);
   const client = getDownloadClient("ytdlp");
-  vi.spyOn(client, "warmUp").mockImplementation(() => {});
+  vi.spyOn(client, "keepRunning").mockImplementation(() => {});
   const audio = {
     info: { id: "9f06QZCVUHg", ext: "m4a" },
     url: "https://audio.googlevideo.com/preview",
@@ -1086,10 +1225,10 @@ test("prepareFastYtdlpTrackHere falls back to video prefetch when songs are revi
   clearPrefetchedYoutubeWebVideoSearches();
   const ytdlp = getDownloadClient("ytdlp");
   const prefetchedUrls: string[] = [];
-  vi.spyOn(ytdlp, "warmUp").mockImplementation(() => {});
-  vi.spyOn(ytdlp, "prefetchAudio").mockImplementation((url: string) => {
+  vi.spyOn(ytdlp, "keepRunning").mockImplementation(() => {});
+  vi.spyOn(ytdlp, "audio").mockImplementation((url: string) => {
     prefetchedUrls.push(url);
-    return Promise.resolve(null);
+    return Promise.resolve(audioFor(url));
   });
 
   vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
@@ -1201,10 +1340,10 @@ test("prepareFastYtdlpTrackHere respects busy downloads by default and bypasses 
   clearPrefetchedYoutubeWebVideoSearches();
   const ytdlp = getDownloadClient("ytdlp");
   const prefetchedUrls: string[] = [];
-  vi.spyOn(ytdlp, "warmUp").mockImplementation(() => {});
-  vi.spyOn(ytdlp, "prefetchAudio").mockImplementation((url: string) => {
+  vi.spyOn(ytdlp, "keepRunning").mockImplementation(() => {});
+  vi.spyOn(ytdlp, "audio").mockImplementation((url: string) => {
     prefetchedUrls.push(url);
-    return Promise.resolve(null);
+    return Promise.resolve(audioFor(url));
   });
   vi.spyOn(globalThis, "fetch").mockResolvedValue(
     Response.json({
@@ -1324,10 +1463,10 @@ test("prepareFastYtdlpTrackHere skips non-active live statuses and keeps searchi
     );
   const ytdlp = getDownloadClient("ytdlp");
   const prefetchedUrls: string[] = [];
-  vi.spyOn(ytdlp, "warmUp").mockImplementation(() => {});
-  vi.spyOn(ytdlp, "prefetchAudio").mockImplementation((url: string) => {
+  vi.spyOn(ytdlp, "keepRunning").mockImplementation(() => {});
+  vi.spyOn(ytdlp, "audio").mockImplementation((url: string) => {
     prefetchedUrls.push(url);
-    return Promise.resolve(null);
+    return Promise.resolve(audioFor(url));
   });
 
   assert.equal(

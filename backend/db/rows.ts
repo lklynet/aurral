@@ -924,3 +924,9 @@ export interface WrappedReportsRow {
   banner_hidden: number;
   built_at: number;
 }
+
+export interface YoutubeMatchesRow {
+  track_key: string;
+  result: string;
+  matched_at: number;
+}

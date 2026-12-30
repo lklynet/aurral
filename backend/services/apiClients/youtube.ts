@@ -9,6 +9,7 @@ import {
   normalizeMatchText,
 } from "../trackMatching/nativeMatcher.ts";
 import { parseYoutubeTitle, readYoutubeUpload } from "../trackMatching/youtubeEvidence.ts";
+import { sendWorkerClientRequest } from "../downloadJobs/downloadOwnerClient.ts";
 import { requestMediaWorker, shouldOffloadMedia } from "../mediaWorkerClient.ts";
 
 const VIDEO_ID_PATTERN = /^[a-zA-Z0-9_-]{11}$/u;
@@ -25,14 +26,16 @@ type YoutubeVideoResult = {
   live: boolean;
 };
 
-export type YoutubeSongResult = {
-  id: string;
-  title: string;
-  artists: string[];
-  album: string | null;
-  durationSec: number | null;
-  cover: string | null;
-};
+const songResultSchema = v.object({
+  id: v.string(),
+  title: v.string(),
+  artists: v.array(v.string()),
+  album: v.nullable(v.string()),
+  durationSec: v.nullable(v.number()),
+  cover: v.nullable(v.string()),
+});
+
+export type YoutubeSongResult = v.InferOutput<typeof songResultSchema>;
 
 type ArtistMusicVideo = {
   videoId: string;
@@ -60,14 +63,16 @@ const DURATION_TEXT_PATTERN = /^\d+(?::\d{2})+$/u;
 const SONG_PREFETCH_TTL_MS = 5 * 60_000;
 const SONG_PREFETCH_LIMIT = 64;
 
-export type YoutubeWebVideoResult = {
-  id: string;
-  title: string;
-  url: string;
-  channel: string;
-  durationSec: number | null;
-  liveStatus: string;
-};
+const webVideoResultSchema = v.object({
+  id: v.string(),
+  title: v.string(),
+  url: v.string(),
+  channel: v.string(),
+  durationSec: v.nullable(v.number()),
+  liveStatus: v.string(),
+});
+
+export type YoutubeWebVideoResult = v.InferOutput<typeof webVideoResultSchema>;
 
 const ytRunSchema = v.looseObject({
   text: lenientText,
@@ -338,6 +343,18 @@ async function fetchYoutubeMusicSongs(query: string): Promise<YoutubeSongResult[
   });
 }
 
+// The main server searches ahead of a download, which then runs in a worker process.
+const askMainServer = (method: string, args: unknown[]) =>
+  process.env.AURRAL_BACKGROUND_WORKER_GROUP
+    ? sendWorkerClientRequest(method, args, YOUTUBE_REQUEST_TIMEOUT_MS, "YouTube").catch(() => null)
+    : null;
+
+async function searchSongs(query: string) {
+  const reply = await askMainServer("ytdlp:songSearch", [query]);
+  const started = v.parse(v.nullable(v.array(songResultSchema)), reply);
+  return started ?? fetchYoutubeMusicSongs(query);
+}
+
 const prefetchedSongSearches = new Map<
   string,
   { expiresAt: number; promise: Promise<YoutubeSongResult[] | null> }
@@ -359,7 +376,7 @@ export function prefetchYoutubeSongSearch(
     const oldest = prefetchedSongSearches.keys().next().value;
     if (oldest !== undefined) prefetchedSongSearches.delete(oldest);
   }
-  const promise = fetchYoutubeMusicSongs(trimmed).catch(() => null);
+  const promise = searchSongs(trimmed).catch(() => null);
   prefetchedSongSearches.set(trimmed, { expiresAt: now + SONG_PREFETCH_TTL_MS, promise });
   return promise;
 }
@@ -522,6 +539,12 @@ async function fetchYoutubeWebVideos(
   return collectWebVideoResults(parsed, limit);
 }
 
+async function searchWebVideos(query: string, limit: number, timeoutMs?: number) {
+  const reply = await askMainServer("ytdlp:videoSearch", [query, limit]);
+  const started = v.parse(v.nullable(v.array(webVideoResultSchema)), reply);
+  return started?.slice(0, limit) ?? fetchYoutubeWebVideos(query, limit, timeoutMs);
+}
+
 const prefetchedWebVideoSearches = new Map<
   string,
   { expiresAt: number; limit: number; promise: Promise<YoutubeWebVideoResult[] | null> }
@@ -546,7 +569,7 @@ export function prefetchYoutubeWebVideoSearch(
     const oldest = prefetchedWebVideoSearches.keys().next().value;
     if (oldest !== undefined) prefetchedWebVideoSearches.delete(oldest);
   }
-  const promise = fetchYoutubeWebVideos(trimmed, limit).catch(() => null);
+  const promise = searchWebVideos(trimmed, limit).catch(() => null);
   prefetchedWebVideoSearches.set(trimmed, {
     expiresAt: now + SONG_PREFETCH_TTL_MS,
     limit,
@@ -555,19 +578,20 @@ export function prefetchYoutubeWebVideoSearch(
   return promise;
 }
 
+export function takeStartedVideoSearch(query: string, limit: number) {
+  const started = prefetchedWebVideoSearches.get(query);
+  prefetchedWebVideoSearches.delete(query);
+  return started && started.expiresAt > Date.now() && started.limit >= limit
+    ? started.promise
+    : null;
+}
+
 export const youtubeWebVideoSearch = {
   async search(query: string, { limit = 5, timeoutMs = YOUTUBE_REQUEST_TIMEOUT_MS } = {}) {
     const trimmed = query.trim();
     if (!trimmed) return [];
-    const prefetched = prefetchedWebVideoSearches.get(trimmed);
-    if (prefetched) {
-      prefetchedWebVideoSearches.delete(trimmed);
-      if (prefetched.expiresAt > Date.now() && prefetched.limit >= limit) {
-        const cached = await prefetched.promise;
-        if (cached !== null) return cached.slice(0, limit);
-      }
-    }
-    return fetchYoutubeWebVideos(trimmed, limit, timeoutMs);
+    const started = await takeStartedVideoSearch(trimmed, limit);
+    return started?.slice(0, limit) ?? searchWebVideos(trimmed, limit, timeoutMs);
   },
 };
 
@@ -709,20 +733,18 @@ export const youtubeArtistVideoSearch = {
   },
 };
 
+export function takeStartedSongSearch(query: string) {
+  const started = prefetchedSongSearches.get(query);
+  prefetchedSongSearches.delete(query);
+  return started && started.expiresAt > Date.now() ? started.promise : null;
+}
+
 // A song row reads "Artist, Artist & Artist • Album • 3:25". An artist without a
 // channel is plain text, so the names come from the row instead of its links.
 export const youtubeSongSearch = {
   async search(query: string): Promise<YoutubeSongResult[]> {
     const trimmed = query.trim();
-    const prefetched = trimmed ? prefetchedSongSearches.get(trimmed) : undefined;
-    if (prefetched) {
-      prefetchedSongSearches.delete(trimmed);
-      if (prefetched.expiresAt > Date.now()) {
-        const cached = await prefetched.promise;
-        if (cached !== null) return cached;
-      }
-    }
-    return fetchYoutubeMusicSongs(query);
+    return (await takeStartedSongSearch(trimmed)) ?? searchSongs(trimmed);
   },
 };
 

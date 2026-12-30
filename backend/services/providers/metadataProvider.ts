@@ -72,7 +72,7 @@ import {
   musicbrainzGet,
   releaseGroupSchema,
 } from "../apiClients/musicbrainzHttp.ts";
-import { readMany, readOne, type LooseIntegrationSchema } from "../integrationData.ts";
+import { lenient, readMany, readOne, type LooseIntegrationSchema } from "../integrationData.ts";
 import { applyReleaseTypeFilter, sortAlbumSearchItems } from "../../../lib/catalogSearch.ts";
 import { runSharedInflight, type InflightRequests } from "../sharedInflight.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
@@ -1332,6 +1332,22 @@ export async function getRelatedTracks(recordingId: string) {
   const endpoint = `/v1/recording/${recordingId}/similar`;
   const data = await request(trackSearchResponseSchema, endpoint);
   return readMany(relatedTrackSchema, data.tracks ?? [], { service: "Metadata", endpoint });
+}
+
+const recordingVideosSchema = v.looseObject({
+  videos: lenient(v.array(v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{11}$/u)))),
+});
+
+// YouTube video IDs that MusicBrainz and ListenBrainz link to a recording. Older metadata
+// servers don't have them.
+export async function getRecordingVideos(recordingId: string) {
+  try {
+    const doc = await request(recordingVideosSchema, `/v1/recording/${recordingId}/videos`);
+    return doc.videos ?? [];
+  } catch (error) {
+    if (isMetadataNotFoundError(error)) return [];
+    throw error;
+  }
 }
 
 export async function getArtistPlaylistMembership(mbid: string) {

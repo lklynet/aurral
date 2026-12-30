@@ -2328,6 +2328,17 @@ const storePlaylistSourceVideoIds: Migration = (db) => {
   }
 };
 
+const storeYoutubeMatches: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS youtube_matches (
+      track_key TEXT PRIMARY KEY,
+      result TEXT NOT NULL,
+      matched_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS idx_youtube_matches_matched_at ON youtube_matches (matched_at);
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2425,6 +2436,7 @@ export const migrations: Migration[] = [
   indexLibraryDownloadTargets,
   storeLibraryReadRollups,
   storePlaylistSourceVideoIds,
+  storeYoutubeMatches,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

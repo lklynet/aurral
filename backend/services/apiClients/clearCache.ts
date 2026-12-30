@@ -8,7 +8,7 @@ import {
   youtubeArtistVideosCache,
   youtubeVideoCache,
 } from "./youtube.ts";
-import { clearPrefetchedYtdlpExtractions } from "../ytdlpFast.ts";
+import { clearYoutubeSongs } from "../youtubeMatches.ts";
 import { clearPrefetchedYtdlpCovers } from "../ytdlpSource.ts";
 import { lrclibCache } from "./lrclib.ts";
 import { clearMetadataProviderCaches } from "../providers/metadataProvider.ts";
@@ -27,7 +27,7 @@ export function clearApiCaches() {
   youtubeArtistVideosCache.flushAll();
   clearPrefetchedYoutubeSongSearches();
   clearPrefetchedYoutubeWebVideoSearches();
-  clearPrefetchedYtdlpExtractions();
+  clearYoutubeSongs();
   clearPrefetchedYtdlpCovers();
   lrclibCache.flushAll();
   resumePausedServices();

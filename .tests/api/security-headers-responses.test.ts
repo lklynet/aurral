@@ -18,7 +18,7 @@ const [
   { dbOps, userOps },
   { createSession },
   { getDownloadClient },
-  owner,
+  youtube,
   libraryStore,
   { noCache },
   { corsHeaders, securityHeaders },
@@ -28,7 +28,7 @@ const [
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/config/session-helpers.ts"),
   () => import("../../backend/services/download/downloadClientSettings.ts"),
-  () => import("../../backend/services/downloadJobs/downloadOwnerClient.ts"),
+  () => import("../../backend/services/apiClients/youtube.ts"),
   () => import("../../backend/services/libraryMediaStore.ts"),
   () => import("../../backend/middleware/cacheHeaders.ts"),
   () => import("../../backend/middleware/security.ts"),
@@ -53,7 +53,6 @@ const rawRouteBaseUrl = `http://127.0.0.1:${listeningAddress(rawRouteServer).por
 const realFetch = globalThis.fetch;
 
 afterAll(async () => {
-  owner.configureDownloadOwnerClient({ request: null, getStatus: () => null });
   vi.restoreAllMocks();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await new Promise<void>((resolve) => rawRouteServer.close(() => resolve()));
@@ -105,17 +104,25 @@ test("security/CORS middleware preserves all headers on a raw Response with desk
 
 test("full app preserves security, CORS, and noCache headers across raw Response previews (200/206/416/HEAD/204) and RESPONSE_ALREADY_SENT", async () => {
   const audio = Buffer.alloc(64, 0x42);
-  vi.spyOn(owner, "isDownloadOwnerProcess").mockReturnValue(false);
-  vi.spyOn(getDownloadClient("ytdlp"), "isEnabled").mockReturnValue(true);
-  owner.configureDownloadOwnerClient({
-    getStatus: () => null,
-    request: async () => ({
-      info: { id: "secTest123", ext: "mp3" },
-      filesize: audio.length,
-      httpHeaders: {},
-      url: "https://audio.googlevideo.com/preview-sec",
-    }),
+  const client = getDownloadClient("ytdlp");
+  vi.spyOn(client, "isEnabled").mockReturnValue(true);
+  vi.spyOn(client, "isConfigured").mockReturnValue(true);
+  vi.spyOn(client, "previewAudio").mockResolvedValue({
+    info: { id: "secTest1234", ext: "mp3" },
+    filesize: audio.length,
+    httpHeaders: {},
+    url: "https://audio.googlevideo.com/preview-sec",
   });
+  vi.spyOn(youtube, "prefetchYoutubeSongSearch").mockResolvedValue([
+    {
+      id: "secTest1234",
+      title: "I Caught Fire",
+      artists: ["The Used"],
+      album: "In Love and Death",
+      durationSec: 205,
+      cover: null,
+    },
+  ]);
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.includes(".googlevideo.com")) {

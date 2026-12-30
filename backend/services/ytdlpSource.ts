@@ -15,6 +15,7 @@ import { buildSourceCandidates, prefilterCandidates } from "./trackMatching/inde
 import type { SearchTrackRequest } from "./trackMatching/trackIdentity.ts";
 import { isRequestedYoutubeAlbum, readYoutubeUpload } from "./trackMatching/youtubeEvidence.ts";
 import { assertYoutubeReady } from "./apiClients/youtubeLimit.ts";
+import { publishedYoutubeSong, savedYoutubeSong, type YoutubeSong } from "./youtubeMatches.ts";
 import {
   looksLikeInputUrl,
   parseYoutubeVideoUrl,
@@ -33,7 +34,7 @@ const video = v.object({
 
 type YtdlpVideo = Awaited<ReturnType<YtdlpClient["search"]>>[number];
 type YtdlpSong = ReturnType<typeof mapYoutubeSongResults>[number];
-type YtdlpResult = YtdlpVideo | YtdlpSong;
+type YtdlpResult = YtdlpVideo | YtdlpSong | YoutubeSong;
 
 export function isYtdlpLiveResult(result: Pick<YtdlpVideo, "liveStatus">) {
   return LIVE_STATUSES.has(
@@ -195,8 +196,11 @@ function buildYtdlpSearchQueries(track: ResolvedTrack) {
   return { queries, fallbackQuery: artistName ? `${trackName} ${artistName}` : null };
 }
 
-async function searchSourceVideo(sourceVideoId: string, denied: ReadonlySet<string>) {
-  if (denied.has(sourceVideoId)) return null;
+async function searchSourceVideo(
+  sourceVideoId: string | null | undefined,
+  denied: ReadonlySet<string>,
+) {
+  if (!sourceVideoId || denied.has(sourceVideoId)) return null;
   assertYoutubeReady();
   try {
     const found = await ytdlpClient.lookupVideo(songUrl(sourceVideoId), { timeoutMs: 30_000 });
@@ -212,14 +216,28 @@ async function searchSourceVideo(sourceVideoId: string, denied: ReadonlySet<stri
   }
 }
 
+const couldBeTrack = async (track: ResolvedTrack, results: YtdlpResult[]) =>
+  (await buildSourceCandidates({ source: "ytdlp", results, request: track })).evaluations.some(
+    ({ decision }) => decision === "accept" || decision === "verify",
+  );
+
+async function knownSong(track: ResolvedTrack, denied: ReadonlySet<string>, ephemeral: boolean) {
+  const fits = async (song: YoutubeSong) =>
+    !denied.has(song.id) && Boolean(song.cover || !ephemeral) && couldBeTrack(track, [song]);
+  const known = (await savedYoutubeSong(track, fits)) ?? (await publishedYoutubeSong(track, fits));
+  if (!known) return null;
+  const keepCover = ephemeral || (!track.albumMbid && isRequestedYoutubeAlbum(track, known.album));
+  return { ...known, cover: keepCover ? known.cover : null };
+}
+
 async function searchTrack(
   track: ResolvedTrack,
   { denied, ephemeral = false }: { denied: ReadonlySet<string>; ephemeral?: boolean },
 ) {
-  const exact = track.sourceVideoId ? await searchSourceVideo(track.sourceVideoId, denied) : null;
+  const exact = await searchSourceVideo(track.sourceVideoId, denied);
   if (exact) return exact;
   assertYoutubeReady();
-  ytdlpClient.warmUp();
+  ytdlpClient.keepRunning();
   const { queries, fallbackQuery } = buildYtdlpSearchQueries(track);
   let lastError = "";
   const searchOnce = async <Result extends YtdlpResult>(
@@ -240,10 +258,8 @@ async function searchTrack(
     }
   };
 
-  const couldBeTrack = async (results: YtdlpResult[]) =>
-    (await buildSourceCandidates({ source: "ytdlp", results, request: track })).evaluations.some(
-      ({ decision }) => decision === "accept" || decision === "verify",
-    );
+  const known = await knownSong(track, denied, ephemeral).catch(() => null);
+  if (known) return toResults([known]);
 
   // YouTube Music lists the release audio with its artists, album, and length,
   // so one request judges every copy. Videos are searched only when none of
@@ -253,13 +269,13 @@ async function searchTrack(
     ? await searchOnce(queries[0], (query) => searchSongs(query, track, ephemeral))
     : [];
   const videos: YtdlpVideo[] = [];
-  if (!(await couldBeTrack(songs))) {
+  if (!(await couldBeTrack(track, songs))) {
     const seen = new Set<string>();
     for (const query of [...queries, fallbackQuery].filter((value): value is string =>
       Boolean(value),
     )) {
       if (hasOfficialYoutubeAudio(videos, track)) break;
-      if (query === fallbackQuery && (await couldBeTrack(videos))) break;
+      if (query === fallbackQuery && (await couldBeTrack(track, videos))) break;
       const found = await searchOnce(
         query,
         (text) => searchVideos(text, VIDEO_RESULTS),
