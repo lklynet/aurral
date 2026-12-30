@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterAll, beforeEach, test } from "vite-plus/test";
+import { afterAll, beforeEach, test, vi } from "vite-plus/test";
 import {
   cleanupIsolatedState,
   resetDatabase,
@@ -122,6 +122,40 @@ test("genre reads enforce precedence, effective playable counts, availability, a
   db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
   query.invalidateLibraryQueryCache();
   assert.deepEqual(genres(), []);
+});
+
+test("album pages reuse the last genre list after a download, and the Genres page counts again", (t) => {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 2 * 60 * 60_000 });
+  t.onTestFinished(() => void vi.useRealTimers());
+  const addAlbum = (name: string) => {
+    const artist = store.upsertLibraryArtist({ identityKey: `reuse:${name}`, name });
+    const album = store.upsertLibraryAlbum({
+      identityKey: `reuse:${name}`,
+      artistId: artist.id,
+      title: name,
+      metadata: { genres: [name] },
+    });
+    const track = store.upsertLibraryTrack({ identityKey: `reuse:${name}`, title: name });
+    store.linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id });
+    store.upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "aurral",
+      path: `/reuse/${name}.flac`,
+    });
+  };
+  const albumPage = () => query.getLibraryPage({ kind: "albums", pageSize: 20 });
+  const names = (genres: readonly { name: string }[]) => genres.map((genre) => genre.name);
+
+  addAlbum("Dub");
+  assert.deepEqual(names(albumPage().genres), ["Dub"]);
+  addAlbum("Ska");
+  assert.equal(albumPage().total, 2);
+  assert.deepEqual(names(albumPage().genres), ["Dub"]);
+  assert.deepEqual(names(query.getLibraryPage({ kind: "genres" }).items), ["Dub", "Ska"]);
+
+  vi.setSystemTime(Date.now() + 60 * 60_000);
+  assert.deepEqual(names(albumPage().genres), ["Dub", "Ska"]);
 });
 
 test("startup backfills existing genres, upgrades legacy schemas, and leaves library rows untouched", () => {
