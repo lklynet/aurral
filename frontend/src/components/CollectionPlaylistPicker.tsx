@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { useToast } from "../contexts/ToastContext";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
-import type { QueueTrackInput } from "../utils/audioQueue";
-import { queueSaveTrack } from "../utils/queueSaveTrack.ts";
+import type { PlaylistSaveTrack } from "../utils/queueSaveTrack.ts";
 import { reserveUniquePlaylistName } from "../utils/staticPlaylists";
 import { TrackPlaylistPickerContent } from "./TrackPlaylistMenu";
 
@@ -12,7 +11,7 @@ export default function CollectionPlaylistPicker({
   closeMenu,
 }: {
   name: string;
-  load: () => Promise<QueueTrackInput[]>;
+  load: () => Promise<PlaylistSaveTrack[]>;
   closeMenu: () => void;
 }) {
   const { showError } = useToast();
@@ -30,8 +29,7 @@ export default function CollectionPlaylistPicker({
         if (saving || !onBulkAddToPlaylist) return;
         setSaving(true);
         try {
-          const tracks = await load();
-          await onBulkAddToPlaylist(tracks.map(queueSaveTrack), target);
+          await onBulkAddToPlaylist(await load(), target);
           closeMenu();
         } catch {
           showError("Couldn’t load tracks. Try again.");
