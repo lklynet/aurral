@@ -312,13 +312,14 @@ async function removeSabnzbdStorage({
 async function checkMissingSabnzbdStorage(
   target: string,
   parents: string[],
-  categoryParents: string[],
   client: string,
   status?: string | null,
 ) {
   if (client !== "sabnzbd" || status !== "Completed") return;
-  const candidates = categoryParents.length ? categoryParents : parents;
-  const parent = candidates.find((candidate) => isPathInsideRoot(target, candidate));
+  // A reachable download root does not imply its separately mounted category is reachable.
+  const [parent] = parents
+    .filter((candidate) => isPathInsideRoot(target, candidate))
+    .sort((a, b) => b.length - a.length);
   if (!parent || !(await lstatIfExists(parent))?.isDirectory())
     throw new Error("SABnzbd completed download path is unavailable");
 }
@@ -348,7 +349,7 @@ export async function removeSabnzbdDownloadFolder(
     toLocal,
   );
   if (!(await lstatIfExists(target))) {
-    await checkMissingSabnzbdStorage(target, parents, categoryParents, client.key, status);
+    await checkMissingSabnzbdStorage(target, parents, client.key, status);
     return;
   }
   const { download, below, realTarget } = await locateSabnzbdJobFolder({

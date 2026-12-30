@@ -348,6 +348,22 @@ test("keeps history while the completed category is unavailable", async () => {
   assert.equal(listed(), false);
 });
 
+test("removes history for an absent download in the old destination", async () => {
+  const job = {
+    nzo_id: "job",
+    status: "Completed",
+    storage: path.join(root, "old-release"),
+    path: path.join(root, "incomplete", "release"),
+    category: "aurral",
+  };
+  const { client, listed } = serveHistory("sabnzbd", job, [
+    { name: "aurral", dir: path.join(root, "new-category") },
+  ]);
+
+  assert.equal(await client.deleteHistoryItem("job", { deleteFiles: true }), true);
+  assert.equal(listed(), false);
+});
+
 test.each([
   { name: "in the temporary folder", storage: "incomplete/release" },
   { name: "in the completed folder", storage: "aurral/_FAILED_release" },
