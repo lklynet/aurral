@@ -1382,6 +1382,23 @@ async function videoWithTwoCuts(withRecordingId: boolean) {
   return { playlist, jobFor, video, file, user, owner };
 }
 
+test("saving the full track list preserves the selected file without trusting client file IDs", async () => {
+  const { playlist, user, file, jobFor, video } = await videoWithTwoCuts(true);
+  const enqueue = vi
+    .spyOn(playlistOperationQueue, "enqueuePayload")
+    .mockResolvedValue({ queued: true, operationId: 1 });
+  const result = await signedInAs(user)
+    .route("/", api)
+    .request("/playlists/static-playlists/" + playlist.id, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tracks: [{ ...playlist.tracks[0], matchedFileId: 99999 }] }),
+    });
+  assert.equal(result.status, 200);
+  await operations.processPlaylistOperation(requireFixture(enqueue.mock.calls.at(-1))[0]);
+  assert.equal(jobFor(video).finalPath, file);
+});
+
 test("a second file added after a YouTube match cannot replace the original cut", async () => {
   const song = { artistName: "Artist One", trackName: "Moonlight", albumName: "Moon" };
   const file = await addLibraryFile(song);
@@ -1451,6 +1468,12 @@ test("a video uses the matching cut when the same album track has two files", as
   assert.equal(savePlayerQueue(testUser(owner.id + 1), queue), null);
   assert.ok(savePlayerQueue(user, queue));
   assert.equal(getPlayerQueue(user)?.entries[0]?.job?.finalPath, file);
+  // Later metadata enrichment can disagree with the file's recording ID.
+  db.prepare("UPDATE playlist_tracks SET track_mbid = ? WHERE membership_id = ?").run(
+    randomUUID(),
+    track.membershipId,
+  );
+  config.invalidateFlowPlaylistConfigCache();
   const response = await signedInAs(user)
     .route("/", api)
     .request("/playlists/jobs/" + playlist.id);

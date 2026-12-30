@@ -1049,6 +1049,17 @@ function mergeStaticPlaylistPatch(current: StaticPlaylist, patch: StaticPlaylist
   };
 }
 
+// A client saving an unchanged playlist entry doesn't supply the server's file ID.
+function matchedFileForUpdate(track: PlaylistTrack, previous?: PlaylistTrack) {
+  if (track.matchedFileId || !previous?.matchedFileId) return track.matchedFileId;
+  return previous.sourceVideoId === track.sourceVideoId &&
+    previous.libraryTrackId === track.libraryTrackId &&
+    previous.libraryAlbumId === track.libraryAlbumId &&
+    previous.durationMs === track.durationMs
+    ? previous.matchedFileId
+    : undefined;
+}
+
 function mergeStaticPlaylistTracks(
   current: StaticPlaylist,
   incomingTracks: PlaylistTrackInput[],
@@ -1070,6 +1081,7 @@ function mergeStaticPlaylistTracks(
       previous,
       {
         ...track,
+        matchedFileId: matchedFileForUpdate(track, previous),
         libraryTrackId: track.libraryTrackId ?? previous?.libraryTrackId,
         libraryAlbumId: track.libraryAlbumId ?? previous?.libraryAlbumId,
         membershipId: previous?.membershipId || randomUUID(),
