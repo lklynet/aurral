@@ -10,6 +10,7 @@ import {
   isImportProvider,
   playlistSourceKey,
   type NativeImportProvider,
+  minSyncIntervalHours,
 } from "../../../lib/importProviders.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
@@ -340,7 +341,9 @@ export function normalizeImportSource(value: StoredImportSource | null | undefin
     ...(typeof value.syncDescription === "boolean" && { syncDescription: value.syncDescription }),
     artworkUrl: normalizeArtworkUrl(value.artworkUrl, provider, externalId),
     syncEnabled: hasSync,
-    syncIntervalHours: hasSync ? Math.min(Math.max(Math.round(syncIntervalHours), 1), 168) : 0,
+    syncIntervalHours: hasSync
+      ? Math.min(Math.max(Math.round(syncIntervalHours), minSyncIntervalHours(provider)), 168)
+      : 0,
     keepRemovedTracks: value.keepRemovedTracks !== false,
     lastSyncAt: positiveTimestampOrNull(value.lastSyncAt),
     lastSyncFailedAt: positiveTimestampOrNull(value.lastSyncFailedAt),
