@@ -6,7 +6,6 @@ import { useAuth } from "../contexts/AuthContext";
 import { useLounge } from "../contexts/LoungeContext";
 import { useToast } from "../contexts/ToastContext";
 import {
-  canQueueTrack,
   normalizeQueueTrack,
   radioSeedFor,
   type QueueTrackInput,
@@ -53,7 +52,6 @@ export function useQueueTrackActions() {
       if (!track) return [];
       const playable = (Array.isArray(track) ? track : [track]).filter((entry) => entry.src);
       if (!playable.length) return [];
-      const queueable = playable.filter(canQueueTrack);
       const source = options.source ?? null;
       const disabled = options.disabled ?? false;
       const run =
@@ -65,10 +63,10 @@ export function useQueueTrackActions() {
           message: string,
         ) =>
         () => {
-          if (insert(queueable, { source }) === "queued") showSuccess(message);
+          if (insert(playable, { source }) === "queued") showSuccess(message);
         };
       if (isLoungeListener) {
-        if (!queueable.length) return [];
+        if (playable.every((entry) => entry.isPreview)) return [];
         return [
           {
             id: "queue-add",
@@ -89,7 +87,6 @@ export function useQueueTrackActions() {
           return startRadio(radioSeedFor(tracks), { label, first: single });
         },
       };
-      if (!queueable.length) return [radio];
       return [
         {
           id: "queue-next",

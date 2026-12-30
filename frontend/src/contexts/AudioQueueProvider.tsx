@@ -14,7 +14,6 @@ import {
 import { getBrowserStorage, getMediaSession } from "../utils/browserCapabilities.ts";
 import {
   AUTOPLAY_SOURCE,
-  canQueueTrack,
   getUpcomingTracks,
   isAutoplayEntry,
   radioSeedFor,
@@ -1045,7 +1044,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         .map((track) => normalizeQueueTrack(track))
         .filter((track) => track.src)
         .map((track) => ({ ...track, queueSource: source }));
-      if (!normalized.some(canQueueTrack)) return false;
+      if (!normalized.length) return false;
       const started = stateRef.current.currentIndex < 0;
       dispatch({ type: "INSERT_TRACKS", tracks: normalized, position, source });
       return started ? "started" : "queued";

@@ -1,4 +1,3 @@
-import { GUEST } from "./server.ts";
 import { clipUrl } from "./previewPlayback.ts";
 import { REPEAT_MODES, type ConnectRepeatMode } from "../../../lib/playerConnect.ts";
 import { playlistSourceIdentity, type BrowseProvider } from "../../../lib/browsePlaylists.ts";
@@ -228,10 +227,6 @@ export function normalizeQueueTrack(track: QueueTrackInput, overrides: QueueTrac
 }
 
 export type QueueTrack = ReturnType<typeof normalizeQueueTrack>;
-
-export function canQueueTrack(track: QueueTrackInput) {
-  return GUEST || !track.isPreview;
-}
 
 export function playbackSubtitle(
   track: QueueTrack | null,
@@ -746,7 +741,7 @@ function reduceInsertTracks(
   state: QueueState,
   action: Extract<QueueAction, { type: "INSERT_TRACKS" }>,
 ): QueueState {
-  const tracks = action.tracks.filter(canQueueTrack).map((track) => ({ ...track, queued: true }));
+  const tracks = action.tracks.map((track) => ({ ...track, queued: true }));
   if (tracks.length === 0) return state;
   if (state.currentIndex < 0 || state.queue.length === 0) {
     return reducePlayQueue(state, { type: "PLAY_QUEUE", tracks, source: action.source ?? null });

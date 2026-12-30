@@ -149,9 +149,9 @@ export function useReleasePreviewQueue({
     },
     [artistMbid, artistName, artwork, awaitingRelease, creditFor, isOwned, release, trackKey],
   );
-  const queueTracks = useMemo(
-    () =>
-      entries.flatMap(({ libraryTrack, releaseTrack, releaseIndex }) => {
+  const queueTracksFor = useCallback(
+    (picked: MergedAlbumTrack<LibraryTrack, ReleaseGroupTrack>[]) =>
+      picked.flatMap(({ libraryTrack, releaseTrack, releaseIndex }) => {
         if (libraryTrack && firstAvailableFile(libraryTrack)) {
           return [
             normalizeQueueTrack(
@@ -163,8 +163,9 @@ export function useReleasePreviewQueue({
           ? [normalizeTrack(releaseTrack, releaseIndex)]
           : [];
       }),
-    [normalizeTrack, entries, libraryAlbum, libraryArtist, awaitingRelease],
+    [normalizeTrack, libraryAlbum, libraryArtist, awaitingRelease],
   );
+  const queueTracks = useMemo(() => queueTracksFor(entries), [entries, queueTracksFor]);
   const getQueueTracks = useCallback(() => queueTracks, [queueTracks]);
   const toolbar = useAlbumTrackListToolbar({ getQueueTracks, playbackSource });
   const { current, row, playback } = useTrackPlayback(playbackSource, getQueueTracks);
@@ -175,6 +176,7 @@ export function useReleasePreviewQueue({
   };
   return {
     ...toolbar,
+    queueTracksFor,
     hasPreviews: queueTracks.some((track) => track.isPreview),
     libraryPlayback: (track: LibraryTrack) =>
       playback(normalizeQueueTrack(buildPlayableLibraryTrack(track, libraryAlbum, libraryArtist))),
@@ -255,14 +257,6 @@ export function useReleaseTracks({
         }
       : null;
 
-  const previewQueueItems = (entries: { track: ReleaseGroupTrack; index: number }[]) =>
-    getQueueItems(
-      entries.flatMap(({ track, index }) =>
-        track.preview_url ? [preview.normalizeTrack(track, index)] : [],
-      ),
-      { source: playbackSource },
-    );
-
   const buildMenuItems = (params: {
     track: ReleaseGroupTrack;
     index: number;
@@ -271,7 +265,11 @@ export function useReleaseTracks({
     playlistTrack: ReturnType<typeof releaseTrackPayload>;
   }) =>
     groupMenuItems(
-      previewQueueItems([params]),
+      params.track.preview_url || !awaitingRelease
+        ? getQueueItems([preview.normalizeTrack(params.track, params.index)], {
+            source: playbackSource,
+          })
+        : [],
       trackMenuItems({
         track: params.playlistTrack,
         share,
@@ -300,12 +298,13 @@ export function useReleaseTracks({
         label: trackCountLabel(tracks.length),
       });
       const playlistItem = picker ? (playlistMenuItems(picker)[0] ?? null) : null;
-      if (playable.length) return playlists.playableSelectionMenu(playable, playlistItem);
-      const previews = picked.flatMap(({ releaseTrack, releaseIndex }) =>
-        releaseTrack ? [{ track: releaseTrack, index: releaseIndex }] : [],
-      );
+      const queueTracks = preview.queueTracksFor(picked);
+      if (playable.length)
+        return playlists.playableSelectionMenu(playable, playlistItem, queueTracks);
       return {
-        items: groupMenuItems(previewQueueItems(previews), [playlistItem]),
+        items: groupMenuItems(getQueueItems(queueTracks, { source: playbackSource }), [
+          playlistItem,
+        ]),
         onMenuOpen: playlists.loadStaticPlaylists,
       };
     };
