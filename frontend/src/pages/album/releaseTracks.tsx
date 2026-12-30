@@ -37,7 +37,7 @@ import {
 } from "../../utils/staticPlaylists.ts";
 import { albumTrackArtist, formatArtistCredit } from "../../../../lib/artistCredit.ts";
 
-export function OwnedTrackMark() {
+function OwnedTrackMark() {
   return (
     <span className="native-library-track__owned">
       <SearchLibraryCheck size="discover" />

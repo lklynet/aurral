@@ -6599,13 +6599,13 @@ textarea:disabled {
   color: var(--aurral-text-subtle);
 }
 
-.native-library-track.is-missing.is-preview,
-.native-library-track.is-missing.is-preview .native-library-track__title > span,
-.native-library-track.is-missing.is-preview .native-library-track__link {
+.native-library-track.is-preview .native-library-track__title > span,
+.music-card.is-preview .music-card__name {
   color: var(--aurral-text-muted);
+  font-weight: 500;
 }
 
-.native-library-track.is-active.is-missing .native-library-track__title > span {
+.native-library-track.is-active:is(.is-missing, .is-preview) .native-library-track__title > span {
   color: var(--aurral-accent);
 }
 
@@ -6660,7 +6660,7 @@ textarea:disabled {
 }
 
 .native-library-track-list--release
-  .native-library-track.is-missing:not(.is-preview)
+  .native-library-track.is-missing
   .native-library-track__title
   > span {
   color: color-mix(in srgb, var(--aurral-text-subtle) 80%, transparent);
@@ -6943,6 +6943,17 @@ textarea:disabled {
   color: var(--aurral-text-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+:where(.native-library-track.is-preview)
+  :is(
+    .native-library-track__link,
+    .native-library-track__reason,
+    .native-library-track__added-by,
+    .native-library-track__added-at
+  ),
+.native-library-track.is-preview .native-library-track__title > small {
+  color: var(--aurral-text-subtle);
 }
 
 .native-library-track__time,
@@ -7637,6 +7648,12 @@ button.native-library-genre-row:focus-visible {
   margin-bottom: 0.5rem;
 }
 
+@container collection (max-width: 38rem) {
+  .collection-tracks__columns {
+    display: none;
+  }
+}
+
 .collection-tracks__count {
   margin-right: auto;
   color: var(--aurral-text-subtle);
@@ -8175,6 +8192,14 @@ button.native-library-genre-row:focus-visible {
 
 @media (hover: hover) and (pointer: fine) {
   .native-library-track-list--compact .native-library-track:hover .native-library-track__number {
+    visibility: hidden;
+  }
+}
+
+@container track-list (width > 38rem) {
+  .native-library-track-list--compact
+    .native-library-track:has(.native-library-track__status)
+    .native-library-track__number {
     visibility: hidden;
   }
 }
@@ -9715,22 +9740,6 @@ button.playlist-detail__cover {
   align-items: center;
   gap: 0.5rem;
   min-width: 0;
-}
-
-.preview-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  vertical-align: middle;
-  flex-shrink: 0;
-  color: var(--aurral-text-muted);
-  font-size: var(--aurral-font-xs);
-  font-weight: 400;
-}
-
-.preview-chip svg {
-  width: 0.875rem;
-  height: 0.875rem;
 }
 
 .global-player__download {
