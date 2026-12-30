@@ -389,12 +389,16 @@ export const qbittorrentSource = {
         const imported = tagList(torrent.tags).includes(IMPORTED_TAG);
         if (torrent.private === true || imported) saveKeptFiles(id, paths);
         const files = await qbittorrentClient.torrentFiles(torrent.hash);
+        const maySkipFiles = torrent.private !== true && !shared && !imported;
+        if (maySkipFiles && !files.some((file) => file.size > 0 && paths.includes(file.name))) {
+          throw new DownloadFailedError("The torrent has no selected files");
+        }
         const reopened = files.filter((file) => file.priority === 0 && paths.includes(file.name));
         await qbittorrentClient.wantFiles(
           torrent.hash,
           reopened.map((file) => file.index),
         );
-        if (torrent.private !== true && !shared && !imported) {
+        if (maySkipFiles) {
           await qbittorrentClient.skipFiles(
             torrent.hash,
             files.filter((file) => !paths.includes(file.name)).map((file) => file.index),
@@ -412,6 +416,7 @@ export const qbittorrentSource = {
           (torrent) =>
             !FAILED_STATES.has(torrent.state) &&
             !METADATA_STOPPED_STATES.has(torrent.state) &&
+            !STOPPED_STATES.has(torrent.state) &&
             !stalled(torrent) &&
             downloading(torrent),
         )
@@ -425,6 +430,13 @@ export const qbittorrentSource = {
     const torrent = await taggedTorrent(id);
     if (FAILED_STATES.has(torrent.state))
       throw new DownloadSourceError(`qBittorrent stopped the torrent: ${torrent.state}`);
+    // With no wanted bytes qBittorrent can report stoppedUP at 0% and stop its active clock.
+    if (STOPPED_STATES.has(torrent.state) && torrent.progress < 1) {
+      const files = await qbittorrentClient.torrentFiles(torrent.hash);
+      if (files.length > 0 && !files.some((file) => file.priority > 0 && file.size > 0)) {
+        throw new DownloadFailedError("The torrent has no selected files");
+      }
+    }
     if (stalled(torrent, since))
       throw new DownloadFailedError("qBittorrent received no data for an hour");
     if (downloading(torrent) || (await hasUnfinishedFiles(torrent.hash))) return { done: false };
