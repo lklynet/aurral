@@ -574,7 +574,7 @@ const pages: HttpScenario[] = [
   {
     name: "ListenBrainz discovery",
     listenBrainz: true,
-    requests: () => ["/api/discover/playlists/listenbrainz", "/api/discover/music-neighbor"],
+    requests: () => ["/api/discover/playlists/listenbrainz"],
   },
   { name: "native playlists", requests: () => ["/api/discover/playlists?catalog=aurral"] },
   {

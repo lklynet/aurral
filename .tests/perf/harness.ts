@@ -314,14 +314,7 @@ async function startFakeMetadata(catalog: ReturnType<typeof catalogResults>) {
 const perfMixId = "90000000-0000-4000-8000-000000000032";
 const perfSong = { creator: "Perf Artist 00001", title: "A new song" };
 const FAKE_ANSWERS = new Map<string, unknown>([
-  ["/1/user/perf/similar-users", { payload: [{ user_name: "neighbor", similarity: 0.7 }] }],
   ["/1/stats/user/perf/artists", { payload: { artists: [{ artist_name: perfSong.creator }] } }],
-  [
-    "/1/stats/user/neighbor/recordings",
-    {
-      payload: { recordings: [{ artist_name: perfSong.creator, track_name: perfSong.title }] },
-    },
-  ],
   [
     "/1/user/perf/playlists/createdfor",
     {

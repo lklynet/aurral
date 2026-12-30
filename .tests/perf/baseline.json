@@ -1687,26 +1687,22 @@
   },
   "ListenBrainz discovery": {
     "queries": {
-      "cold": 16,
-      "warm": 11
-    },
-    "rows": {
-      "cold": 11,
-      "warm": 6
-    },
-    "changes": {
-      "cold": 5,
-      "warm": 0
-    },
-    "sorts": {
-      "cold": 4,
+      "cold": 6,
       "warm": 4
     },
-    "bytes": 638,
+    "rows": {
+      "cold": 4,
+      "warm": 2
+    },
+    "changes": {
+      "cold": 2,
+      "warm": 0
+    },
+    "bytes": 276,
     "scans": [],
     "calls": {
       "api.listenbrainz.org": {
-        "cold": 5,
+        "cold": 2,
         "warm": 0
       }
     }
