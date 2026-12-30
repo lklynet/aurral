@@ -1464,12 +1464,12 @@ test("a YouTube video can match a Library recording without changing its source 
   assert.equal(downloadTracker.getPlaylistSummaries("library").length, 0);
 });
 
-test("a video uses the matching cut when the same album track has two files", async () => {
+async function videoWithTwoCuts(withRecordingId: boolean) {
   const song = {
     artistName: "Artist One",
     trackName: "Moonlight",
     albumName: "Moon",
-    tags: recordingTag(studioId),
+    tags: withRecordingId ? recordingTag(studioId) : {},
   };
   const file = await writeAudio(song);
   const longer = path.join(path.dirname(file), "001.flac");
@@ -1491,6 +1491,28 @@ test("a video uses the matching cut when the same album track has two files", as
   );
   const user = testUser(owner.id, { permissions: { accessPlaylists: true } });
   const { playlist, jobFor } = await createPlaylist([video], { ownerUserId: owner.id });
+  return { playlist, jobFor, video, file, user, owner };
+}
+
+test("copying and starring a matched video without a recording ID keeps the Library file", async () => {
+  const { playlist, user, file } = await videoWithTwoCuts(false);
+  const item = requireFixture(
+    subsonic.getSubsonicPlaylist(subsonic.idFor("shared", playlist.id), user)?.entry[0],
+  );
+  const copy = requireFixture(
+    await subsonic.createSubsonicPlaylist(user, { name: "Copy", songIds: [item.id] }),
+  );
+  assert.equal(await subsonic.star(user, item.id), true);
+  assert.equal(downloadTracker.getPlaylistSummaries("library").length, 0);
+  const { staticPlaylistJobs } = await import("../../backend/services/playlists/playlistJobs.ts");
+  assert.notEqual(copy.tracks[0]?.membershipId, playlist.tracks[0]?.membershipId);
+  assert.equal(staticPlaylistJobs(copy)[0]?.finalPath, file);
+  config.flowPlaylistConfig.deleteStaticPlaylist(playlist.id);
+  assert.equal(subsonic.getStarred(user).song.length, 1);
+});
+
+test("a video uses the matching cut when the same album track has two files", async () => {
+  const { playlist, jobFor, video, file, user, owner } = await videoWithTwoCuts(true);
   const {
     resolveDirectLibraryPlaylistTrack,
     staticPlaylistTrackSummaries,
@@ -1514,6 +1536,18 @@ test("a video uses the matching cut when the same album track has two files", as
   const restored = requireFixture(resolveQueueTracks(user, refs)[0]);
   assert.equal(restored.durationMs, 200_000);
   assert.equal(restored.streamPath, "/playlists/stream/" + track.membershipId);
+  const { savePlayerQueue, getPlayerQueue } =
+    await import("../../backend/services/playQueueService.ts");
+  const { entryForStreamPath } = await import("../../backend/services/queueEntry.ts");
+  const queue = {
+    entries: [entryForStreamPath(restored.streamPath)],
+    current: 0,
+    positionMs: 42,
+    device: "web",
+  };
+  assert.equal(savePlayerQueue(testUser(owner.id + 1), queue), null);
+  assert.ok(savePlayerQueue(user, queue));
+  assert.equal(getPlayerQueue(user)?.entries[0]?.job?.finalPath, file);
   const response = await signedInAs(user)
     .route("/", api)
     .request("/playlists/jobs/" + playlist.id);
