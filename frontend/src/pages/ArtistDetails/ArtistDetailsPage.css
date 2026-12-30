@@ -515,7 +515,8 @@
 }
 
 .app-main--artist-details .artist-page-header,
-.app-main--artist-details .native-library-pagination {
+.app-main--artist-details .native-library-pagination,
+.artist-details-page > .plugin-contextual {
   padding-inline: var(--artist-gutter);
 }
 
