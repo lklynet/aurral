@@ -2315,6 +2315,16 @@ const storeLibraryReadRollups: Migration = (db) => {
   `);
 };
 
+const storeMusicbrainzRefusals: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS musicbrainz_refusals (
+      lane TEXT PRIMARY KEY,
+      backoff_ms INTEGER NOT NULL DEFAULT 0,
+      refused_until INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+};
+
 const storePlaylistSourceVideoIds: Migration = (db) => {
   const hasColumn = db.prepare<[string, string]>(
     "SELECT 1 FROM pragma_table_info(?) WHERE name = ?",
@@ -2440,6 +2450,7 @@ export const migrations: NamedMigration[] = Object.entries({
   storeLibraryReadRollups,
   storePlaylistSourceVideoIds,
   storeYoutubeMatches,
+  storeMusicbrainzRefusals,
 }).map(([name, run]) => ({ name, run }));
 
 const userVersion = (db: Database.Database) => Number(db.pragma("user_version", { simple: true }));

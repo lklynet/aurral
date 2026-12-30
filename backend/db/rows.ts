@@ -601,6 +601,12 @@ export interface MusicbrainzArtistMbidCacheRow {
   updated_at: number;
 }
 
+export interface MusicbrainzRefusalsRow {
+  lane: string | null;
+  backoff_ms: number;
+  refused_until: number;
+}
+
 export interface PlayAlbumStatsRow {
   user_id: number;
   album_key: string;

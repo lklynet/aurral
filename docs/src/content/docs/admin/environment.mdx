@@ -66,9 +66,10 @@ Set most options in the web UI. For deployment settings, use these variables in 
 
 ## Metadata
 
-| Variable            | Purpose                                                                                                                                                                                                              |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `METADATA_BASE_URL` | The address of your own metadata server (defaults to AurralBrainz at `https://data.aurral.org`). A **Base URL** set in **Settings > Metadata** takes precedence. See [Metadata and search](/integrations/metadata/). |
+| Variable                        | Purpose                                                                                                                                                                                                              |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `METADATA_BASE_URL`             | The address of your own metadata server (defaults to AurralBrainz at `https://data.aurral.org`). A **Base URL** set in **Settings > Metadata** takes precedence. See [Metadata and search](/integrations/metadata/). |
+| `AURRAL_MUSICBRAINZ_USER_AGENT` | The name and contact that Aurral sends to MusicBrainz, which asks every client for one. Example: `my-music/1.0 ( you@example.com )`. Default `Aurral/<version> ( https://github.com/lklynet/aurral )`.               |
 
 ## Logging
 

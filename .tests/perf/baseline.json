@@ -1596,7 +1596,7 @@
   },
   "track match": {
     "queries": {
-      "cold": 6,
+      "cold": 7,
       "warm": 3
     },
     "rows": {
