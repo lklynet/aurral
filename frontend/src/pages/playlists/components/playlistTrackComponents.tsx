@@ -696,7 +696,7 @@ function buildTrackRowMenu<T extends PlaylistPanelTrack>(params: {
         onMoveTrackToPlaylist: props.onMoveTrackToPlaylist,
       })}
       queueItems={
-        params.canPlay && !isPlaylistPreview(track)
+        params.canPlay
           ? params.getQueueItems(params.toQueueTrack(track), { source: props.playbackSource })
           : []
       }

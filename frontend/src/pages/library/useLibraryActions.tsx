@@ -43,7 +43,7 @@ import {
   useCopyFromFriend,
 } from "../../hooks/useFriendLibraries.ts";
 import { useQueueTrackActions, useCollectionQueueItems } from "../../hooks/useQueueTrackActions";
-import type { RadioSeed } from "../../utils/audioQueue";
+import type { QueueTrackInput, RadioSeed } from "../../utils/audioQueue";
 import { usePlaylistBulkActions } from "../../contexts/PlaylistBulkActions.ts";
 import { libraryClient } from "../../utils/api/clients/library.ts";
 import { libraryAlbumsClient } from "../../utils/api/clients/libraryAlbums.ts";
@@ -1443,6 +1443,7 @@ export function useLibraryActions({
   const playableSelectionMenu = (
     tracks: LibraryPageTrack[],
     playlistItem?: LibraryMenuItem | null,
+    queueTracks: QueueTrackInput[] = tracks.map((track) => buildPlayableTrack(track)),
   ): MusicMenu | null => {
     const [first] = tracks;
     if (!first) return null;
@@ -1456,10 +1457,7 @@ export function useLibraryActions({
       });
     return {
       items: groupMenuItems(
-        getQueueItems(
-          tracks.map((track) => buildPlayableTrack(track)),
-          { source: LIBRARY_SOURCE },
-        ),
+        getQueueItems(queueTracks, { source: LIBRARY_SOURCE }),
         [addToPlaylist],
         pluginMenuItems("track", { trackIds: tracks.map((track) => track.id) }),
       ),
