@@ -79,6 +79,7 @@ import {
   previewClips,
 } from "../utils/previewPlayback.ts";
 import { readHostedLoungeId } from "../utils/hostedLounge.ts";
+import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { createAudioEngine, flacFallback } from "../utils/audioEngine";
 import {
@@ -243,7 +244,9 @@ async function fetchRadio(
     .flatMap((entry) => (entry.libraryTrackId == null ? [] : [String(entry.libraryTrackId)]))
     .slice(-RADIO_EXCLUDE_LIMIT);
   const heard = queue
-    .flatMap((entry) => (isFullSong(entry) && entry.trackMbid ? [entry.trackMbid] : []))
+    .flatMap(({ isPreview, trackMbid }) =>
+      isPreview && trackMbid && UUID_REGEX.test(trackMbid) ? [trackMbid] : [],
+    )
     .concat(failed)
     .slice(-RADIO_EXCLUDE_LIMIT);
   const station = await parseResponse(
