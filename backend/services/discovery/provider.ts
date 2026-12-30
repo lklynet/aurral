@@ -66,7 +66,7 @@ import { recommendFromTasteMap, type TasteMap } from "../../../lib/tasteMap.ts";
 import { buildRecommendationsFromSeeds } from "./recommendations.ts";
 import { getUserKnownArtistKeys } from "./knownArtists.ts";
 import { adjustScrobbleCounts } from "../tasteExclusions.ts";
-import { getTopPlayedArtists } from "../playEventService.ts";
+import { getRecentlyPlayedArtists, getTopPlayedArtists } from "../playEventService.ts";
 import { getTopSpotifyImportArtists } from "../spotify/spotifyImport.ts";
 import { getTopFavoriteArtists } from "./favoriteArtists.ts";
 import { discoveryPlaylistQueue } from "../jobs/queues.ts";
@@ -87,6 +87,10 @@ import {
 const GLOBAL_REFRESH_RETRY_SECONDS = 60;
 // ListenBrainz shares no more than this for one listener.
 const MAX_HISTORY_ARTISTS = 1000;
+const RECENT_ARTISTS = 20;
+// Fewer say too little about what someone is into right now.
+const MIN_RECENT_ARTISTS = 5;
+const RECENT_PICKS = 24;
 const DISCOVERY_PLAY_HALF_LIFE_MS = 30 * 24 * 60 * 60 * 1000;
 
 type DiscoveryUser = NonNullable<ReturnType<typeof userOps.getUserById>>;
@@ -497,7 +501,24 @@ const refreshProgress =
     });
   };
 
-const NO_RECOMMENDATIONS = { recommendations: [], basedOn: [], topGenres: [] };
+const NO_RECOMMENDATIONS = { recommendations: [], recentPicks: [], basedOn: [], topGenres: [] };
+
+// Compared by identity, so an outage isn't mistaken for having nothing new to suggest.
+const HISTORY_UNAVAILABLE = { ...NO_RECOMMENDATIONS };
+
+/** Artists close to the last ones someone played, each counting the same however often it was on. */
+const recommendFromRecentPlays = (
+  tasteMap: TasteMap,
+  userId: number,
+  excludedKeys: ReadonlySet<string>,
+  options: { excludedKeys: ReadonlySet<string>; topGenres: readonly string[] },
+) => {
+  const artists = getRecentlyPlayedArtists(userId, RECENT_ARTISTS)
+    .filter((artist) => !matchesArtistKeys(artist, excludedKeys))
+    .map((artist) => ({ ...artist, source: "local", weight: 1 }));
+  if (artists.length < MIN_RECENT_ARTISTS) return [];
+  return recommendFromTasteMap(tasteMap, artists, { ...options, limit: RECENT_PICKS }) ?? [];
+};
 
 /** Null when the taste map can't place enough of what the user plays. */
 const recommendFromMap = async (tasteMap: TasteMap, context: RefreshContext) => {
@@ -507,7 +528,7 @@ const recommendFromMap = async (tasteMap: TasteMap, context: RefreshContext) => 
   const { feedback, likedArtists, blockedArtists, excludedKeys } = readFeedback(user.id);
   const history = await collectUserSeeds(user, feedback, existing, excludedKeys, true);
   // Picks from a complete history beat newer ones that miss part of it.
-  if (context.listeningSince != null && !history.complete) return NO_RECOMMENDATIONS;
+  if (context.listeningSince != null && !history.complete) return HISTORY_UNAVAILABLE;
   const taste = collectTasteArtists(user.id, { ...history, likedArtists, excludedKeys });
 
   progress("building_genres", "Building your genre and tag profile", 30);
@@ -527,6 +548,10 @@ const recommendFromMap = async (tasteMap: TasteMap, context: RefreshContext) => 
     limit,
   });
   if (!picks) return null;
+  const recentPicks = recommendFromRecentPlays(tasteMap, user.id, excludedKeys, {
+    excludedKeys: existingArtistKeys,
+    topGenres,
+  });
   const firstDiscoveredAt = new Map(
     existing.recommendations.map((pick) => [pick.id, pick.firstDiscoveredAt]),
   );
@@ -541,6 +566,7 @@ const recommendFromMap = async (tasteMap: TasteMap, context: RefreshContext) => 
       runStartedAt: new Date(startedAt).toISOString(),
       feedback,
     }),
+    recentPicks,
     ...recommendationProfile(history.seeds, topGenres, null),
   };
 };
@@ -604,6 +630,7 @@ const recommendFromSimilarArtists = async (context: RefreshContext) => {
   });
   return {
     recommendations,
+    recentPicks: [],
     ...recommendationProfile(seeds, topGenres, recentOnly && retain ? existing : null),
   };
 };
@@ -653,6 +680,8 @@ const refreshFromListening = async (
     startedAt,
     listeningSince,
   });
+  // The plays stay uncounted, so the next check tries again.
+  if (result === HISTORY_UNAVAILABLE) return { skipped: true, reason: "history_unavailable" };
   if (!result.recommendations.length) {
     dbOps.updateDiscoveryCache({ metadata: { listeningThrough: startedAt } }, namespace);
     return { skipped: true, reason: "unchanged" };

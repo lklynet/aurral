@@ -15,7 +15,8 @@ import { useArtistTint } from "../hooks/useCollectionTint";
 import { useExploreArtists, matchesGenre } from "./useExploreArtists";
 import { RecentlyAdded, PlaylistsForYou, NewReleases, ShowsNearYou } from "./DiscoverHomeRails";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core";
-import { discoverGenres } from "../utils/discoverUtils";
+import { discoverGenres, type DiscoverArtist } from "../utils/discoverUtils";
+import { discoverSections } from "./discoverSections";
 import { ArtistCard } from "../components/ArtistCard";
 import { useArtistLibraryLookup } from "../hooks/useArtistLibraryLookup";
 import { useDiscoveryRecommendations } from "./useDiscoveryRecommendations";
@@ -152,21 +153,34 @@ function DiscoverFeed({
   const hasPicks = Boolean(data?.recommendations.length);
   const { artists, limit, sentinel, isFetching, isError, manual, fetchNextPage } =
     useExploreArtists(data, genre, result.hidden);
-  const visibleArtists = useMemo(() => artists.slice(0, limit), [artists, limit]);
-  const inLibrary = useArtistLibraryLookup(visibleArtists);
-  const batch = columns;
+  const recentPicks = data?.recentPicks;
+  const { loved, recent, more } = useMemo(
+    () =>
+      discoverSections(
+        artists.slice(0, limit),
+        genre ? [] : (recentPicks ?? []),
+        result.hidden,
+        genre ? limit : columns,
+      ),
+    [artists, limit, genre, recentPicks, result.hidden, columns],
+  );
+  const shown = useMemo(() => [...recent, ...loved, ...more], [recent, loved, more]);
+  const inLibrary = useArtistLibraryLookup(shown);
 
-  function artistGrid(title: string, start: number, end: number) {
-    if (start >= artists.length || start >= end) return null;
+  function artistGrid(title: string, list: DiscoverArtist[]) {
+    if (!list.length) return null;
     return (
       <section>
-        <h2 className="artist-section-title--discover">{title}</h2>
-        {start === 0 && <GenreLinks data={data} selected={genre} />}
+        <h2
+          className={`artist-section-title--discover${genre ? " discover-home__genre-title" : ""}`}
+        >
+          {title}
+        </h2>
         <div
           className="catalog-grid discover-home__artists"
-          ref={start === 0 ? measureGrid : undefined}
+          ref={list === loved ? measureGrid : undefined}
         >
-          {artists.slice(start, end).map((artist) => (
+          {list.map((artist) => (
             <ArtistCard
               key={artist.navigateTo || artist.id || artist.name}
               artist={artist}
@@ -192,8 +206,9 @@ function DiscoverFeed({
 
   return (
     <>
+      {artistGrid("Based on your recent listening", recent)}
       {hasPicks ? (
-        artistGrid(genre || "Recommended artists", 0, genre ? limit : batch)
+        artistGrid(genre || "Artists we think you’ll love", loved)
       ) : (
         <RecommendationState result={result} />
       )}
@@ -202,9 +217,8 @@ function DiscoverFeed({
           <HomeSections afterPaint={afterPaint} />
           {afterPaint ? (
             <>
-              {artistGrid("More artists for you", batch, batch * 2)}
               <ShowsNearYou />
-              {artistGrid("Keep exploring", batch * 2, limit)}
+              {artistGrid("Keep exploring", more)}
             </>
           ) : null}
         </>
@@ -258,6 +272,7 @@ export default function DiscoverPage() {
     <div className="discover-home" style={wash}>
       <header className="discover-home__header">
         <h1 className="page-title">For you</h1>
+        <GenreLinks data={result.data} selected={genre} />
       </header>
       {result.data?.recommendations.length && (result.error || result.discoveryStatus?.error) ? (
         <p role="status">Couldn’t refresh recommendations. Showing your last picks.</p>
