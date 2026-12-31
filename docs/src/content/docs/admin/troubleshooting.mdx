@@ -191,6 +191,15 @@ Aurral 3.5 is the last version that upgrades a database from Aurral 2 or an earl
 
 If 3.5 can't open the database either, start `ghcr.io/lklynet/aurral:2` for a few minutes first, then 3.5.
 
+## Go back to an older version
+
+The older image may still open your current data, so try that first. If it doesn't work, use the copy Aurral saved before the upgrade. You lose changes made since then, but not your music files.
+
+1. Stop Aurral.
+2. Move `aurral.db`, `aurral.db-wal`, and `aurral.db-shm` out of your config folder and keep them somewhere safe. If you set `AURRAL_DB_PATH`, they are in that folder instead.
+3. Copy the newest `backups/before-upgrade-<number>.db` to where `aurral.db` was, and name it `aurral.db`.
+4. Start the older image.
+
 ## Roll back to Aurral 2
 
 Only use this procedure for an upgrade from Aurral 2. First check that the original `aurral.pre-job-queue.db` snapshot exists in your config folder. If it is missing, stop here and locate your pre-upgrade backup.

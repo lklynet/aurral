@@ -2,7 +2,8 @@ import Database from "better-sqlite3";
 import path from "path";
 import fs from "fs";
 import { SCHEMA_VERSION, needsOlderAurral } from "./upgrade-gate.ts";
-import { migrate } from "./migrations.ts";
+import { migrate, migrationStatus } from "./migrations.ts";
+import { saveBeforeUpgrade } from "./upgradeSnapshot.ts";
 import { initializeLibrarySearchIndex } from "./library-search-index.ts";
 import { initializeLibraryGenreIndex } from "./library-genre-index.ts";
 import { initializeLibraryRevision } from "./library-revision.ts";
@@ -79,6 +80,15 @@ function prepareDatabase() {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
   }
+
+  const { applied, pending, unknown } = migrationStatus(db);
+  if (unknown.length)
+    logger.warn(
+      "database",
+      "A newer or preview version of Aurral changed this database. If something doesn't work, go back to that version.",
+      { changes: unknown },
+    );
+  if (applied.length && pending.length) saveBeforeUpgrade(db);
 
   // One transaction, so a first start that is cut off leaves an empty database, not one that
   // looks older than 3.0.

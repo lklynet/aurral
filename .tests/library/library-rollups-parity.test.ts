@@ -18,7 +18,7 @@ import {
   verifyAndRepairLibraryRollups,
 } from "../../backend/config/library-rollups.ts";
 import { initializeLibrarySearchIndex } from "../../backend/config/library-search-index.ts";
-import { migrate, migrations } from "../../backend/config/migrations.ts";
+import { migrate, migrations, type NamedMigration } from "../../backend/config/migrations.ts";
 import {
   cleanupIsolatedState,
   resetDatabase,
@@ -56,11 +56,7 @@ function makeRng(seed: number) {
 const pick = <T>(rng: () => number, items: readonly T[]): T =>
   items[Math.floor(rng() * items.length)]!;
 
-function openTestDb(
-  dbPath: string,
-  init = false,
-  steps: readonly ((d: Database.Database) => void)[] = migrations,
-) {
+function openTestDb(dbPath: string, init = false, steps: readonly NamedMigration[] = migrations) {
   const db = new Database(dbPath);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
@@ -1029,10 +1025,13 @@ test("SIGKILL partway through storeLibraryReadRollups migration or startup rebui
       const rollup = migrations[${rollupIndex}];
       const interruptedSteps = [
         ...migrations.slice(0, ${rollupIndex}),
-        (d) => {
-          rollup(d);
-          process.stdout.write("MID_MIGRATION\\n");
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000);
+        {
+          name: rollup.name,
+          run: (d) => {
+            rollup.run(d);
+            process.stdout.write("MID_MIGRATION\\n");
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000);
+          },
         },
       ];
       migrate(db, interruptedSteps);
