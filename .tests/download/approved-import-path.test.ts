@@ -852,14 +852,15 @@ test("an upgrade filed under another name takes the replaced file's lyrics with 
   });
   const { finalizeQualityUpgradeSuccess } =
     await import("../../backend/services/qualityUpgradeOutcome.ts");
-  for (const blocked of [false, true]) {
+  // Android's app storage denies links but allows moves. A folder Aurral may not write to denies both.
+  for (const denies of ["nothing", "links", "moves"]) {
     vi.restoreAllMocks();
-    if (blocked) {
-      const denied = Object.assign(new Error("permission denied"), { code: "EACCES" });
-      vi.spyOn(fs, "link").mockRejectedValue(denied);
-    }
+    const blocked = denies === "moves";
+    const denied = Object.assign(new Error("permission denied"), { code: "EACCES" });
+    if (denies !== "nothing") vi.spyOn(fs, "link").mockRejectedValue(denied);
+    if (blocked) vi.spyOn(fs, "rename").mockRejectedValue(denied);
     const flow = flowPlaylistConfig.createFlow({
-      name: `Renamed upgrade flow ${blocked}`,
+      name: `Renamed upgrade flow ${denies}`,
       size: 10,
       mix: { discover: 100 },
       scheduleDays: [1],

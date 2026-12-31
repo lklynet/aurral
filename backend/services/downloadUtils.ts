@@ -334,7 +334,10 @@ function suffixedFileName(base: string, suffix: string, ext: string) {
   return `${head}${tail}`;
 }
 
-const LINK_UNSUPPORTED = new Set<string | undefined>([
+// Some systems, like Android, answer EACCES where links aren't allowed but moves
+// are. In a folder Aurral may not write to, the move that follows fails too.
+export const LINK_UNSUPPORTED = new Set<string | undefined>([
+  "EACCES",
   "EPERM",
   "ENOTSUP",
   "EOPNOTSUPP",
