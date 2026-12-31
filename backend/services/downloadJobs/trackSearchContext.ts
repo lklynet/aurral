@@ -123,6 +123,16 @@ function matchesAlbumTitle(
   );
 }
 
+// A source can name one of an album's editions instead of the album ("Walt Disney Records
+// The Legacy Collection: Pocahontas" for the Legacy Collection edition of the Pocahontas
+// soundtrack), sometimes with the label in front.
+function namesEdition(sourceTitle: string | null | undefined, editionTitle: string) {
+  if (!sourceTitle) return false;
+  if (matchesAlbumTitle(editionTitle, sourceTitle)) return true;
+  const edition = normalizeMatchText(editionTitle);
+  return edition.split(" ").length >= 3 && normalizeMatchText(sourceTitle).endsWith(edition);
+}
+
 export async function fetchArtistAliases(artistMbid: string | null | undefined) {
   const key = String(artistMbid || "").trim();
   if (!key || isVariousArtistsCredit(null, key)) return [];
@@ -291,6 +301,7 @@ const NO_RELEASE: ReleaseContext = {
   tracks: [],
   identityTracks: [],
   releaseIds: [],
+  editionTitles: [],
 };
 
 // The track on this release, under its stored recording or release-track ID or
@@ -392,6 +403,7 @@ async function readReleaseContext(albumMbid: string) {
     tracks,
     identityTracks: releases.flatMap(mapReleaseContextTracks),
     releaseIds: releases.map(({ id }) => id),
+    editionTitles: releases.map(({ title }) => trimToNull(title)).filter((title) => title !== null),
   };
 }
 
@@ -568,14 +580,37 @@ function isArtistCreditedOnRelease(base: ResolvedTrack, album: ReleaseContext) {
   );
 }
 
+// On a Various Artists album, the singer is credited on the song, not the album.
+function isArtistCreditedOnTrack(base: ResolvedTrack, releaseContext: ReleaseContext) {
+  const track =
+    matchRecording(releaseContext, base) ??
+    matchTrackByTitle(
+      releaseContext.identityTracks.length ? releaseContext.identityTracks : releaseContext.tracks,
+      base.trackName,
+      base.trackNumber,
+      base.discNumber,
+    );
+  if (!track) return false;
+  const targetMbid = base.artistMbid?.toLowerCase();
+  if (targetMbid && String(track.artistId || "").toLowerCase() === targetMbid) return true;
+  return (track.credits ?? []).some(
+    (credit) =>
+      (targetMbid && String(credit.mbid || "").toLowerCase() === targetMbid) ||
+      isCreditedArtist(base.artistName, { name: credit.name }),
+  );
+}
+
 // An album that lists the track's recording is its album under any name, so a
 // source that names another edition or a single keeps the IDs it was matched
 // to. A release that is not the artist's own, such as a compilation or a
 // Various Artists album, only carries the recording, so it gives way to the
 // album the source names. The recording it verified still names the song.
 function compareAlbum(base: ResolvedTrack, release: ReleaseContext) {
-  const renamed = !matchesAlbumTitle(release.albumName, base.albumName);
-  const credited = isArtistCreditedOnRelease(base, release);
+  const renamed =
+    !matchesAlbumTitle(release.albumName, base.albumName) &&
+    !release.editionTitles.some((title) => namesEdition(base.albumName, title));
+  const credited =
+    isArtistCreditedOnRelease(base, release) || isArtistCreditedOnTrack(base, release);
   const recording = credited && matchRecording(release, base) ? base.trackMbid : null;
   const givesWay = renamed && !(release.ownRelease && recording);
   return { renamed, credited, givesWay, recording: givesWay ? recording : null };
