@@ -25,6 +25,8 @@ To restore, choose **From a file** in the same place. Aurral replaces all of its
 
 Aurral also saves the same backup every night to `/config/backups` and keeps the last three. They sit on the same disk as Aurral, so point your own backup tool at that folder. If a new one could fill the disk, Aurral skips it and says so in the logs.
 
+When a new version has to change the database, Aurral first saves a copy of it as `before-upgrade-<number>.db` in the same folder and keeps the last two. Use it to [go back to an older version](/admin/troubleshooting/#go-back-to-an-older-version). It holds the same passwords and API keys as the database.
+
 With [Aurral Connect](/using/connect/#nightly-backups), Aurral can also keep nightly backups off your server.
 
 A restore keeps the folder paths from the backup. On a new host, mount your media at the same paths, or update them in Settings.

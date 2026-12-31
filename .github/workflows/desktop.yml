@@ -115,6 +115,12 @@ jobs:
           fi
           pnpm --filter aurral-desktop run dist
 
+      - name: Check the Linux server on a bare machine
+        if: runner.os == 'Linux'
+        env:
+          AURRAL_VERSION: ${{ inputs.version }}
+        run: bash .github/scripts/smoke-linux-server.sh
+
       - name: Check installer checksums and update manifest
         if: inputs.sign
         shell: bash
@@ -131,6 +137,8 @@ jobs:
             desktop/release/*.exe
             desktop/release/*.AppImage
             desktop/release/*.deb
+            desktop/release/*.tar.gz
+            desktop/release/*.sha256
             desktop/release/*.blockmap
             desktop/release/*.yml
             !desktop/release/builder-debug.yml

@@ -15,6 +15,7 @@ import {
 import { reauthRequiredPayload } from "../services/authMethods.ts";
 import { isBlockedForPluginUserAccess } from "../services/plugins/pluginUserTokens.ts";
 import { extractScopedBearerKey } from "../services/scopedKeys.ts";
+import { isSetupLocked } from "../services/setupLink.ts";
 import type { AppEnv, RequestUser } from "./requestUser.ts";
 
 type SignedIn = AppEnv & { Variables: { user: RequestUser } };
@@ -213,6 +214,16 @@ const isTriageLogRequest = (method: string, path: string) =>
 
 const hasTriageBearer = (c: Context<AppEnv>) =>
   Boolean(extractScopedBearerKey("triage", c.req.header("authorization")));
+
+const setupPaths = /^\/api\/(?:health\/(?:live|bootstrap)|setup\/[^/]+)$/;
+
+export const requireSetupLink = createMiddleware<AppEnv>(async (c, next) => {
+  const { path } = c.req;
+  if (!path.startsWith("/api") || !isSetupLocked(c.req.header("cookie"))) return next();
+  if (setupPaths.test(path)) return next();
+  const message = "Open the setup link that Aurral printed in the terminal.";
+  return c.json({ error: "setup_locked", message }, 401);
+});
 
 export const authenticate = createMiddleware<AppEnv>(async (c, next) => {
   const { method, path } = c.req;

@@ -86,8 +86,8 @@ EOF
 [Desktop Entry]
 Name=Aurral
 Comment=All-in-one self-hosted music discovery, library, and playback app
-Exec=aurral %U
-TryExec=aurral
+Exec=/usr/bin/aurral %U
+TryExec=/usr/bin/aurral
 Terminal=false
 Type=Application
 Icon=aurral
