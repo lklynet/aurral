@@ -216,7 +216,7 @@ exit 1`,
       // `npm install -g` can put this link beside the system's own commands, such as in /usr/bin.
       const bin = path.join(dir, "node_modules/.bin");
       fs.mkdirSync(bin);
-      execFileSync("sh", ["-c", 'ln -sf /bin/* /usr/bin/* "$1"', "sh", bin]);
+      execFileSync("sh", ["-c", 'ln -s /usr/bin/* "$1"', "sh", bin]);
       fs.symlinkSync("../aurral/aurral.js", path.join(bin, "aurral"));
       const npx = (...args: string[]) =>
         spawnSync(process.execPath, [path.join(bin, "aurral"), ...args], {
