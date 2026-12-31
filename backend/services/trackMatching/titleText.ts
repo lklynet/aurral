@@ -87,6 +87,15 @@ export function withoutFeaturedArtists(value: string | null | undefined) {
     .trim();
 }
 
+const ROMAN_NUMERALS = ["ii", "iii", "iv", "v", "vi", "vii", "viii", "ix"];
+
+// MusicBrainz lists "Frozen II" where stores sell "Frozen 2". A numeral that
+// opens a title is as often a name, so only a later one counts.
+export const withArabicNumerals = (title: string) =>
+  title.replace(/(?<=[\p{L}\p{N}]\s+)(?:iii?|iv|vi{0,3}|ix)(?![\p{L}\p{N}])/giu, (numeral) =>
+    String(ROMAN_NUMERALS.indexOf(numeral.toLowerCase()) + 2),
+  );
+
 // The title that release names keep: "Album (Deluxe Edition)", "Album -
 // Single", and "Film: Awesome Mix, Vol. 1: Original Motion Picture
 // Soundtrack" lose the edition and soundtrack wording; "Album (Part 2)" does
