@@ -2,6 +2,7 @@ import { noChainedTypeAssertion, noEmptyConditionalSpread } from "./anti-slop-ru
 import { noDirectMetadataUrl } from "./metadata-url-rule.js";
 import { noNativeTooltipRules } from "./native-tooltip-rules.js";
 import { sharedControlRules } from "./shared-control-rules.js";
+import { sharedWidgetRule } from "./shared-widget-rule.js";
 import { singleMainRule } from "./single-main-rule.js";
 import {
   noBackdropBlurStyle,
@@ -16,6 +17,7 @@ export default {
     "no-undefined-style-token": noUndefinedStyleToken,
     "no-backdrop-blur-style": noBackdropBlurStyle,
     "shared-control-patterns": sharedControlRules,
+    "shared-widgets": sharedWidgetRule,
     "no-native-tooltip": noNativeTooltipRules,
     "single-main": singleMainRule,
     "no-empty-conditional-spread": noEmptyConditionalSpread,

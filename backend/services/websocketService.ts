@@ -14,6 +14,7 @@ import {
 import { LOUNGE_CHANNEL, type LoungeChannelPayload } from "../../lib/lounge.ts";
 import { APP_VERSION } from "../config/constants.ts";
 import { logger } from "./logger.ts";
+import { isSetupLocked } from "./setupLink.ts";
 import { bindLoungeTransport, loungeTransport } from "./loungeTransport.ts";
 import { createPlayerConnectRegistry, type PlayerConnectRegistry } from "./playerConnectService.ts";
 import { attachPluginPlaybackObserver } from "./plugins/pluginPlayback.ts";
@@ -194,6 +195,10 @@ class WebSocketService extends EventEmitter {
     req: IncomingMessage,
     options: { strictSessionOnly?: boolean } = {},
   ) {
+    if (isSetupLocked(req.headers.cookie)) {
+      ws.close(4401, "Unauthorized");
+      return;
+    }
     const strict = options.strictSessionOnly === true;
     let sessionUser: WebSocketClient["user"] = null;
     let authSource: WebSocketClient["authSource"] = null;

@@ -36,6 +36,7 @@ import { prowlarrClient } from "../services/prowlarrClient.ts";
 import { getDownloadClient } from "../services/download/downloadClientSettings.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { getActiveConnectInstanceId } from "../services/connect/connectStore.ts";
+import { isSetupLocked } from "../services/setupLink.ts";
 import { isRunningInDocker } from "../services/runtimeInfo.ts";
 
 const STARTED_AT = Date.now();
@@ -235,6 +236,7 @@ type BootstrapPayload = {
   hubSignInOrigin?: string;
   ssoOnly: boolean;
   onboardingRequired: boolean;
+  setupLocked?: true;
   dateTimeFormat: string;
   token?: string;
   user?: Pick<RequestUser, "id" | "username" | "role" | "permissions">;
@@ -325,7 +327,9 @@ export default new Hono<AppEnv>()
   .get("/live", noCache, (c) => c.json({ status: "ok" }, 200))
   .get("/bootstrap", noCache, (c) => {
     try {
-      return c.json(buildBootstrapPayload(requestCredentials(c)), 200);
+      const payload = buildBootstrapPayload(requestCredentials(c));
+      if (isSetupLocked(c.req.header("cookie"))) payload.setupLocked = true;
+      return c.json(payload, 200);
     } catch (error) {
       const failure = asAppError(error);
       logger.error("health", "Bootstrap check error:", { message: failure?.message });

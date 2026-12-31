@@ -42,6 +42,7 @@ const slotSchema = v.looseObject({
   category: lenient(v.nullable(v.string())),
   status: v.optional(v.string()),
   percentage: lenientCount,
+  labels: lenient(v.array(v.string())),
 });
 const slotsSchema = v.optional(v.looseObject({ slots: v.optional(v.array(slotSchema)) }));
 const configEntrySchema = v.fallback(
@@ -59,6 +60,7 @@ type ConfigSection = v.InferOutput<typeof configSectionSchema>;
 const sabnzbdResponseSchema = v.looseObject({
   status: v.optional(v.unknown()),
   error: v.optional(v.unknown()),
+  value: v.optional(v.unknown()),
   version: v.optional(v.string()),
   nzo_ids: v.optional(v.array(v.string())),
   queue: slotsSchema,
@@ -267,13 +269,32 @@ export class SabnzbdClient {
     return slots.find((s: SabnzbdSlot) => String(s.nzo_id) === id) || null;
   }
 
+  // SABnzbd pauses a download it has no password for. The only sign of it in
+  // the queue is one of the slot's labels, written in SABnzbd's own language.
+  async _lockedIds(slots: SabnzbdSlot[]) {
+    const labelled = slots.filter((slot) => slot.status === "Paused" && slot.labels?.length);
+    if (this.key !== "sabnzbd" || labelled.length === 0) return new Set<string>();
+    const translated = await this.api("translate", { value: "ENCRYPTED" }).catch(() => null);
+    const names = ["ENCRYPTED", translated?.value];
+    return new Set(
+      labelled
+        .filter((slot) => slot.labels?.some((label) => names.includes(label)))
+        .map((slot) => slot.nzo_id),
+    );
+  }
+
+  async needsPassword(slot: SabnzbdSlot) {
+    return (await this._lockedIds([slot])).has(slot.nzo_id);
+  }
+
+  // Leaves out a download that needs a password, since it can't finish.
   async queued() {
-    const result = await this.api("queue");
+    const slots = (await this.api("queue")).queue?.slots ?? [];
+    const locked = await this._lockedIds(slots);
     return new Map(
-      (result.queue?.slots ?? []).map((slot) => [
-        String(slot.nzo_id),
-        wholePercent(Number(slot.percentage), 100),
-      ]),
+      slots
+        .filter((slot) => !locked.has(slot.nzo_id))
+        .map((slot) => [String(slot.nzo_id), wholePercent(Number(slot.percentage), 100)]),
     );
   }
 

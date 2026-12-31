@@ -21,7 +21,7 @@ const [isolatedState, deps] = await setupIsolatedBackend("managed-slskd", async 
 
 const tempDirs: string[] = [];
 const savedEnv = {
-  desktop: process.env.AURRAL_DESKTOP,
+  managed: process.env.AURRAL_MANAGED_SLSKD,
   bin: process.env.AURRAL_MANAGED_SLSKD_BIN,
 };
 
@@ -204,8 +204,8 @@ function indexLibraryFile(identity: string, filePath: string) {
 afterEach(async () => {
   await deps.stopManagedSlskd();
   deps.resetManagedSlskdForTests();
-  if (savedEnv.desktop === undefined) delete process.env.AURRAL_DESKTOP;
-  else process.env.AURRAL_DESKTOP = savedEnv.desktop;
+  if (savedEnv.managed === undefined) delete process.env.AURRAL_MANAGED_SLSKD;
+  else process.env.AURRAL_MANAGED_SLSKD = savedEnv.managed;
   if (savedEnv.bin === undefined) delete process.env.AURRAL_MANAGED_SLSKD_BIN;
   else process.env.AURRAL_MANAGED_SLSKD_BIN = savedEnv.bin;
   for (const dir of tempDirs.splice(0)) {
@@ -233,8 +233,8 @@ test("validateManagedCredentials rejects blank and aurral-prefixed usernames", (
   });
 });
 
-test("managed slskd is disabled outside Aurral Desktop and never erases manual slskd settings", async () => {
-  delete process.env.AURRAL_DESKTOP;
+test("managed slskd is off unless the server allows it, and never erases manual slskd settings", async () => {
+  delete process.env.AURRAL_MANAGED_SLSKD;
   await deps.saveAppSettings({
     integrations: {
       slskd: { enabled: true, url: "http://127.0.0.1:5030", apiKey: "manual-key" },
@@ -244,13 +244,16 @@ test("managed slskd is disabled outside Aurral Desktop and never erases manual s
   assert.equal(status.supported, false);
   await assert.rejects(
     () => deps.setupManagedSlskd({ username: "leekelly", password: "secret" }),
-    /only available in Aurral Desktop/,
+    /can't set up slskd on this server/,
   );
-  await assert.rejects(() => deps.uninstallManagedSlskd(), /only available in Aurral Desktop/);
-  await assert.rejects(() => deps.rotateManagedSlskdApiKey(), /only available in Aurral Desktop/);
-  await assert.rejects(() => deps.switchManagedSlskdToManual(), /only available in Aurral Desktop/);
+  await assert.rejects(() => deps.uninstallManagedSlskd(), /can't set up slskd on this server/);
+  await assert.rejects(() => deps.rotateManagedSlskdApiKey(), /can't set up slskd on this server/);
+  await assert.rejects(
+    () => deps.switchManagedSlskdToManual(),
+    /can't set up slskd on this server/,
+  );
 
-  process.env.AURRAL_DESKTOP = "1";
+  process.env.AURRAL_MANAGED_SLSKD = "1";
   await assert.rejects(() => deps.uninstallManagedSlskd(), /not configured in managed mode/);
   await assert.rejects(() => deps.rotateManagedSlskdApiKey(), /not configured in managed mode/);
   await assert.rejects(() => deps.switchManagedSlskdToManual(), /not configured in managed mode/);
@@ -396,7 +399,7 @@ test("managed slskd setup, scan retry on busy/fault/idle-not-ready, startup forc
   tempDirs.push(tempDir);
   const { scriptPath, stateFile, controlFile } = await createFakeSlskd(tempDir);
 
-  process.env.AURRAL_DESKTOP = "1";
+  process.env.AURRAL_MANAGED_SLSKD = "1";
   process.env.AURRAL_MANAGED_SLSKD_BIN = scriptPath;
 
   const initial = await deps.getManagedSlskdStatus();
@@ -563,7 +566,7 @@ test("managed slskd setup, scan retry on busy/fault/idle-not-ready, startup forc
 test("managed slskd rotates the active key, ignores stale settings and stays off when disabled", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "aurral-slskd-key-"));
   tempDirs.push(dir);
-  process.env.AURRAL_DESKTOP = "1";
+  process.env.AURRAL_MANAGED_SLSKD = "1";
   process.env.AURRAL_MANAGED_SLSKD_BIN = (await createFakeSlskd(dir)).scriptPath;
   await deps.setupManagedSlskd({ username: "listener", password: "secret" });
   const connection = () => deps.readAppSettings().integrations.slskd;
@@ -595,7 +598,7 @@ test("managed slskd rotates the active key, ignores stale settings and stays off
 });
 
 test("managed slskd checks GitHub for updates and upgrades cleanly without dropping running process on checksum failure", async () => {
-  process.env.AURRAL_DESKTOP = "1";
+  process.env.AURRAL_MANAGED_SLSKD = "1";
   delete process.env.AURRAL_MANAGED_SLSKD_BIN;
   const asset = deps.managedSlskdAsset();
   assert.ok(asset, "current test platform should have a managed slskd asset");

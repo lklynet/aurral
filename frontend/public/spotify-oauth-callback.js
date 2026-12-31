@@ -9,13 +9,15 @@
     }
   } catch (_) {}
   var params = new URLSearchParams(String(query || "").replace(/^\?/, ""));
+  var code = params.get("code");
   var accessToken = params.get("access_token");
   var refreshToken = params.get("refresh_token");
-  if (!accessToken || !refreshToken) {
+  if (!code && (!accessToken || !refreshToken)) {
     window.close();
     return;
   }
   var payload = {
+    code: code,
     access_token: accessToken,
     refresh_token: refreshToken,
     expires_in: params.get("expires_in"),

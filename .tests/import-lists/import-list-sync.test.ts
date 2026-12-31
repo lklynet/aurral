@@ -96,19 +96,28 @@ const playlistPage = (externalId: string | null) => ({
   offset: 0,
 });
 
-const SPOTIFY_HOSTS = new Set(["api.spotify.com", "spotify.lidarr.audio"]);
+const SPOTIFY_HOSTS = new Set(["api.spotify.com", "relay.example.test"]);
 
 const stubSpotify = (
   respond: (request: { url: string; token: string }) => Response | Promise<Response>,
 ) => {
   const requests: { url: string; token: string }[] = [];
   globalThis.fetch = async (url, init = {}) => {
+    if (String(url) === "https://data.aurral.org/spotify/renew") {
+      return jsonResponse({
+        url: "https://relay.example.test/renew",
+        clientId: "client",
+        redirectUrl: "https://app.example.test/callback",
+      });
+    }
     if (!SPOTIFY_HOSTS.has(new URL(String(url)).hostname)) return originalFetch(url, init);
     const request = {
       url: String(url),
       token: (new Headers(init.headers).get("Authorization") ?? "").replace(/^Bearer /, ""),
     };
     requests.push(request);
+    // Pacing has its own tests, so requests here do not wait for a turn.
+    db.exec("DELETE FROM spotify_request_pace");
     return respond(request);
   };
   return requests;
@@ -118,6 +127,7 @@ const playlistItemsId = (url: string) => url.match(/\/playlists\/([^/]+)\/items/
 
 beforeEach(() => {
   resetDatabase(db);
+  db.exec("DELETE FROM spotify_request_pace");
   seedPlaylistOwner(db, 7);
   seedPlaylistOwner(db, 8);
   dbOps.updateSettings({
@@ -298,8 +308,7 @@ test("a login renewal that times out holds back only that owner's playlists unti
   connectSpotify(8, "working-token");
   let relayAnswers = false;
   const requests = stubSpotify(({ url }) => {
-    if (!url.includes("spotify.lidarr.audio"))
-      return jsonResponse(playlistPage(playlistItemsId(url)));
+    if (!url.includes("/renew")) return jsonResponse(playlistPage(playlistItemsId(url)));
     if (relayAnswers) return jsonResponse({ access_token: "renewed", expires_in: 3600 });
     throw new DOMException("Timed out", "TimeoutError");
   });
@@ -329,6 +338,27 @@ test("a login renewal that times out holds back only that owner's playlists unti
   } finally {
     timeout.mockRestore();
   }
+});
+
+test("Spotify asking to slow down holds back only that owner's playlists until the next run", async () => {
+  vi.spyOn(logger, "warn").mockImplementation(() => {});
+  vi.spyOn(logger, "error").mockImplementation(() => {});
+  connectSpotify(7, "limited-token");
+  const requests = stubSpotify(
+    () => new Response("Slow down", { status: 429, headers: { "retry-after": "3600" } }),
+  );
+  const playlists = [
+    createSyncedPlaylist("Limited A", 7, "spotify-playlist", "limited-a"),
+    createSyncedPlaylist("Limited B", 7, "spotify-playlist", "limited-b"),
+  ];
+  await runScheduledSync();
+  assert.equal(requests.length, 1);
+  const stored = playlists.map(({ id }) =>
+    requireFixture(flowPlaylistConfig.getStaticPlaylist(id)?.importSource),
+  );
+  assert.match(String(stored[0]?.lastSyncError), /slow down/);
+  assert.equal(stored[0]?.lastSyncFailedAt ?? null, null);
+  assert.equal(stored[1]?.lastSyncError, null);
 });
 
 test("a failing sync waits out its interval before asking the provider again", async () => {
@@ -547,4 +577,77 @@ test("a Spotify sync records when tracks were added, fills missing dates and kee
   ];
   await sync();
   assert.partialDeepStrictEqual(dates(), synced);
+});
+
+test("a scheduled sync reads a Spotify playlist again only when it changed or is missing songs", async () => {
+  vi.spyOn(logger, "info").mockImplementation(() => {});
+  connectSpotify(7, "access-token");
+  spotifyConnectionStore.saveConnection(7, {
+    accessToken: "access-token",
+    refreshToken: "refresh",
+    expiresAt: Date.now() + 365 * DAY_MS,
+    scope: "user-library-read",
+  });
+  let snapshot = "one";
+  let liked = ["Liked A", "Liked B"];
+  const requests = stubSpotify(({ url }) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === "/v1/me/tracks") {
+      return jsonResponse({
+        items: liked.map((name) => ({
+          added_at: "2026-01-01T00:00:00Z",
+          track: { type: "track", name, artists: [{ name: "Artist" }] },
+        })),
+        next: null,
+        total: liked.length,
+        offset: 0,
+      });
+    }
+    if (searchParams.get("fields") === "snapshot_id")
+      return jsonResponse({ snapshot_id: snapshot });
+    if (searchParams.get("fields") === "images") return jsonResponse({ images: [] });
+    return jsonResponse(playlistPage(playlistItemsId(url)));
+  });
+  const playlist = createSyncedPlaylist("Mix", 7, "spotify-playlist", "mix");
+  const likedSongs = createSyncedPlaylist("Liked Songs", 7, "spotify-playlist", "liked");
+  const stored = (id: string) => requireFixture(flowPlaylistConfig.getStaticPlaylist(id));
+  let now = Date.now();
+  const nextDay = async () => {
+    now += DAY_MS;
+    vi.setSystemTime(now);
+    requests.length = 0;
+    await runScheduledSync();
+    return {
+      mix: requests.filter(({ url }) => url.includes("/playlists/mix")).length,
+      liked: requests.filter(({ url }) => url.includes("/me/tracks")).length,
+    };
+  };
+
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    assert.deepEqual(await nextDay(), { mix: 3, liked: 2 });
+    assert.equal(stored(playlist.id).importSource?.sourceVersion, "one");
+
+    assert.deepEqual(await nextDay(), { mix: 1, liked: 1 });
+    assert.equal(stored(playlist.id).importSource?.lastSyncAt, now);
+    assert.equal(stored(playlist.id).tracks[0]?.trackName, "Song from mix");
+
+    snapshot = "two";
+    liked = ["Liked C", "Liked A"];
+    assert.deepEqual(await nextDay(), { mix: 3, liked: 2 });
+    assert.deepEqual(
+      stored(likedSongs.id).tracks.map((track) => track.trackName),
+      ["Liked C", "Liked A"],
+    );
+
+    flowPlaylistConfig.updateStaticPlaylist(playlist.id, { tracks: [] });
+    assert.deepEqual(await nextDay(), { mix: 3, liked: 1 });
+    assert.equal(stored(playlist.id).tracks.length, 1);
+
+    requests.length = 0;
+    await syncStaticPlaylistImport({ playlistId: playlist.id, user: { id: 7 }, force: true });
+    assert.equal(requests.length, 3);
+  } finally {
+    vi.useRealTimers();
+  }
 });

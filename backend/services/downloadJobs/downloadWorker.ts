@@ -32,7 +32,6 @@ import { startDownloadPipelineWorker } from "../downloadPipelineWorker.ts";
 import { readOnlyFolderPaths } from "../libraryFolders.ts";
 import { WORKER_GROUP } from "../jobs/groups.ts";
 import { withLock } from "../jobs/queue.ts";
-import { downloadPipelineQueue } from "../jobs/queues.ts";
 import { isPlaylistOwnerActive } from "./playlistOwnerStatus.ts";
 import {
   getDownloadOwnerStatus,
@@ -59,6 +58,7 @@ import { recordTrackJobFailed, recordTrackJobRequeued } from "../aurralHistorySe
 import { recordRequestGroupDownloaded } from "../aurralHistoryRequests.ts";
 import { finalizeQualityUpgradeFailure } from "../qualityUpgradeOutcome.ts";
 import { isUnknownTitle } from "../trackMatching/titleText.ts";
+import { countLimitedSearches } from "./slskdSearchSlots.ts";
 import { libraryTagsByPath } from "../libraryTrackLookup.ts";
 
 // A search that ends wakes the worker. This only covers one another process ended.
@@ -68,20 +68,6 @@ const RESEARCH_BATCH_SIZE = 500;
 const REUSE_REPAIR_INTERVAL_MS = 30 * 60 * 1000;
 const PLAYLIST_BUSY_REASON = "Playlist mutation in progress";
 const RELEASE_WAIT_REASON = "Waiting for metadata to read the album release";
-const countSearchingPipelineJobsStmt = db.prepare<[string], { count: number }>(`
-  SELECT COUNT(*) AS count FROM jobs
-  WHERE queue = ?
-    AND state IN ('pending', 'running')
-    AND json_extract(payload, '$.phase') = 'search'
-`);
-
-// The worker hands a job to the pipeline only while fewer jobs than its
-// concurrency are searching, so a large playlist does not start every
-// provider search at once.
-function countSearchingPipelineJobs() {
-  return countSearchingPipelineJobsStmt.get(downloadPipelineQueue.name)?.count ?? 0;
-}
-
 type WorkerSettings = ReturnType<DownloadWorker["getWorkerSettings"]>;
 type CurrentJob = Pick<
   DownloadJob,
@@ -491,7 +477,8 @@ export class DownloadWorker {
       return;
     }
     while (this.running && this.activeJobs.size < concurrency) {
-      if (this.activeJobs.size + countSearchingPipelineJobs() >= concurrency) {
+      // A large playlist must not start every provider search at once.
+      if (this.activeJobs.size + countLimitedSearches() >= concurrency) {
         this._scheduleProcessIn(SEARCH_SLOT_RECHECK_MS);
         return;
       }

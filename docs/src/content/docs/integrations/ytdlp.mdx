@@ -11,19 +11,19 @@ The Docker image bundles `yt-dlp`, `ffmpeg`, and Node, and automatically keeps `
 
 ## Previews
 
-With yt-dlp enabled, the player can stream a full song before you save it. Download order and quality settings still apply when you save. Turn off yt-dlp to use only Library files and Deezer clips for previews.
+The player uses yt-dlp to stream a full song before you save it, even when yt-dlp is off as a download source. Download order and quality settings still apply when you save.
 
 Lingering over a preview row or a collection’s main playback button for 350 ms lets your server look up the song on YouTube without fetching audio. For a collection, it only looks up the first playable track, and only if that track needs a preview. After five seconds of listening, it buffers the first 64 KiB of the next song if that song needs a preview. It only looks one track ahead. Audio stays in a small, temporary memory cache. Previews and downloads share YouTube’s rate limits and any cookies you configure.
 
 ## Starting quickly
 
-Aurral keeps yt-dlp running while it’s enabled, so songs start without waiting for it to load. It uses about 60 MB of memory and only contacts YouTube when you play, look up or download a song. It restarts after an update, and stops when you turn off yt-dlp. If your copy of yt-dlp can’t stay running, Aurral starts it for each song instead.
+Aurral keeps yt-dlp running, so songs start without waiting for it to load. It uses about 60 MB of memory and only contacts YouTube when you play, look up or download a song. It restarts after an update. If your copy of yt-dlp can’t stay running, Aurral starts it for each song instead.
 
 Aurral remembers which video each song uses for 180 days, so playing or downloading it again skips the search. It searches again if YouTube removes the video. For new songs, it first checks video IDs from AurralBrainz, which come from MusicBrainz and ListenBrainz, and uses one only if its title, artist and length match. Your server never sends the videos it finds to AurralBrainz.
 
 ## Setup
 
-1. Open **Settings > Downloads > yt-dlp** (**Enable yt-dlp** is on by default).
+1. Open **Settings > Downloads > yt-dlp** (**Enable yt-dlp** is on by default). Turning it off only stops downloads. Previews and new songs in radio keep working.
 2. Optionally change **Staging path** (defaults to `/config/_staging` — keep it outside your media server libraries so they don't scan unfinished files).
 3. Select **Test connection** to verify YouTube access.
 
@@ -44,6 +44,8 @@ If YouTube blocks downloads with _"Sign in to confirm you're not a bot"_, give y
 1. Export cookies for `youtube.com` in Netscape `cookies.txt` format (follow [yt-dlp's guide](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies) using a private window so YouTube doesn't rotate the cookies immediately).
 2. Save the file somewhere Aurral can read, like `/config/cookies.txt`.
 3. Enter that path in **Settings > Downloads > yt-dlp > Cookies file** and click **Test connection**.
+
+Previews use the same cookies file. If yt-dlp is off as a download source, turn it on to save the path, then turn it off again.
 
 Use a secondary YouTube account you don't depend on, and re-export if the cookies expire.
 

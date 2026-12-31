@@ -41,6 +41,7 @@ export interface UsenetRelease {
   guid?: string | null;
   title?: string;
   size?: number;
+  files?: number | null;
   downloadUrl?: string;
   indexerId?: number | null;
   indexer?: string | null;
@@ -93,6 +94,15 @@ function hasVideoOnlyTitle(title: string) {
     VIDEO_CODEC_OR_SOURCE_MARKER.test(text)
   );
 }
+
+// Raw posts list every file of a release on its own. A checksum, repair,
+// picture, or single archive part never completes as music. An indexer that
+// groups the files can name the whole release after one of them.
+const LONE_HELPER_FILE =
+  /(?:\.(?:sfv|nfo|par2|jpe?g|png|m3u8?|part\d+\.rar)|\.vol\d+\+\d+)(?:["'_\s]|yenc|[([]\d+[/_]\d+[)\]])*$/iu;
+
+const isLoneHelperFile = (release: UsenetRelease, title: string) =>
+  (release.files ?? 1) <= 1 && LONE_HELPER_FILE.test(title);
 
 function hasConflictingYear(title: string, expectedYear: string | null) {
   const expected = getYear(expectedYear);
@@ -222,7 +232,8 @@ function titleWords(value: string) {
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
     .split(" ")
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((word) => (word === "volume" ? "vol" : word));
 }
 
 // True when the phrase's words appear in a row in the release title. A
@@ -376,7 +387,11 @@ function scoreRelease<Release extends UsenetRelease>(
   options: UsenetRankOptions,
 ) {
   const expectedYear = getYear(context.releaseYear);
-  const admissible = hasAudioCategory(release) && !hasVideoOnlyTitle(title) && matched.admissible;
+  const admissible =
+    hasAudioCategory(release) &&
+    !hasVideoOnlyTitle(title) &&
+    !isLoneHelperFile(release, title) &&
+    matched.admissible;
   const scores = {
     artist: matched.hasArtist ? 100 : 0,
     track: matched.hasTrack ? 100 : 0,
@@ -472,6 +487,9 @@ function creditedArtists(context: UsenetSearchContext) {
 
 type UsenetQueryOptions = { musicSearch?: boolean; albumGrab?: boolean };
 
+const NUMBERED_VOLUME =
+  /\bvolume(?= (?:\d|[ivx]+\b|(?:one|two|three|four|five|six|seven|eight|nine|ten)\b))/giu;
+
 export function buildUsenetSearchQueries(
   context: UsenetSearchContext,
   options: UsenetQueryOptions = {},
@@ -483,7 +501,9 @@ export function buildUsenetSearchQueries(
     albumName: spellOutUmlauts(String(context.albumName || "")),
     trackName: spellOutUmlauts(String(context.trackName || "")),
   };
-  return [...new Set([...searchQueries(context, options), ...searchQueries(spelledOut, options)])];
+  const queries = [...searchQueries(context, options), ...searchQueries(spelledOut, options)];
+  // Tidal's search finds nothing for "Volume 2" when an album is listed as "Vol. 2".
+  return [...new Set(queries.flatMap((query) => [query, query.replace(NUMBERED_VOLUME, "Vol")]))];
 }
 
 function resolveUsenetQueryTerms(context: UsenetSearchContext, albumGrab: boolean) {

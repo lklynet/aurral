@@ -6,7 +6,10 @@ import {
   SPOTIFY_SCOPES,
 } from "../../../services/spotify/spotifyConfig.ts";
 import { spotifyConnectionStore } from "../../../services/spotify/spotifyConnectionStore.ts";
+import { waitForSpotifyTurn } from "../../../services/spotify/spotifyPace.ts";
+import { startSpotifySignIn } from "../../../services/spotify/spotifyLogin.ts";
 import {
+  completeSpotifySignIn,
   SPOTIFY_AUTH_REQUIRED_CODE,
   spotifyClient,
 } from "../../../services/spotify/spotifyClient.ts";
@@ -51,8 +54,12 @@ function sendSpotifyError<E extends AppEnv>(c: Context<E>, error: unknown, fallb
 
 const expiry = v.nullish(v.union([v.number(), v.string()]));
 
-async function fetchSpotifyDisplayName(accessToken: string): Promise<string | null> {
+async function fetchSpotifyDisplayName(
+  userId: number,
+  accessToken: string,
+): Promise<string | null> {
   try {
+    if (!(await waitForSpotifyTurn(userId))) return null;
     const response = await fetch(`${SPOTIFY_API_BASE}/me`, {
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -98,7 +105,10 @@ export default new Hono<AppEnv>()
       if (!callbackUrl) {
         return c.json({ error: "callbackUrl is required" }, 400);
       }
-      return c.json({ oauthUrl: buildSpotifyOAuthUrl(callbackUrl) }, 200);
+      return c.json(
+        { oauthUrl: buildSpotifyOAuthUrl(callbackUrl, startSpotifySignIn(c.var.user.id)) },
+        200,
+      );
     },
   )
   .post(
@@ -106,23 +116,31 @@ export default new Hono<AppEnv>()
     requirePlaylistAccess,
     validate(
       "json",
-      v.object({
-        accessToken: v.string(),
-        refreshToken: v.string(),
-        expiresIn: expiry,
-        expires_in: expiry,
-      }),
+      v.union([
+        v.object({ code: v.pipe(v.string(), v.nonEmpty()) }),
+        v.object({
+          accessToken: v.string(),
+          refreshToken: v.string(),
+          expiresIn: expiry,
+          expires_in: expiry,
+        }),
+      ]),
     ),
     async (c) => {
       try {
         const body = c.req.valid("json");
-        const accessToken = body.accessToken.trim();
-        const refreshToken = body.refreshToken.trim();
+        const { accessToken, refreshToken, expiresAt } =
+          "code" in body
+            ? await completeSpotifySignIn(c.var.user.id, body.code)
+            : {
+                accessToken: body.accessToken.trim(),
+                refreshToken: body.refreshToken.trim(),
+                expiresAt: parseExpiresAt(body.expiresIn ?? body.expires_in),
+              };
         if (!accessToken || !refreshToken) {
           return c.json({ error: "Spotify tokens are required" }, 400);
         }
-        const expiresAt = parseExpiresAt(body.expiresIn ?? body.expires_in);
-        const displayName = await fetchSpotifyDisplayName(accessToken);
+        const displayName = await fetchSpotifyDisplayName(c.var.user.id, accessToken);
         const saved = spotifyConnectionStore.saveConnection(c.var.user.id, {
           accessToken,
           refreshToken,

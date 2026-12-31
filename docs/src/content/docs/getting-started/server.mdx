@@ -1,0 +1,103 @@
+---
+title: Server without Docker
+description: Install the Aurral server on Linux or a Mac with one command.
+sidebar:
+  label: Without Docker
+---
+
+One command installs the server on Linux or a Mac, with everything Aurral needs, including ffmpeg and yt-dlp. You don't need Docker, Node, or root.
+
+```bash
+curl -fsSL https://aurral.org/install.sh | sh
+```
+
+Then start it:
+
+```bash
+aurral up
+```
+
+If you have Node, `npx aurral up` does both. To try Aurral first without keeping it running, use `npx aurral`, and press **Ctrl+C** to stop it.
+
+Aurral prints a private setup link. Open it to create the admin account, then continue with [First run](/getting-started/first-run/).
+
+It keeps running in the background. On Linux, it starts again when the computer does. If your account isn't allowed to set that up, Aurral prints the one `sudo` command to run. On a Mac, it starts [when you log in](#on-a-mac).
+
+- **Linux:** 64-bit Intel, AMD, and ARM computers with a glibc distribution, such as Debian, Ubuntu, Fedora, and Arch. On Alpine, use [Docker](/getting-started/docker/).
+- **Mac:** Apple silicon. On an Intel Mac, use [Docker](/getting-started/docker/).
+- **Windows, or a computer you listen on:** Get [Aurral Desktop](/using/desktop/).
+
+:::note
+Until the admin account exists, only someone with the setup link can use the server. Run `aurral up` to see the link again. It stops working once the account is made.
+
+On a server with a public address, passwords and the setup link travel unencrypted over plain `http`. Start with `aurral up --host 127.0.0.1` and open it through an SSH tunnel, or put [HTTPS](/using/music-aurral-org/#your-server-needs-an-https-address) in front.
+:::
+
+## Commands
+
+| Command                 | What it does                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| `aurral up`             | Runs Aurral in the background. Run it again to restart or to change options. |
+| `aurral down`           | Stops it, and stops it from starting by itself.                              |
+| `aurral serve`          | Runs it in this terminal until you press **Ctrl+C**.                         |
+| `aurral update`         | [Updates it](#update).                                                       |
+| `aurral reset-password` | [Resets the admin password](/admin/users/#reset-the-admin-password).         |
+
+On Linux, `aurral up` runs a systemd service in your own account. To follow its messages, run `journalctl --user -u aurral -f`. If your system doesn't use systemd, start `aurral serve` from the service manager it has.
+
+## On a Mac
+
+`aurral up` starts Aurral when you log in to the Mac, not when it turns on. For a Mac nobody sits at:
+
+- Turn on automatic login in **System Settings > Users & Groups**, so Aurral comes back after a restart.
+- Keep the Mac from sleeping in **System Settings > Energy**. Aurral can't answer while it sleeps.
+
+macOS may ask to let Aurral find devices on your network or open a folder. Allow both, or Aurral can't reach your other servers or your music.
+
+To follow its messages, run `tail -f ~/.aurral/aurral.log`.
+
+## Options
+
+| Option                | Default          | What it sets                                                     |
+| --------------------- | ---------------- | ---------------------------------------------------------------- |
+| `--port <number>`     | `3001`           | The port to listen on.                                           |
+| `--host <address>`    | Every network    | The address to listen on. `127.0.0.1` keeps it to this computer. |
+| `--data-dir <folder>` | `~/.aurral/data` | Where the database, settings, and backups go.                    |
+
+These work with `aurral up` and `aurral serve`. `aurral up` remembers them, so you only type them once.
+
+The [environment variables](/admin/environment/) work here too. Add them to `~/.aurral/aurral.env`, one `NAME=value` per line without quotes, then run `aurral up`.
+
+## Update
+
+When a new version is out, admins see an update icon at the top of Aurral on a computer. Select it, then **Update and restart**. You can also update in the terminal:
+
+```bash
+aurral update
+```
+
+Both install the new version and restart Aurral. If the new version doesn't start, the last one comes back with your data as it was before the update.
+
+The button only appears with `aurral up`. If you use `aurral serve`, run `aurral update`, then stop it and start it again yourself.
+
+To install a specific version, such as an older one or a nightly from the [release list](https://github.com/lklynet/aurral/releases), name it:
+
+```bash
+aurral update 3.6.0
+```
+
+## Move from Docker
+
+1. In the old Aurral, download a backup in **Settings > System > Backup**, then stop the container.
+2. Install and start Aurral here, and create an admin account.
+3. Restore the backup in the same place.
+4. The backup keeps the folder paths from the container, such as `/data`. Set the new ones in **Settings > Library**.
+
+## Uninstall
+
+```bash
+aurral down
+rm -rf ~/.aurral/versions ~/.aurral/current ~/.local/bin/aurral
+```
+
+Your data stays in `~/.aurral/data`. Your music stays in your Library folder.

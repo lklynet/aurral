@@ -1,7 +1,7 @@
 import { requireFixture } from "../playlists/fixtures.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
 import assert from "node:assert/strict";
-import { test, beforeEach, afterAll, vi } from "vite-plus/test";
+import { test, beforeEach, afterEach, afterAll, vi } from "vite-plus/test";
 import crypto from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,6 +12,12 @@ import {
   createMockHttpServer,
   setupIsolatedBackend,
 } from "../helpers/backendTestHarness.ts";
+
+const connect = vi.hoisted(() => ({ origin: null as string | null }));
+vi.mock("../../backend/services/connect/connectClient.ts", async (importActual) => ({
+  ...(await importActual<typeof import("../../backend/services/connect/connectClient.ts")>()),
+  activeConnectOrigin: () => connect.origin,
+}));
 
 const fakeBin = await mkdtemp(path.join(tmpdir(), "aurral-fake-cloudflared-"));
 const launchLog = path.join(fakeBin, "launches.jsonl");
@@ -216,6 +222,10 @@ await seedAlbum({
   tracks: [{ title: "Basement Take", number: 1, file: "01 Basement Take.flac" }],
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 afterAll(async () => {
   await listener.stopShareListener();
   await lookup.close();
@@ -225,11 +235,32 @@ afterAll(async () => {
 
 beforeEach(async () => {
   db.prepare("DELETE FROM share_links").run();
-  await listener.syncShareListener();
+  await listener.stopShareListener();
   await writeFile(launchLog, "");
   lookupRequests.length = 0;
   lookupStatus = 204;
   resolvedManifest = null;
+});
+
+// Runs first because a found cloudflared is remembered for the life of the process.
+test("Aurral Connect shares files without cloudflared installed", async () => {
+  const path = process.env.PATH;
+  process.env.PATH = paths.baseDir;
+  try {
+    const query = `/availability?kind=album&albumMbid=${FIRST_ALBUM_MBID}`;
+    assert.equal((await callApi("GET", query)).body.tunnelAvailable, false);
+    connect.origin = "https://home.aurral.dev";
+    assert.equal((await callApi("GET", query)).body.tunnelAvailable, true);
+    await createLink({ kind: "album", albumMbid: FIRST_ALBUM_MBID });
+    const registered = await nextLookup(
+      (entry) => entry.method === "PUT" && entry.url?.startsWith("/api/instances/") === true,
+    );
+    assert.equal(registered.body?.url, "https://home.aurral.dev");
+  } finally {
+    await listener.stopShareListener();
+    connect.origin = null;
+    process.env.PATH = path;
+  }
 });
 
 test("a pasted share code resolves to the same link as its URL", () => {
@@ -520,14 +551,52 @@ test("the tunnel runs while links are live and only reaches share links", async 
 
   assert.equal((await callApi("DELETE", `/${first.id}`)).status, 204);
   assert.ok(isRunning(pid), "the tunnel stays up while another link is live");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   assert.equal((await callApi("DELETE", `/${second.id}`)).status, 204);
-  assert.equal(isRunning(pid), false);
+  assert.ok(isRunning(pid), "the tunnel outlives the last link for a while");
+  assert.equal((await fetch(`${target}/share/${tokenOf(second)}`)).status, 404);
+
+  await vi.advanceTimersByTimeAsync(20 * 60 * 1000);
+  const third = await createLink({ kind: "album", albumMbid: SECOND_ALBUM_MBID });
+  assert.equal((await launches()).length, 1, "a new link reuses the open tunnel");
+  assert.equal((await callApi("DELETE", `/${third.id}`)).status, 204);
+  await vi.advanceTimersByTimeAsync(20 * 60 * 1000);
+  await listener.syncShareListener();
+  assert.ok(isRunning(pid), "sharing again restarts the wait");
+
+  await vi.advanceTimersByTimeAsync(11 * 60 * 1000);
   const removed = await nextLookup((entry) => entry.method === "DELETE");
-  assert.ok(removed.body != null);
-  assert.ok(registered.body != null);
-  assert.equal(removed.body.secret, registered.body.secret);
-  await assert.rejects(fetch(`${target}/share/${tokenOf(first)}`));
-  await writeFile(launchLog, "");
+  assert.equal(isRunning(pid), false);
+  assert.equal(removed.body?.secret, registered.body.secret);
+  await listener.syncShareListener();
+  await assert.rejects(fetch(`${target}/share/.well-known/aurral`));
+});
+
+test("a slow Cloudflare address keeps starting instead of looking broken", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  lookupStatus = 422;
+  await createLink({ kind: "album", albumMbid: SECOND_ALBUM_MBID });
+  await nextLookup((entry) => entry.method === "PUT");
+  const retriesUntil = async (minutes: number) => {
+    const end = Date.now() + minutes * 60 * 1000;
+    while (Date.now() < end) {
+      const seen = lookupRequests.length;
+      await vi.waitFor(
+        async () => {
+          await vi.advanceTimersByTimeAsync(5000);
+          assert.ok(lookupRequests.length > seen);
+        },
+        { timeout: 5000 },
+      );
+    }
+  };
+  await retriesUntil(10);
+  assert.equal((await callApi("GET", "")).body.tunnel, "starting");
+  await retriesUntil(25);
+  await vi.waitFor(async () => assert.equal((await callApi("GET", "")).body.tunnel, "unreachable"));
+  lookupStatus = 204;
+  await retriesUntil(1);
+  await vi.waitFor(async () => assert.equal((await callApi("GET", "")).body.tunnel, "online"));
 });
 
 test("a crashed tunnel restarts and registers its new address", async () => {
@@ -545,9 +614,6 @@ test("a crashed tunnel restarts and registers its new address", async () => {
   );
   assert.ok(reregistered);
   assert.equal((await launches()).length, 2);
-  db.prepare("DELETE FROM share_links").run();
-  await listener.syncShareListener();
-  await writeFile(launchLog, "");
 });
 
 test("Profile shows the tunnel as unreachable while aurral.org refuses it", async () => {
@@ -558,9 +624,6 @@ test("Profile shows the tunnel as unreachable while aurral.org refuses it", asyn
     async () => assert.equal((await callApi("GET", "")).body.tunnel, "unreachable"),
     { timeout: 5000 },
   );
-  db.prepare("DELETE FROM share_links").run();
-  await listener.syncShareListener();
-  await writeFile(launchLog, "");
 });
 
 test("an artist without a MusicBrainz ID shares from its Library ID", async () => {

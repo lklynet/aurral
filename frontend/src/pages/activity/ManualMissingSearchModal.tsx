@@ -22,6 +22,7 @@ import { getLibraryFileStreamUrl } from "../../utils/api/playlistUrls.ts";
 import { queryKeys } from "../../queryClient.ts";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
 import "./ManualMissingSearchModal.css";
+import { Tabs } from "../../components/Tabs";
 
 const jobRoutes = playlistJobsClient.jobs[":jobId"];
 const manualSearch = jobRoutes["manual-search"];
@@ -454,20 +455,13 @@ function ManualSourceTabs({
 }) {
   if (sourceOptions.length <= 1) return null;
   return (
-    <div className="artist-segmented" role="group" aria-label="File source">
-      {sourceOptions.map(({ id, label }) => (
-        <button
-          key={id}
-          type="button"
-          className={`artist-segmented-button${selectedSource === id ? " is-active" : ""}`}
-          aria-pressed={selectedSource === id}
-          disabled={submitting}
-          onClick={() => onSelectSource(id)}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
+    <Tabs
+      label="File source"
+      tabs={sourceOptions}
+      value={selectedSource}
+      disabled={submitting}
+      onChange={onSelectSource}
+    />
   );
 }
 

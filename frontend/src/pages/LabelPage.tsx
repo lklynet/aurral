@@ -9,6 +9,7 @@ import SearchAlbumResults, { type SearchAlbum } from "../components/SearchAlbumR
 import { Select } from "../components/Select";
 import { SkeletonSearchResults, SkeletonStatus } from "../components/Skeletons";
 import StatePanel from "../components/StatePanel";
+import { Tabs } from "../components/Tabs";
 import TooltipButton from "../components/TooltipButton";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
@@ -25,10 +26,10 @@ import "./LabelPage.css";
 const PAGE_SIZE = 100;
 
 const TYPE_FILTERS = [
-  { value: "", label: "All" },
-  { value: "Album", label: "Albums" },
-  { value: "EP", label: "EPs" },
-  { value: "Single", label: "Singles" },
+  { id: "", label: "All" },
+  { id: "Album", label: "Albums" },
+  { id: "EP", label: "EPs" },
+  { id: "Single", label: "Singles" },
 ] as const;
 
 const SORT_OPTIONS = [
@@ -56,7 +57,7 @@ function LabelToolbar({
   onSortChange,
   onViewModeChange,
 }: {
-  activeType: string;
+  activeType: ReturnType<typeof parseLabelType>;
   activeSort: string;
   viewMode: "grid" | "list";
   onFilterChange: (nextType: string) => void;
@@ -65,20 +66,7 @@ function LabelToolbar({
 }) {
   return (
     <div className="label-page__toolbar">
-      <div className="label-page__tabs" role="tablist" aria-label="Release type">
-        {TYPE_FILTERS.map((option) => (
-          <button
-            key={option.value || "all"}
-            type="button"
-            role="tab"
-            aria-selected={activeType === option.value}
-            className={`label-page__tab${activeType === option.value ? " label-page__tab--active" : ""}`}
-            onClick={() => onFilterChange(option.value)}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
+      <Tabs label="Release type" tabs={TYPE_FILTERS} value={activeType} onChange={onFilterChange} />
       <div className="label-page__controls">
         <Select
           value={activeSort}
