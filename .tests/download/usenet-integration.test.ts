@@ -760,7 +760,7 @@ ${items.join("\n")}
 
 async function fakeTidarr(
   albums: Parameters<typeof tidarrFeed>[0],
-  { noToken = false }: { noToken?: boolean } = {},
+  { noToken = false, finds }: { noToken?: boolean; finds?: (query: string) => boolean } = {},
 ) {
   const searches: (string | null)[] = [];
   const server = await createMockHttpServer((req, res) => {
@@ -773,7 +773,7 @@ async function fakeTidarr(
       if (url.pathname === "/api/lidarr") {
         searches.push(url.searchParams.get("q"));
         res.writeHead(200, { "Content-Type": "application/xml" });
-        return res.end(tidarrFeed(albums));
+        return res.end(tidarrFeed(!finds || finds(url.searchParams.get("q") || "") ? albums : []));
       }
       const download = /^\/api\/lidarr\/download\/(\d+)\/(\w+)$/.exec(url.pathname);
       if (download) {
@@ -1129,6 +1129,32 @@ test("Tidarr tries each album once, at its best allowed quality", async () => {
       assert.deepEqual(guids(result).sort(), expected);
     }
     assert.equal(server.searches[0], "Tidal Band I'm Still Here");
+  } finally {
+    await server.close();
+  }
+});
+
+test("Tidarr finds an album that Tidal abbreviates from Volume to Vol.", async () => {
+  // Tidal's search returns nothing for "Volume 2" when the album is listed as "Vol. 2".
+  const server = await fakeTidarr(
+    [{ id: "123", artist: "Tidal Strings", title: "Mountain Tracks, Vol. 2", tracks: 10 }],
+    { finds: (query) => !/volume/i.test(query) },
+  );
+  try {
+    useTidarr(server.url);
+    const jobId = createTrackedJob(
+      downloadTracker,
+      {
+        artistName: "Tidal Strings",
+        trackName: "First",
+        albumName: "Mountain Tracks Volume 2",
+        durationMs: 180000,
+      },
+      "tidarr-volume",
+    );
+    assert.ok(jobId != null);
+    const result = await searchUntilDone({ phase: "search", source: "tidarr", jobId });
+    assert.deepEqual(guids(result), ["123-hires_lossless"]);
   } finally {
     await server.close();
   }

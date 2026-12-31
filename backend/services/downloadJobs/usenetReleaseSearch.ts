@@ -222,7 +222,8 @@ function titleWords(value: string) {
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
     .split(" ")
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((word) => (word === "volume" ? "vol" : word));
 }
 
 // True when the phrase's words appear in a row in the release title. A
@@ -483,7 +484,9 @@ export function buildUsenetSearchQueries(
     albumName: spellOutUmlauts(String(context.albumName || "")),
     trackName: spellOutUmlauts(String(context.trackName || "")),
   };
-  return [...new Set([...searchQueries(context, options), ...searchQueries(spelledOut, options)])];
+  const queries = [...searchQueries(context, options), ...searchQueries(spelledOut, options)];
+  // Tidal's search finds nothing for "Volume 2" when an album is listed as "Vol. 2".
+  return [...new Set(queries.flatMap((query) => [query, query.replace(/\bvolume\b/giu, "Vol")]))];
 }
 
 function resolveUsenetQueryTerms(context: UsenetSearchContext, albumGrab: boolean) {
