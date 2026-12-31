@@ -233,8 +233,9 @@ const getWholeSong = (refreshExpired: ResolveExpired, audio: DirectAudio, signal
     WHOLE_SONG_TIMEOUT,
   );
 
-// Safari, every iOS browser, AppleCoreMedia apps and iOS apps using URLSession/CFNetwork
-// (including the Aurral iOS app). Chrome also says AppleWebKit.
+// Safari, every iOS browser and apps that use Apple's player. Chrome also says AppleWebKit.
+// The iOS app reads a song's index itself, as CFNetwork, before Apple's player asks for the parts
+// it lists, so both have to get the same file.
 const isApplePlayer = (request: Request) =>
   /AppleCoreMedia|AppleWebKit(?!.*Chrom(?:e|ium)\/)|CFNetwork/u.test(
     request.headers.get("User-Agent") ?? "",
