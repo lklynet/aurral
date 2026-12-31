@@ -26,7 +26,7 @@ import { resolveShareManifest } from "../services/shareLinks/metadata.ts";
 import { shareDestination } from "../services/shareLinks/open.ts";
 import { loadRemoteShare } from "../services/shareLinks/remote.ts";
 import { syncShareListener } from "../services/shareLinks/shareListener.ts";
-import { getShareTunnelState, hasCloudflared } from "../services/shareLinks/tunnel.ts";
+import { canOpenShareTunnel, getShareTunnelState } from "../services/shareLinks/tunnel.ts";
 import {
   createShareLink,
   deleteShareLink,
@@ -237,7 +237,7 @@ async function validateShareFilesAccess(
       status: 404 as const,
     };
   }
-  if (shareFiles && !(await hasCloudflared())) {
+  if (shareFiles && !(await canOpenShareTunnel())) {
     return {
       error: "tunnel_unavailable",
       message: "Install cloudflared on your server to share playback.",
@@ -486,7 +486,7 @@ export default new Hono<AppEnv>()
     return c.json(
       {
         trackCount: resolveShareTarget(target)?.tracks.length || 0,
-        tunnelAvailable: await hasCloudflared(),
+        tunnelAvailable: await canOpenShareTunnel(),
         totalTracks: playlist
           ? flowPlaylistConfig.getStaticPlaylist(target.targetRef)?.tracks.length || 0
           : null,
