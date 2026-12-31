@@ -204,6 +204,38 @@ exit 1`,
       assert.equal(fs.existsSync(path.join(home, ".aurral/.current")), false);
     });
 
+    test("npx aurral installs its own version once, then runs its commands", () => {
+      const { dir, home, release } = setup();
+      release("3.6.0", { command: 'echo "ran $*"; [ "$1" != fail ] || exit 7' });
+      const starter = path.join(dir, "node_modules/aurral");
+      fs.cpSync(path.join(repo, "packaging/npm"), starter, { recursive: true });
+      fs.copyFileSync(path.join(repo, "web/install.sh"), path.join(starter, "install.sh"));
+      const manifest = path.join(starter, "package.json");
+      const json = fs.readFileSync(manifest, "utf8");
+      fs.writeFileSync(manifest, json.replace('"0.0.0"', '"3.6.0"'));
+      // `npm install -g` can put this link beside the system's own commands, such as in /usr/bin.
+      const bin = path.join(dir, "node_modules/.bin");
+      fs.mkdirSync(bin);
+      execFileSync("sh", ["-c", 'ln -s /usr/bin/* "$1"', "sh", bin]);
+      fs.symlinkSync("../aurral/aurral.js", path.join(bin, "aurral"));
+      const npx = (...args: string[]) =>
+        spawnSync(process.execPath, [path.join(bin, "aurral"), ...args], {
+          encoding: "utf8",
+          env: {
+            HOME: home,
+            PATH: bin,
+            AURRAL_RELEASES_URL: `file://${dir}/releases`,
+          },
+        });
+
+      const first = npx();
+      assert.equal(first.status, 0, first.stderr);
+      assert.match(first.stdout, /Downloading Aurral 3\.6\.0[^]*is installed\.\nran serve\n$/);
+      const second = npx("up", "--port", "4000");
+      assert.equal(second.stdout, "ran up --port 4000\n");
+      assert.equal(npx("fail").status, 7);
+    });
+
     test("leaves another aurral command alone, such as Aurral Desktop's", () => {
       const { dir, home, release, install } = setup();
       release("3.6.0");
@@ -213,6 +245,10 @@ exit 1`,
       assert.equal(result.status, 1);
       assert.match(result.stderr, /Another aurral command is already at/);
       assert.deepEqual(fs.readdirSync(home), []);
+
+      // Updates still work when one is added later, such as with `npm install -g aurral`.
+      install("3.6.0");
+      assert.equal(install("3.6.0", path.join(dir, "bin")).status, 0);
     });
   });
 

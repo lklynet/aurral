@@ -1,0 +1,23 @@
+{
+  "name": "aurral",
+  "version": "0.0.0",
+  "description": "Replace Spotify with a self-hosted app that finds, downloads and plays music.",
+  "homepage": "https://aurral.org",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lklynet/aurral.git",
+    "directory": "packaging/npm"
+  },
+  "bin": {
+    "aurral": "aurral.js"
+  },
+  "files": [
+    "aurral.js",
+    "install.sh"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  }
+}

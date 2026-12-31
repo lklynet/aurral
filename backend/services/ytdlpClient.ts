@@ -156,8 +156,10 @@ function resolveBinaryExists(binary: string) {
 
 const JS_RUNTIME_ARGS = ["--no-js-runtimes", "--js-runtimes", `node:${process.execPath}`];
 
+const isYtdlpInstalled = () => resolveBinaryExists(getBinaryPath());
+
 function isConfiguredFor(config: YtdlpSettings | null = null) {
-  return isEnabledFor(config) && resolveBinaryExists(getBinaryPath());
+  return isEnabledFor(config) && isYtdlpInstalled();
 }
 
 type RunOptions = {
@@ -557,6 +559,11 @@ export class YtdlpClient {
     return isEnabledFor(this._config);
   }
 
+  // Playing a song only needs yt-dlp itself. The enabled setting is about downloads.
+  canStream() {
+    return isYtdlpInstalled();
+  }
+
   isConfigured() {
     return isConfiguredFor(this._config);
   }
@@ -587,18 +594,18 @@ export class YtdlpClient {
   // Costs about 60 MB and no work until someone plays or downloads a song.
   keepRunning() {
     if (process.env.AURRAL_BACKGROUND_WORKER_GROUP) return;
-    if (this.isConfigured()) keepYtdlpRunning(setupFor(this._config));
+    if (this.canStream()) keepYtdlpRunning(setupFor(this._config));
     else stopYtdlpProcesses();
   }
 
   audio(videoUrl: string, options?: { refresh?: boolean }) {
-    if (youtubeLimited() || !this.isConfigured()) return Promise.resolve(null);
+    if (youtubeLimited() || !this.canStream()) return Promise.resolve(null);
     return runningYtdlpAudio(this._config, videoUrl, options);
   }
 
   async previewAudio(videoUrl: string, { refresh = false } = {}): Promise<DirectAudio | null> {
     const audio = await this.audio(videoUrl, { refresh });
-    if (audio || youtubeLimited() || !this.isConfigured()) return audio;
+    if (audio || youtubeLimited() || !this.canStream()) return audio;
     if (canKeepYtdlpRunning(setupFor(this._config))) return null;
     const { stdout } = await runYtdlp(
       [

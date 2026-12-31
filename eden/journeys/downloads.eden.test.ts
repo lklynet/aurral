@@ -76,8 +76,8 @@ const JOURNEYS: { source: Source; recordedAs: string }[] = [
   { source: "eden-fixture", recordedAs: "plugin:eden-fixture" },
 ];
 
-test("a listener can preview and seek without creating a download", async () => {
-  await leaveOn((source) => source === "ytdlp");
+test("a listener can preview and seek with every download source off", async () => {
+  await leaveOn(() => false);
   const listener = new AurralApi(ports);
   await listener.login(LISTENER);
   const release = worldRelease(13);
@@ -106,8 +106,6 @@ test("a listener can preview and seek without creating a download", async () => 
     assert.equal((await response.arrayBuffer()).byteLength, 16);
   }
   assert.deepEqual(jobs(), before);
-  await leaveOn(() => false);
-  assert.equal((await fetch(url)).status, 404);
   const owned = new URLSearchParams({
     artistName: "The Beatles",
     trackName: "Come Together",

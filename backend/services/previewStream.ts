@@ -1,7 +1,6 @@
 import { audioContentType } from "./audioFileStream.ts";
 import createCache from "./apiClients/simpleCache.ts";
 import { pauseYoutube, youtubeLimited } from "./apiClients/youtubeLimit.ts";
-import { getDownloadClient } from "./download/downloadClientSettings.ts";
 import { findBox, toPlainMp4 } from "./plainMp4.ts";
 import { fetchAudioRange, fetchWholeAudio } from "./ytdlpFast.ts";
 import { clearAudioLinks, linkExpiresAt, type DirectAudio } from "./ytdlpProcess.ts";
@@ -251,7 +250,7 @@ export async function previewStream(
   prepare?: "resolve" | "buffer",
 ) {
   if (request.signal.aborted) return null;
-  if (!getDownloadClient("ytdlp").isEnabled() || youtubeLimited()) return null;
+  if (youtubeLimited()) return null;
   const audio = await resolve(track, prepare === "resolve" ? "hover" : "preview");
   if (
     !audio ||
@@ -272,7 +271,7 @@ export async function previewStream(
 }
 
 export async function previewYoutubeUrlStream(videoUrl: string, request: Request) {
-  if (!getDownloadClient("ytdlp").isEnabled() || youtubeLimited()) return null;
+  if (youtubeLimited()) return null;
   const parsed = parseYoutubeVideoUrl(videoUrl);
   if (!parsed) return null;
   const audio = await resolveUrl(parsed.url);

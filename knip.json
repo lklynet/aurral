@@ -15,6 +15,7 @@
         "eden/standins/*.ts",
         "eden/plugins/**/*.js",
         "web/*.js",
+        "packaging/npm/aurral.js",
         "web/functions/l/[[path]].js",
         ".tests/track-matching/native-evaluation.mts"
       ]
