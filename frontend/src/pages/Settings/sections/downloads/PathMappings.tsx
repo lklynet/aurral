@@ -20,19 +20,10 @@ const PATH_MAPPING_SOURCE_OPTIONS = [
   { value: "deemix", label: "deemix" },
 ];
 
-const SOURCE_VALUES = new Set(PATH_MAPPING_SOURCE_OPTIONS.map((option) => option.value));
-
-function normalizeSource(value: unknown) {
-  const normalized = String(value || "")
-    .trim()
-    .toLowerCase();
-  return SOURCE_VALUES.has(normalized) ? normalized : "all";
-}
-
 function coercePathMappings(value: ServerSettings["settings"]["pathMappings"]) {
   if (!Array.isArray(value)) return [];
   return value.map((entry) => ({
-    source: normalizeSource(entry.source),
+    source: entry.source || "all",
     remote: String(entry.remote || "").trim(),
     local: String(entry.local || "").trim(),
   }));
@@ -43,6 +34,13 @@ export const readPathMappings = (settings: ServerSettings["settings"]) =>
 
 const sourceLabel = (source: string) =>
   PATH_MAPPING_SOURCE_OPTIONS.find((option) => option.value === source)?.label || source;
+
+// A mapping can belong to a source that isn't offered here, such as one still moving to its
+// plugin. It has to keep that source when it's edited.
+const sourceOptions = (source: string) =>
+  PATH_MAPPING_SOURCE_OPTIONS.some((option) => option.value === source)
+    ? PATH_MAPPING_SOURCE_OPTIONS
+    : [...PATH_MAPPING_SOURCE_OPTIONS, { value: source, label: source }];
 
 export function resolveMappingItem(settings: ServerSettings["settings"], item: string | null) {
   if (item === "mapping") return { index: null };
@@ -123,7 +121,7 @@ export function PathMappingDetail({ index }: { index: number | null }) {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const mapping = {
-      source: normalizeSource(draft.source),
+      source: draft.source,
       remote: draft.remote.trim(),
       local: draft.local.trim(),
     };
@@ -152,7 +150,7 @@ export function PathMappingDetail({ index }: { index: number | null }) {
               id="path-mapping-source"
               value={draft.source}
               onChange={(source) => edit({ source })}
-              options={PATH_MAPPING_SOURCE_OPTIONS}
+              options={sourceOptions(existing?.source ?? "all")}
             />
           </SettingsRow>
           <SettingsRow
