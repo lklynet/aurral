@@ -1044,7 +1044,8 @@ function useMainScrollRestoration({
       steadyFrames = held ? steadyFrames + 1 : 0;
       if (!held) node.scrollTo({ top: savedTop, left: 0, behavior: "auto" });
       // A page can be tall enough for a moment, then shrink while its list loads.
-      const settled = steadyFrames >= (savedTop ? RESTORE_STEADY_FRAMES : 1);
+      // The top is always in reach, and holding it would undo a list that jumps to a song.
+      const settled = !savedTop || steadyFrames >= RESTORE_STEADY_FRAMES;
       if (!settled && performance.now() - startedAt < 4000) {
         frameId = window.requestAnimationFrame(restore);
         return;
