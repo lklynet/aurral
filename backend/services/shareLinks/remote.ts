@@ -3,7 +3,7 @@ import {
   parseShareManifest,
   parseShareTrack,
 } from "../../../lib/shareManifest.ts";
-import { resolvePublicUrl } from "../../../lib/publicUrl.ts";
+import { fetchPublic } from "../../../lib/http.ts";
 import { isShareOrigin, isTunnelOrigin } from "../../../lib/shareOrigin.ts";
 import { SHARE_ORIGIN } from "./store.ts";
 
@@ -27,8 +27,12 @@ const isRemoteShareBase = (value: string) =>
   SHARE_PATH.test(value) && isShareOrigin(value.replace(SHARE_PATH, ""));
 
 // Anyone can point their own domain at an address inside this server's network.
-export async function assertPublicShareUrl(url: string) {
-  if (!isTunnelOrigin(new URL(url).origin)) await resolvePublicUrl(url);
+export async function fetchShareServer(
+  url: string,
+  init: { method?: "GET" | "HEAD"; headers?: Record<string, string>; signal: AbortSignal },
+): Promise<Response> {
+  if (!isTunnelOrigin(new URL(url).origin)) return fetchPublic(url, init);
+  return fetch(url, { ...init, redirect: "manual" });
 }
 
 function parseRemoteShareFiles(files: unknown) {

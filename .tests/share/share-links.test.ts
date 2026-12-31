@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { test, beforeEach, afterEach, afterAll, vi } from "vite-plus/test";
 import crypto from "node:crypto";
 import dns from "node:dns/promises";
+import nodeHttp from "node:http";
+import nodeHttps from "node:https";
 import { getRequestListener } from "@hono/node-server";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -616,16 +618,37 @@ async function mainServer(t: import("vite-plus/test").TestContext) {
   });
   return server.url;
 }
+const servesShares = async (main: string) =>
+  (await fetch(`${main}/share/.well-known/aurral`)).headers
+    .get("content-type")
+    ?.includes("json") === true;
+
+// Holds the next request to aurral.org until it is released.
+function holdLookup(t: import("vite-plus/test").TestContext) {
+  let reached = false;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  answerLookup = () => {
+    answerLookup = null;
+    reached = true;
+    return held;
+  };
+  t.onTestFinished(() => {
+    answerLookup = null;
+    release();
+  });
+  return { reached: () => reached, release: () => release() };
+}
+
 const DOMAIN = "https://music.example.com";
 const setOrigin = (origin: string | null, user = admin) =>
   callApi("PUT", "/origin", { user, body: { origin } });
 
 test("sharing from the server's own domain serves shares on the main server and opens no tunnel", async (t) => {
   const main = await mainServer(t);
-  const wellKnown = `${main}/share/.well-known/aurral`;
-  const servesShares = async () =>
-    (await fetch(wellKnown)).headers.get("content-type")?.includes("json") === true;
-  assert.equal(await servesShares(), false);
+  assert.equal(await servesShares(main), false);
   assert.equal((await setOrigin(DOMAIN, owner)).status, 403);
   assert.equal((await setOrigin("https://192.168.1.4")).status, 400);
 
@@ -634,12 +657,12 @@ test("sharing from the server's own domain serves shares on the main server and 
   assert.equal(refused.status, 422);
   assert.match(refused.body.message, /let.*\/share/);
   assert.equal((await callApi("GET", "/origin", { user: admin })).body.origin, null);
-  assert.equal(await servesShares(), false);
+  assert.equal(await servesShares(main), false);
 
   lookupStatus = 204;
   let servedWhileVerifying = false;
   answerLookup = async () => {
-    servedWhileVerifying = await servesShares();
+    servedWhileVerifying = await servesShares(main);
   };
   assert.deepEqual((await setOrigin(DOMAIN)).body, { origin: DOMAIN, failing: false });
   answerLookup = null;
@@ -661,7 +684,7 @@ test("sharing from the server's own domain serves shares on the main server and 
   assert.equal(importPage.headers.get("access-control-allow-origin"), null);
 
   assert.equal((await setOrigin(null)).status, 200);
-  assert.equal(await servesShares(), false);
+  assert.equal(await servesShares(main), false);
   await vi.waitFor(async () => assert.equal((await launches()).length, 1), { timeout: 5000 });
 });
 
@@ -683,51 +706,105 @@ test("Lounge code guesses on the main server count per real client, not per forw
   assert.equal(join.mock.calls[0]?.[1].clientIp, "198.51.100.7");
 });
 
-test("sharing falls back to a tunnel while the domain is unreachable and returns to it", async (t) => {
+test("one refused address does not stop another from being checked", async (t) => {
+  const main = await mainServer(t);
+  lookupStatus = 422;
+  const slowCheck = holdLookup(t);
+  const slow = setOrigin("https://slow.example.com");
+  await vi.waitFor(() => assert.ok(slowCheck.reached()));
+  assert.equal((await setOrigin(DOMAIN)).status, 422);
+  assert.equal(await servesShares(main), true);
+  slowCheck.release();
+  assert.equal((await slow).status, 422);
+  assert.equal(await servesShares(main), false);
+});
+
+const advanceUntil = (check: () => Promise<void>) =>
+  vi.waitFor(
+    async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+      await check();
+    },
+    { timeout: 20_000, interval: 5 },
+  );
+const originStatus = async () => (await callApi("GET", "/origin", { user: admin })).body;
+
+async function shareWithUnreachableDomain(t: import("vite-plus/test").TestContext) {
   await mainServer(t);
   assert.equal((await setOrigin(DOMAIN)).status, 200);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   refusedOrigins.add(DOMAIN);
   t.onTestFinished(() => refusedOrigins.clear());
   await createLink({ kind: "album", albumMbid: SECOND_ALBUM_MBID });
-  const advanceUntil = (check: () => Promise<void>) =>
-    vi.waitFor(
-      async () => {
-        await vi.advanceTimersByTimeAsync(5000);
-        await check();
-      },
-      { timeout: 20_000, interval: 5 },
-    );
-  const status = async () => (await callApi("GET", "/origin", { user: admin })).body;
   await advanceUntil(async () => {
-    assert.deepEqual(await status(), { origin: DOMAIN, failing: true });
+    assert.deepEqual(await originStatus(), { origin: DOMAIN, failing: true });
     assert.equal((await launches()).length, 1);
     assert.equal((await callApi("GET", "")).body.tunnel, "online");
   });
+}
+
+test("sharing falls back to a tunnel while the domain is unreachable and returns to it", async (t) => {
+  await shareWithUnreachableDomain(t);
   refusedOrigins.clear();
   lookupRequests.length = 0;
   await advanceUntil(async () => {
-    assert.deepEqual(await status(), { origin: DOMAIN, failing: false });
+    assert.deepEqual(await originStatus(), { origin: DOMAIN, failing: false });
     assert.equal(lookupRequests.at(-1)?.body?.url, DOMAIN);
     assert.equal((await callApi("GET", "")).body.tunnel, "online");
   });
 });
 
-test("a share on someone's own domain is fetched only from a public address", async () => {
+test("turning the domain off while it is being rechecked keeps links on the tunnel", async (t) => {
+  await shareWithUnreachableDomain(t);
+  refusedOrigins.clear();
+  lookupRequests.length = 0;
+  const recheck = holdLookup(t);
+  await advanceUntil(async () => assert.ok(recheck.reached()));
+  assert.equal((await setOrigin(null)).status, 200);
+  recheck.release();
+  await vi.waitFor(() => {
+    assert.equal(lookupRequests[0]?.body?.url, DOMAIN);
+    assert.match(lookupRequests.at(-1)?.body?.url ?? "", /trycloudflare\.com$/);
+  });
+});
+
+test("a share on someone's own domain is fetched only from the public address that was checked", async (t) => {
   const lookupHost = vi.spyOn(dns, "lookup");
+  t.onTestFinished(() => lookupHost.mockRestore());
   const answer = (address: string) =>
     lookupHost.mockResolvedValue([{ address, family: 4 }] as never);
-  try {
-    answer("192.168.1.4");
-    await assert.rejects(remote.assertPublicShareUrl(`${DOMAIN}/share/x`), /private address/);
-    answer("8.8.8.8");
-    await remote.assertPublicShareUrl(`${DOMAIN}/share/x`);
-    lookupHost.mockClear();
-    await remote.assertPublicShareUrl("https://quiet-river.trycloudflare.com/share/x");
-    assert.equal(lookupHost.mock.calls.length, 0);
-  } finally {
-    lookupHost.mockRestore();
-  }
+  const server = await createMockHttpServer((request, response) => {
+    response.writeHead(206, { "content-range": "bytes 0-4/9" });
+    response.end(`${request.url} ${request.headers.range}`);
+  });
+  t.onTestFinished(() => server.close());
+  const connectedTo: unknown[] = [];
+  const request = vi.spyOn(nodeHttps, "request").mockImplementation(((
+    url: URL,
+    options: nodeHttps.RequestOptions,
+    onResponse: (response: nodeHttp.IncomingMessage) => void,
+  ) => {
+    options.lookup?.(url.hostname, { all: false }, (_error, address) => connectedTo.push(address));
+    const { lookup: _lookup, ...rest } = options;
+    return nodeHttp.request(new URL(url.pathname, server.url), rest, onResponse);
+  }) as never);
+  t.onTestFinished(() => request.mockRestore());
+  const load = () =>
+    remote.fetchShareServer(`${DOMAIN}/share/x`, {
+      headers: { Range: "bytes=0-4" },
+      signal: AbortSignal.timeout(5000),
+    });
+
+  answer("192.168.1.4");
+  await assert.rejects(load(), /private address/);
+  assert.equal(request.mock.calls.length, 0);
+
+  answer("8.8.8.8");
+  const response = await load();
+  assert.deepEqual(connectedTo, ["8.8.8.8"]);
+  assert.equal(response.status, 206);
+  assert.equal(response.headers.get("content-range"), "bytes 0-4/9");
+  assert.equal(await response.text(), "/share/x bytes=0-4");
 });
 
 test("a crashed tunnel restarts and registers its new address", async () => {

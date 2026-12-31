@@ -96,6 +96,13 @@ function fallBackFromOwnOrigin(origin: string) {
   void reconcileShareTunnel();
 }
 
+// A check that outlives its setting may have left aurral.org with an address no longer in use.
+function registerAgain() {
+  tunnelTransition = tunnelTransition.then(() => {
+    if (tunnel?.url) void register(tunnel, tunnel.url);
+  });
+}
+
 function scheduleOwnOriginRetry(origin: string) {
   clearTimeout(ownOriginTimer);
   ownOriginTimer = setTimeout(async () => {
@@ -107,7 +114,7 @@ function scheduleOwnOriginRetry(origin: string) {
         () => true,
         () => false,
       ));
-    if (!stillWanted()) return;
+    if (!stillWanted()) return registerAgain();
     if (!works) return scheduleOwnOriginRetry(origin);
     resetOwnShareOrigin();
     void reconcileShareTunnel();

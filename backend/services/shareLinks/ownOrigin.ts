@@ -5,7 +5,7 @@ import { dbOps } from "../../db/helpers/index.ts";
 const SETTINGS_KEY = "shareOrigin";
 const storedOrigin = v.nullable(v.custom<string>(isShareOrigin));
 
-let verifying = false;
+let verifying = 0;
 
 export const getOwnShareOrigin = () => dbOps.getJSONSetting(SETTINGS_KEY, storedOrigin);
 
@@ -14,12 +14,12 @@ export const saveOwnShareOrigin = (origin: string | null) =>
 
 // aurral.org has to reach the share routes before the address can be saved.
 export async function whileVerifying<T>(run: () => Promise<T>) {
-  verifying = true;
+  verifying += 1;
   try {
     return await run();
   } finally {
-    verifying = false;
+    verifying -= 1;
   }
 }
 
-export const servesOwnShares = () => verifying || getOwnShareOrigin() !== null;
+export const servesOwnShares = () => verifying > 0 || getOwnShareOrigin() !== null;
