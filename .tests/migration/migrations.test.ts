@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { resolve } from "node:path";
 import { test, vi } from "vite-plus/test";
-import { migrate, migrations } from "../../backend/config/migrations.ts";
+import { migrate, migrations, migrationStatus } from "../../backend/config/migrations.ts";
 import { decryptIntegrations, encryptWithKey } from "../../backend/config/encryption.ts";
 import { db as libraryDb } from "../../backend/config/db-sqlite.ts";
 import {
@@ -19,38 +19,79 @@ import {
 
 const version = (db: Database.Database) => db.pragma("user_version", { simple: true });
 
+const step = (name: string, run: (db: Database.Database) => void = () => {}) => ({ name, run });
+
 test("each migration runs once, in order, and a later release runs only its new ones", () => {
   const db = new Database(":memory:");
   const ran: string[] = [];
-  const first = () => ran.push("first");
-  const second = () => ran.push("second");
+  const [first, second, third] = ["first", "second", "third"].map((name) =>
+    step(name, () => void ran.push(name)),
+  );
 
-  migrate(db, [first, second]);
-  migrate(db, [first, second]);
+  migrate(db, [first!, second!]);
+  migrate(db, [first!, second!]);
   assert.deepEqual(ran, ["first", "second"]);
   assert.equal(version(db), 2);
 
-  migrate(db, [first, second, () => ran.push("third")]);
+  migrate(db, [first!, second!, third!]);
   assert.deepEqual(ran, ["first", "second", "third"]);
   assert.equal(version(db), 3);
 });
 
+test("a database that only counted its migrations runs the ones after that count", () => {
+  const db = new Database(":memory:");
+  db.pragma("user_version = 2");
+  const ran: string[] = [];
+  migrate(
+    db,
+    ["first", "second", "third"].map((name) => step(name, () => void ran.push(name))),
+  );
+  assert.deepEqual(ran, ["third"]);
+});
+
+test("a database from a preview build still gets the migrations main added in the same place", () => {
+  const db = new Database(":memory:");
+  const ran: string[] = [];
+  const main = ["first", "from-main"].map((name) => step(name, () => void ran.push(name)));
+  migrate(db, [step("first"), step("from-preview")]);
+
+  assert.deepEqual(migrationStatus(db, main).unknown, ["from-preview"]);
+  migrate(db, main);
+  assert.deepEqual(ran, ["from-main"]);
+});
+
+test("an older version leaves a newer database's migrations alone", () => {
+  const db = new Database(":memory:");
+  const ran: string[] = [];
+  const steps = ["first", "second"].map((name) => step(name, () => void ran.push(name)));
+  migrate(db, steps);
+  migrate(db, steps.slice(0, 1));
+  assert.equal(version(db), 2);
+  migrate(db, steps);
+  assert.deepEqual(ran, ["first", "second"]);
+});
+
 test("a failed migration leaves the database as it was", () => {
   const db = new Database(":memory:");
-  const create = (database: Database.Database) => database.exec("CREATE TABLE kept (id INTEGER)");
+  const create = step("create", (database) => database.exec("CREATE TABLE kept (id INTEGER)"));
+  const add = step("add", (database) => database.exec("CREATE TABLE added (id INTEGER)"));
   migrate(db, [create]);
 
   assert.throws(() =>
     migrate(db, [
       create,
-      (database) => database.exec("CREATE TABLE added (id INTEGER)"),
-      () => {
+      add,
+      step("broken", () => {
         throw new Error("broken migration");
-      },
+      }),
     ]),
   );
   assert.equal(version(db), 1);
   assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'added'").get(), undefined);
+  assert.deepEqual(
+    migrationStatus(db, [create, add]).pending.map((pending) => pending.name),
+    ["add"],
+  );
 });
 
 test("upgrading drops what only Lidarr mode read and keeps the rest", () => {
@@ -769,7 +810,7 @@ test("upgrading keeps the track lists stored for an album's release and files", 
     return album.id;
   });
 
-  for (const step of migrations.slice(32)) step(libraryDb);
+  for (const step of migrations.slice(32)) step.run(libraryDb);
 
   assert.equal(
     libraryDb.prepare("SELECT mbid FROM library_albums WHERE id = ?").pluck().get(albums[0]),

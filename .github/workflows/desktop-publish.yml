@@ -66,6 +66,7 @@ jobs:
           for manifest in "$channel"{,-mac,-linux,-linux-arm64}.yml; do
             grep -Fx "version: $VERSION" "$manifest"
           done
+          sha256sum -c aurral-server-linux-{x64,arm64}.tar.gz.sha256
 
       - name: Create prerelease draft
         if: inputs.prerelease
@@ -98,7 +99,7 @@ jobs:
         working-directory: ${{ runner.temp }}/release
         run: |
           shopt -s nullglob
-          gh release upload "${TAG}" ./*.{dmg,zip,exe,AppImage,deb,blockmap} --clobber
+          gh release upload "${TAG}" ./*.{dmg,zip,exe,AppImage,deb,blockmap,tar.gz,sha256} --clobber
           gh release upload "${TAG}" ./*.yml --clobber
 
       - name: Publish prerelease

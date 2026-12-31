@@ -9,6 +9,7 @@ import { downloadPipelineQueue } from "../jobs/queues.ts";
 import { logger } from "../logger.ts";
 import { withDownloadImportLock, withPlaylistMutationLock } from "./downloadLocks.ts";
 import { downloadTracker, type DownloadJob, type DownloadTracker } from "./downloadTracker.ts";
+import { startWaitingSlskdSearches } from "./slskdSearchSlots.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { asAppError } from "../../../lib/errors.ts";
@@ -195,6 +196,7 @@ function playlistSteps(playlistId: string, jobs: DownloadJob[]) {
 function stopSteps(steps: ReturnType<typeof queuedSteps>) {
   let cancelled = 0;
   for (const step of steps) if (downloadPipelineQueue.cancel(step.id)) cancelled += 1;
+  if (cancelled > 0) startWaitingSlskdSearches();
   return cancelled;
 }
 

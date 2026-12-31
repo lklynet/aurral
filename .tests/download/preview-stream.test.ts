@@ -75,6 +75,136 @@ test("fragmented audio states its length only in its fragments, so Safari doesn'
   assert.deepEqual(await play(whole, "Whole"), whole);
 });
 
+const words = (...values: number[]) => {
+  const bytes = Buffer.alloc(values.length * 4);
+  values.forEach((value, index) => bytes.writeUInt32BE(value, index * 4));
+  return bytes;
+};
+
+/** A song as YouTube sends it: a header, then fragments that each list their own samples. */
+function fragmentedSong(fragments: Buffer[][]) {
+  const table = box("stbl", box("stsd", words(0, 0)), box("stts", words(0, 0)));
+  const track = box("mdia", box("mdhd", words(0, 0, 0, 44100, 99, 0)), box("minf", table));
+  const parts = fragments.map((samples) => {
+    const moof = (audioAt: number) => {
+      const list = samples.flatMap((sample, index) => [index ? 1024 : 1000, sample.length]);
+      const run = box("trun", words(0x301, samples.length, audioAt, ...list));
+      return box(
+        "moof",
+        box("mfhd", words(0, 1)),
+        box("traf", box("tfhd", words(0x20000, 1)), run),
+      );
+    };
+    return Buffer.concat([moof(moof(0).length + 8), box("mdat", ...samples)]);
+  });
+  return Buffer.concat([
+    box("ftyp", Buffer.from("dash\0\0\0\0iso6mp41")),
+    box("moov", box("trak", track), box("mvex", box("trex", words(0, 1, 1, 1024, 0, 0)))),
+    ...parts,
+  ]);
+}
+
+/** Reads the song the way a player does, from the tables in the header alone. */
+function samplesIn(song: Buffer) {
+  const table = (type: string) => {
+    const at = song.indexOf(type) + 4;
+    const size = song.readUInt32BE(at - 8) - 8;
+    return Array.from({ length: size / 4 }, (_, index) => song.readUInt32BE(at + index * 4));
+  };
+  const [, , ...offsets] = table("stco");
+  const [, , , ...sizes] = table("stsz");
+  const [, , ...chunks] = table("stsc");
+  const [, , ...times] = table("stts");
+  const samples = offsets.flatMap((offset, index) => {
+    let count = 0;
+    for (let run = 0; run < chunks.length; run += 3)
+      if ((chunks[run] ?? 0) <= index + 1) count = chunks[run + 1] ?? 0;
+    return sizes.splice(0, count).map((size) => song.subarray(offset, (offset += size)));
+  });
+  return { samples, times, length: table("mdhd")[4] };
+}
+
+test("iPhones and Safari get a song they can start before it has all arrived", async () => {
+  const page: unknown = JSON.parse(
+    await readFile(new URL("./youtube-music-search.fixtures.json", import.meta.url), "utf8"),
+  );
+  const client = getDownloadClient("ytdlp");
+  vi.spyOn(client, "isConfigured").mockReturnValue(true);
+  vi.spyOn(client, "isEnabled").mockReturnValue(true);
+  vi.spyOn(client, "keepRunning").mockImplementation(() => {});
+  const sample = (value: number) => Buffer.alloc(300_000 + value, value);
+  const fragments = [[1, 2, 3], [4, 5, 6], [7]].map((values) => values.map(sample));
+  let song = fragmentedSong(fragments);
+  vi.spyOn(client, "previewAudio").mockImplementation(async () => ({
+    info: { id: "FfaeB0jZAso", ext: "m4a" },
+    filesize: song.length,
+    httpHeaders: {},
+    url: "https://audio.googlevideo.com/audio",
+  }));
+  let open = 0;
+  let together = 0;
+  let asked = 0;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    if (!String(input).includes(".googlevideo.com")) return Response.json(page);
+    const range = new Headers(init?.headers).get("range") || "";
+    const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(range) ?? [];
+    asked++;
+    together = Math.max(together, ++open);
+    await new Promise(setImmediate);
+    open--;
+    return new Response(new Uint8Array(song.subarray(Number(start), Number(end) + 1)), {
+      status: 206,
+      headers: { "Content-Range": `bytes ${start}-${end}/${song.length}` },
+    });
+  });
+  const iPhone =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1";
+  const chrome =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+  const play = async (userAgent: string, range?: string) => {
+    const headers = { "User-Agent": userAgent, ...(range && { range }) };
+    const response = await previewStream(track, new Request("http://localhost", { headers }));
+    assert.ok(response);
+    return { response, bytes: Buffer.from(await response.bytes()) };
+  };
+
+  clearPreviews();
+  const probe = await play(iPhone, "bytes=0-1");
+  assert.ok(together > 1);
+  const loaded = asked;
+  const { bytes: plain } = await play(iPhone);
+  assert.equal(probe.response.headers.get("content-range"), `bytes 0-1/${plain.length}`);
+  assert.equal(plain.indexOf("moof"), -1);
+  const { samples, times, length } = samplesIn(plain);
+  assert.deepEqual(samples, fragments.flat());
+  assert.deepEqual(times, [1, 1000, 2, 1024, 1, 1000, 2, 1024, 1, 1000]);
+  assert.equal(length, 3 * 1000 + 4 * 1024);
+  const middle = await play(iPhone, "bytes=1000000-1500000");
+  assert.deepEqual(middle.bytes, plain.subarray(1_000_000, 1_500_001));
+  assert.deepEqual((await play("AppleCoreMedia/1.0.0.23B85 (iPhone)")).bytes, plain);
+  const aurralIos = "Aurral/1 CFNetwork/3860.700.2 Darwin/25.6.0";
+  assert.deepEqual((await play(aurralIos)).bytes, plain);
+  assert.equal(asked, loaded);
+
+  const { bytes: original } = await play(chrome);
+  assert.equal(original.length, song.length);
+  assert.ok(original.includes("moof"));
+
+  const endless = Buffer.from(song);
+  const list = endless.indexOf("trun") + 4;
+  endless.writeUInt32BE(0x201, list);
+  endless.writeUInt32BE(0xffffffff, list + 4);
+  const overrun = Buffer.from(song);
+  overrun.writeUInt32BE(4, list + 4);
+  for (const unusual of [song.subarray(0, song.length - 10), endless, overrun]) {
+    clearPreviews();
+    song = unusual;
+    const { bytes } = await play(iPhone);
+    assert.equal(bytes.length, song.length);
+    assert.ok(bytes.includes("moof"));
+  }
+});
+
 test("a song starts from whichever of YouTube's two servers answers first", async () => {
   const page: unknown = JSON.parse(
     await readFile(new URL("./youtube-music-search.fixtures.json", import.meta.url), "utf8"),

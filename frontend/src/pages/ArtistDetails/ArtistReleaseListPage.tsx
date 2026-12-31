@@ -15,7 +15,8 @@ import {
 } from "../../components/icons";
 import { useActiveDownloads } from "../../hooks/useActiveDownloads";
 import PillToggle from "../../components/PillToggle";
-import { PopupBackdrop } from "../../components/PopupBackdrop";
+import { groupMenuItems, LibraryItemMenu } from "../../components/LibraryItemMenu";
+import { Tabs } from "../../components/Tabs";
 import { ArtistReleaseCard } from "./components/ArtistReleaseCard";
 import { useCatalogPlayback } from "../../hooks/useCatalogPlayback";
 import { useDebouncedValue } from "../../hooks/useDebouncedValue";
@@ -57,12 +58,12 @@ type SortKey = (typeof sortOptions)[number]["value"];
 type SortDirection = "asc" | "desc";
 
 const releaseTabs = [
-  { value: "all", label: "All" },
-  { value: "albums", label: "Albums" },
-  { value: "singles", label: "Singles & EPs" },
-  { value: "compilations", label: "Compilations" },
-  { value: "archive", label: "Live & more" },
-  { value: "library", label: "In Library" },
+  { id: "all", label: "All" },
+  { id: "albums", label: "Albums" },
+  { id: "singles", label: "Singles & EPs" },
+  { id: "compilations", label: "Compilations" },
+  { id: "archive", label: "Live & more" },
+  { id: "library", label: "In Library" },
 ];
 
 const sortReleaseGroups = <T extends ReleaseGroup>(
@@ -108,23 +109,11 @@ function formatReleaseListDocumentTitle(artistDisplayName: string, isAppearsOn: 
   return isAppearsOn ? `Featuring ${artistDisplayName}` : `${artistDisplayName}'s Releases`;
 }
 
-function nextSortDirection(
-  sortKey: SortKey,
-  sortDirection: SortDirection,
-  option: (typeof sortOptions)[number],
-): SortDirection {
-  if (sortKey !== option.value) return option.defaultDirection;
-  return sortDirection === "asc" ? "desc" : "asc";
-}
-
 function ReleaseListToolbar({
   noun,
   sortKey,
   sortDirection,
-  sortMenuOpen,
-  onToggleSortMenu,
-  onCloseSortMenu,
-  onSelectSortOption,
+  onSortChange,
   searchTerm,
   searchLabel,
   archiveTab,
@@ -135,10 +124,7 @@ function ReleaseListToolbar({
   noun: string;
   sortKey: SortKey;
   sortDirection: SortDirection;
-  sortMenuOpen: boolean;
-  onToggleSortMenu: () => void;
-  onCloseSortMenu: () => void;
-  onSelectSortOption: (option: (typeof sortOptions)[number]) => void;
+  onSortChange: (sort: SortKey, direction: SortDirection) => void;
   searchTerm: string;
   searchLabel: string;
   archiveTab: boolean;
@@ -146,58 +132,46 @@ function ReleaseListToolbar({
   viewMode: ReleaseListViewMode;
   onViewModeChange: (mode: ReleaseListViewMode) => void;
 }) {
-  const sortTriggerRef = useRef<HTMLButtonElement>(null);
   const selectedSort = sortOptions.find((option) => option.value === sortKey) || sortOptions[0];
   const SortDirectionIcon = sortDirection === "asc" ? ArrowUp : ArrowDown;
   return (
     <div className="library-page__toolbar global-search">
       <div className="global-search__box">
         <div className="global-search__scope-wrap">
-          <button
-            ref={sortTriggerRef}
-            type="button"
-            onClick={onToggleSortMenu}
-            className={`global-search__scope-button library-page__sort-button${sortMenuOpen ? " is-open" : ""}`}
-            aria-haspopup="listbox"
-            aria-expanded={sortMenuOpen}
-            aria-controls="artist-release-sort-menu"
-            aria-label={`Sort ${noun}s`}
-          >
-            <span className="library-page__sort-label">{selectedSort.label}</span>
-            <SortDirectionIcon className="artist-icon-xs library-page__sort-direction" />
-            <ChevronDown
-              className={`artist-icon-sm${sortMenuOpen ? " artist-chevron--open" : ""}`}
-            />
-          </button>
-
-          {sortMenuOpen && (
-            <>
-              <PopupBackdrop onClose={onCloseSortMenu} returnFocusTo={sortTriggerRef} />
-              <div
-                id="artist-release-sort-menu"
-                className="artist-options-menu library-page__sort-menu"
-                role="listbox"
-                aria-label={`${noun} sort options`}
-              >
-                {sortOptions.map((option) => {
-                  const active = sortKey === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      onClick={() => onSelectSortOption(option)}
-                      className={`artist-menu-item${active ? " is-active" : ""}`}
-                      role="option"
-                      aria-selected={active}
-                    >
-                      <span>{option.label}</span>
-                      <span>{active && <SortDirectionIcon className="artist-icon-xs" />}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
+          <LibraryItemMenu
+            label={`Sort ${noun}s`}
+            triggerLabel={`Sort ${noun}s`}
+            menuLabel={`${noun} sort options`}
+            align="start"
+            contextMenu={false}
+            triggerClassName="global-search__scope-button library-page__sort-button"
+            triggerIcon={
+              <>
+                <span className="library-page__sort-label">{selectedSort.label}</span>
+                <SortDirectionIcon className="artist-icon-xs library-page__sort-direction" />
+                <ChevronDown className="artist-icon-sm" aria-hidden="true" />
+              </>
+            }
+            items={groupMenuItems(
+              sortOptions.map((option) => ({
+                id: option.value,
+                label: option.label,
+                radio: true,
+                selected: option.value === sortKey,
+                onSelect: () => {
+                  if (option.value !== sortKey) onSortChange(option.value, option.defaultDirection);
+                },
+              })),
+              [
+                {
+                  id: "reverse",
+                  label: "Reverse order",
+                  checked: sortDirection !== selectedSort.defaultDirection,
+                  onSelect: () => onSortChange(sortKey, sortDirection === "asc" ? "desc" : "asc"),
+                },
+              ],
+            )}
+          />
         </div>
 
         <div className="global-search__divider" />
@@ -244,7 +218,6 @@ function ReleaseListFilters({
   hasArchive,
   libraryCount,
   showOtherReleases,
-  activeTabRef,
   onUpdateFilters,
 }: {
   selectedTab: string;
@@ -253,38 +226,28 @@ function ReleaseListFilters({
   hasArchive: boolean | undefined;
   libraryCount: number;
   showOtherReleases: boolean;
-  activeTabRef: React.RefObject<HTMLButtonElement | null>;
   onUpdateFilters: (changes: Record<string, string | null>) => void;
 }) {
+  const tabs = releaseTabs
+    .filter(({ id }) => {
+      if (id !== "archive" && id !== "library") return true;
+      if (isAppearsOn) return false;
+      return selectedTab === id || (id === "archive" ? hasArchive : libraryCount > 0);
+    })
+    .map((tab) => (tab.id === "library" ? { ...tab, count: libraryCount } : tab));
   return (
     <div className="artist-release-page__filters">
-      <div className="artist-tabs">
-        {releaseTabs.map((tab) => {
-          const active = selectedTab === tab.value;
-          if (tab.value === "archive" && (isAppearsOn || (!active && !hasArchive))) return null;
-          if (tab.value === "library" && (isAppearsOn || (!active && libraryCount === 0))) {
-            return null;
-          }
-          return (
-            <button
-              key={tab.value}
-              ref={active ? activeTabRef : undefined}
-              type="button"
-              onClick={() =>
-                onUpdateFilters({
-                  tab: tab.value === "all" && defaultTab === "all" ? null : tab.value,
-                  ...(!isAppearsOn && { other: null }),
-                })
-              }
-              className={`artist-tab${active ? " is-active" : ""}`}
-              aria-pressed={active}
-            >
-              {tab.label}
-              {tab.value === "library" && <span className="artist-tab__count">{libraryCount}</span>}
-            </button>
-          );
-        })}
-      </div>
+      <Tabs
+        label="Release type"
+        tabs={tabs}
+        value={selectedTab}
+        onChange={(tab) =>
+          onUpdateFilters({
+            tab: tab === "all" && defaultTab === "all" ? null : tab,
+            ...(!isAppearsOn && { other: null }),
+          })
+        }
+      />
       {isAppearsOn ? (
         <div className="artist-release-page__other-toggle">
           <span>Live, remixes, and more</span>
@@ -523,7 +486,7 @@ function ReleaseListBody({
 function useReleaseListQueryParams(state: unknown) {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab");
-  const requestedTab = releaseTabs.find((tab) => tab.value === tabParam)?.value;
+  const requestedTab = releaseTabs.find((tab) => tab.id === tabParam)?.id;
   const otherReleasesParam = searchParams.get("other");
   const searchTerm = searchParams.get("q") ?? "";
   const sortParam = searchParams.get("sort");
@@ -925,9 +888,7 @@ function ArtistReleaseListPage(rawProps: { mode?: string }) {
     updateFilters,
   } = useReleaseListQueryParams(state);
   const [viewMode, setViewMode] = useState(() => readReleaseListViewMode());
-  const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [pageIndex, setPageIndex] = usePageParam();
-  const activeTabRef = useRef<HTMLButtonElement>(null);
   const canAddAlbum = hasPermission("addAlbum");
 
   const details = useArtistDetails(mbid, artistNameFromNav, { inLibrary });
@@ -959,11 +920,6 @@ function ArtistReleaseListPage(rawProps: { mode?: string }) {
     setPageIndex,
   });
 
-  const artistId = artist?.id;
-  useEffect(() => {
-    activeTabRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [artistId, listData.selectedTab]);
-
   const artistCoverImage = getCoverImage(coverImages);
   const artistDisplayName = artist?.name || artistNameFromNav;
   useDocumentTitle(formatReleaseListDocumentTitle(artistDisplayName, isAppearsOn));
@@ -986,14 +942,6 @@ function ArtistReleaseListPage(rawProps: { mode?: string }) {
       size: nextSize ? String(nextSize) : null,
       page: page ? String(page) : null,
     });
-  };
-
-  const handleSortOptionClick = (option: (typeof sortOptions)[number]) => {
-    updateFilters({
-      sort: option.value,
-      dir: nextSortDirection(sortKey, sortDirection, option),
-    });
-    setSortMenuOpen(false);
   };
 
   if (error || !artist) {
@@ -1030,10 +978,7 @@ function ArtistReleaseListPage(rawProps: { mode?: string }) {
           noun={noun}
           sortKey={sortKey}
           sortDirection={sortDirection}
-          sortMenuOpen={sortMenuOpen}
-          onToggleSortMenu={() => setSortMenuOpen((open) => !open)}
-          onCloseSortMenu={() => setSortMenuOpen(false)}
-          onSelectSortOption={handleSortOptionClick}
+          onSortChange={(sort, dir) => updateFilters({ sort, dir })}
           searchTerm={searchTerm}
           searchLabel={searchLabel}
           archiveTab={listData.archiveTab}
@@ -1049,7 +994,6 @@ function ArtistReleaseListPage(rawProps: { mode?: string }) {
           hasArchive={listData.hasArchive}
           libraryCount={library.libraryReleaseGroups.length}
           showOtherReleases={listData.showOtherReleases}
-          activeTabRef={activeTabRef}
           onUpdateFilters={updateFilters}
         />
       </div>

@@ -1,0 +1,313 @@
+/* Phone layouts for the pages inside the shell. */
+@media (max-width: 767px) {
+  /* The header already goes back. */
+  .app-shell .explore-heading .section-show-all {
+    display: none;
+  }
+
+  /* Browse pages: one row holds sorting, filters and actions. */
+  .app-shell
+    .native-library-header:is(.native-library-browse, .playlist-page > *):has(
+      > .native-library-toolbar
+    ) {
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .app-shell .native-library-header:has(> .native-library-toolbar) > * {
+    grid-column: 1 / -1;
+  }
+
+  .app-shell .native-library-header > .native-library-title-row {
+    min-height: 0;
+    align-items: center;
+  }
+
+  .app-shell
+    .native-library-header:has(> .native-library-toolbar)
+    > :is(.native-library-toolbar, .native-library-title-row) {
+    margin: 0;
+    grid-row: 1;
+  }
+
+  .app-shell .native-library-header:has(> .native-library-toolbar) > .native-library-title-row {
+    grid-column: 2;
+  }
+
+  .app-shell .native-library-header > .native-library-toolbar {
+    grid-column: 1;
+  }
+
+  .app-shell .native-library-header .native-library-icon-button.is-active {
+    border-color: transparent;
+    background: var(--aurral-surface-selected);
+  }
+
+  .app-shell .native-library-title-row .native-library-item-menu__trigger svg + svg {
+    display: none;
+  }
+
+  .app-shell .native-library-toolbar-divider {
+    display: none;
+  }
+
+  .app-shell .native-library-header > .native-library-toolbar {
+    flex-wrap: nowrap;
+  }
+
+  .app-shell .native-library-toolbar > .native-library-item-menu:first-child {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  .app-shell .native-library-order {
+    max-width: 100%;
+    white-space: nowrap;
+  }
+
+  .app-shell .global-search__placeholder {
+    white-space: nowrap;
+  }
+
+  /* One button switches between the two views. */
+  .app-shell .native-library-view-toggle > .is-active {
+    display: none;
+  }
+
+  .app-shell .native-library-browse:has(> .native-library-toolbar) .native-library-page-play {
+    width: 2.5rem;
+    min-width: 0;
+    height: 2.5rem;
+    min-height: 0;
+    justify-content: center;
+    padding: 0;
+    order: 1;
+  }
+
+  .app-shell
+    .native-library-browse:not(:has(> .native-library-toolbar))
+    .native-library-header-actions {
+    flex: 1;
+    justify-content: space-between;
+  }
+
+  .app-shell
+    .native-library-browse:has(> .native-library-toolbar)
+    .native-library-page-play
+    > span {
+    display: none;
+  }
+
+  .app-shell .native-library-genre-row--heading,
+  .app-shell .native-library-genre-row > span:not(:last-child) {
+    display: none;
+  }
+
+  .app-shell .native-library-genre-row {
+    min-height: 3.25rem;
+    padding-inline: 0;
+    font-size: var(--aurral-font-sm);
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .app-shell .native-library-genre-row strong {
+    font-size: var(--aurral-font-md);
+  }
+
+  /* Playlists and Flows lead with their cover, like albums. */
+  .app-shell .playlist-page .collection-header {
+    gap: 1.25rem;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-shell .playlist-page .collection-header .native-library-detail__cover {
+    width: min(64vw, 17rem);
+    box-shadow: var(--aurral-shadow-artwork);
+    justify-self: center;
+  }
+
+  .app-shell .playlist-page .collection-header__title {
+    font-size: var(--aurral-font-3xl);
+  }
+
+  .app-shell .native-library-detail {
+    gap: 1.75rem;
+  }
+
+  .app-shell
+    :is(.native-library-detail__actions, .artist-actions, .native-library-home, .search-hero__top)
+    .native-library-page-play {
+    min-height: 2.75rem;
+    padding-inline: 1.125rem 1.375rem;
+    font-size: var(--aurral-font-md);
+  }
+
+  .app-shell .collection-header__play-count {
+    display: none;
+  }
+
+  .app-shell .native-library-detail__actions {
+    --native-library-detail-action-size: 2.75rem;
+  }
+
+  /* Views inside a page read the same as the views under a large title. */
+  :root
+    :is(
+      .activity-tabs a,
+      .search-page__filter,
+      .artist-tabs:not(.artist-tabs--heading) .artist-tab
+    ) {
+    border-bottom: 0;
+    font-size: var(--aurral-font-md);
+    font-weight: 600;
+  }
+
+  .app-shell .artist-details-page > .artist-page-header:first-child {
+    padding-top: calc(var(--page-top) + 0.25rem);
+    margin-bottom: 1rem;
+  }
+
+  .app-shell .artist-page-header .artist-title-link {
+    font-family: var(--font-display);
+    font-size: var(--aurral-font-title);
+    font-weight: var(--aurral-weight-title);
+    letter-spacing: var(--aurral-tracking-display);
+  }
+
+  /* The back button does this. */
+  .app-shell .artist-page-header .artist-title-link svg {
+    display: none;
+  }
+
+  .app-shell .friend-page__banner {
+    top: calc(-1 * var(--page-top));
+    height: calc(100% + var(--page-top));
+  }
+
+  .app-shell .native-library-toolbar :is(.btn, .native-library-icon-button) {
+    border-radius: var(--aurral-radius-round);
+  }
+
+  .app-shell .app-main--artist-details :is(.search-empty-panel, .native-library-state):first-child {
+    margin-top: var(--page-top);
+  }
+
+  .app-shell .artist-details-page .artist-albums-grid {
+    margin-inline: 0;
+    padding-inline: calc(var(--artist-gutter) - 0.25rem);
+  }
+
+  .app-shell .bridge-page__header {
+    align-items: stretch;
+    flex-direction: column;
+    margin-bottom: 0.75rem;
+  }
+
+  .app-shell .activity-tabs {
+    margin-inline: calc(-1 * var(--page-gutter));
+    padding-inline: var(--page-gutter);
+    font-size: var(--aurral-font-md);
+  }
+
+  /* The views stay put whether or not one has a button beside the title. */
+  .app-shell .activity-page .feed-page__title-row {
+    min-height: 2.75rem;
+    align-items: center;
+  }
+
+  .app-shell .activity-row {
+    gap: 0.5rem;
+  }
+
+  .app-shell .plugin-page {
+    padding: 0 0 2rem;
+  }
+
+  .app-shell .releases-header {
+    margin-bottom: 0.75rem;
+  }
+
+  .app-shell .trending-page__header {
+    margin-bottom: 1.25rem;
+  }
+
+  .app-shell .releases-filter {
+    gap: 0.5rem;
+  }
+
+  .app-shell .releases-filter button,
+  .app-shell button.trending-page__region {
+    min-height: 2.25rem;
+    margin: 0;
+    padding-inline: 0.875rem;
+    border-radius: var(--aurral-radius-round);
+    background: var(--aurral-surface-field);
+    color: var(--aurral-text);
+    font-size: var(--aurral-font-sm);
+    font-weight: 600;
+  }
+
+  .app-shell .releases-filter button[aria-pressed="true"] {
+    background: var(--aurral-text);
+    color: var(--aurral-surface);
+  }
+
+  .app-shell .explore-tiles {
+    gap: 0.625rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .app-shell .explore-tile {
+    min-height: 4rem;
+    padding-inline-start: 0.75rem;
+    font-size: var(--aurral-font-base);
+  }
+
+  .app-shell .explore-tile img {
+    width: 3rem;
+    height: 3rem;
+  }
+
+  .app-shell .explore-tiles--years .explore-tile img {
+    width: 100%;
+    height: 100%;
+  }
+
+  .app-shell .explore-shortcuts {
+    gap: 0.625rem;
+  }
+
+  .app-shell .explore-shortcut {
+    padding-inline-start: 0.75rem;
+    font-size: var(--aurral-font-base);
+  }
+
+  .app-shell .explore-search {
+    border-radius: var(--aurral-radius-round);
+  }
+}
+
+@media (max-width: 767px) and (pointer: coarse) {
+  :root .pill-toggle {
+    --h: 1.9375rem;
+    --thumb-offset: 0.125rem;
+    --thumb-size: 1.6875rem;
+    --w: 3.1875rem;
+  }
+}
+
+/* The smallest phones. */
+@media (max-width: 359px) {
+  .app-shell .app-section-header__title {
+    font-size: var(--aurral-font-2xl);
+  }
+
+  .app-shell .native-library-header .native-library-toolbar .native-library-icon-button {
+    min-width: 2.25rem;
+  }
+
+  .app-shell .library-page__toolbar .global-search__placeholder {
+    display: none;
+  }
+}

@@ -53,9 +53,63 @@
   }
 }
 
+.jump-back-in > .artist-section-title--discover {
+  margin-bottom: 0.75rem;
+}
+
+.jump-back-in__tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.jump-back-in .music-card {
+  --art-size: 3.5rem;
+  min-height: var(--art-size);
+  padding: 0;
+  background: var(--aurral-surface-raised);
+  overflow: hidden;
+}
+
+.jump-back-in .music-card .music-card__cover {
+  border-radius: 0;
+}
+
+.jump-back-in .music-card__body {
+  margin-inline: 0.625rem;
+}
+
+.jump-back-in .music-card__heading .library-check {
+  display: none;
+}
+
+.jump-back-in .music-card .music-card__name {
+  display: -webkit-box;
+  font-size: var(--aurral-font-sm);
+  line-height: 1.25;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 @media (max-width: 767px) {
   .discover-home {
-    gap: 1.5rem;
+    gap: 1.75rem;
+  }
+
+  .discover-home__genres {
+    overflow-x: auto;
+    margin-inline: calc(-1 * var(--page-gutter));
+    padding-inline: var(--page-gutter);
+    scrollbar-width: none;
+  }
+
+  .discover-home__genres a:not([data-fits]) {
+    visibility: visible;
+  }
+
+  .catalog-grid.discover-home__artists {
+    --card-min: 5.5rem;
   }
 }
 
@@ -136,9 +190,23 @@
   }
 }
 
-@media (max-width: 600px) {
+/* Three songs to a page, with the edge of the next page in view. */
+@media (max-width: 767px) {
   .explore-songs {
-    grid-template-columns: 1fr;
-    gap: 0.4375rem;
+    grid-template-columns: none;
+    grid-template-rows: repeat(3, auto);
+    grid-auto-columns: min(86%, 22rem);
+    grid-auto-flow: column;
+    gap: 0.5rem;
+    overflow-x: auto;
+    margin-inline: calc(-1 * var(--page-gutter));
+    padding-inline: var(--page-gutter);
+    scroll-padding-inline: var(--page-gutter);
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+
+  .explore-songs button {
+    scroll-snap-align: start;
   }
 }

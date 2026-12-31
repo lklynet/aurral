@@ -10,6 +10,7 @@ import {
 import { AlertCircle, ChevronLeft, ChevronRight, X } from "../../components/icons";
 import { DotLoader } from "../../components/DotLoader";
 import TooltipButton from "../../components/TooltipButton";
+import { useEdgeSwipeBack } from "../../hooks/useEdgeSwipeBack.ts";
 import { useModalDialog } from "../../hooks/useModalDialog.ts";
 import { SettingsLink, useSettingsRoute } from "../../navigation/settingsRoute";
 import { normalizeSettingsPath } from "./settingsSections";
@@ -28,10 +29,13 @@ export function SettingsShell({
   onClose,
   closeDisabled = false,
   nav,
+  swipeBack,
   children,
 }: {
   label: string;
   view: "nav" | "pane";
+  /** Lets phones swipe a section away. `toNav` shows the list beneath it. */
+  swipeBack?: { pageKey: string; onBack: () => void; toNav: boolean };
   onClose: () => void;
   closeDisabled?: boolean;
   nav: ReactNode;
@@ -41,6 +45,13 @@ export function SettingsShell({
     open: true,
     onClose,
     closeDisabled,
+  });
+  const paneRef = useRef<HTMLDivElement>(null);
+  useEdgeSwipeBack(paneRef, {
+    enabled: view === "pane" && !!swipeBack,
+    onBack: () => swipeBack?.onBack(),
+    pageKey: swipeBack?.pageKey ?? view,
+    previousKey: () => undefined,
   });
   return (
     <ModalBackdrop className="settings-dialog-backdrop" onClick={handleBackdropClick}>
@@ -67,7 +78,13 @@ export function SettingsShell({
           </div>
           {nav}
         </div>
-        <div className="settings-dialog__pane">{children}</div>
+        <div
+          ref={paneRef}
+          className="settings-dialog__pane"
+          data-over-nav={swipeBack?.toNav || undefined}
+        >
+          {children}
+        </div>
       </div>
     </ModalBackdrop>
   );

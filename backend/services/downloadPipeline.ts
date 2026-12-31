@@ -47,6 +47,7 @@ import {
 import { blockPipelineJobForReview, SEARCH_RESET } from "./pipelineHelpers.ts";
 import { isPipelinePayloadActive } from "./downloadJobs/downloadCancellation.ts";
 import { deferForInactiveOwner } from "./downloadJobs/playlistOwnerStatus.ts";
+import { enqueueSlskdWait, mustWaitForSlskd } from "./downloadJobs/slskdSearchSlots.ts";
 import { discardHeldFile } from "./downloadJobs/reviewFiles.ts";
 import { processShareDownload } from "./shareLinks/download.ts";
 import { processPluginPipelinePayload } from "./plugins/pluginDownloadSource.ts";
@@ -89,6 +90,7 @@ export type PipelinePayload = PipelineStep &
     delaySeconds?: number;
     workerExits?: number;
     parked?: boolean;
+    waitsForSlskd?: boolean;
   };
 
 const removeLegacyDownload = (payload: PipelinePayload) =>
@@ -675,6 +677,8 @@ async function assignInitialPipelineSource(
     if (job) await failJob(job, getNoSourceMessage(job));
     return null;
   }
+  // Handing it back lets `continuePipeline` queue it behind the searches slskd already has.
+  if (mustWaitForSlskd(nextPayload)) return nextPayload;
   return processSourcePayload({ ...nextPayload, workerExits: payload.workerExits });
 }
 
@@ -821,6 +825,15 @@ export async function continuePipeline(payload: PipelinePayload | null | undefin
   if (parking) {
     downloadPipelineQueue.enqueue({ ...step, parked: true }, { runAt: parking.runAt });
     armPollSweep(parking.source, parking.sweepSeconds);
+    return;
+  }
+  if (mustWaitForSlskd(payload)) {
+    if (payload.albumGrab !== true)
+      recordTrackJobWaiting(
+        downloadTracker.getJob(payload.jobId),
+        "slskd is busy with other searches. Aurral continues by itself.",
+      );
+    enqueueSlskdWait(step);
     return;
   }
   downloadPipelineQueue.enqueue(step, { delayMs: Number(delaySeconds || 0) * 1000 });

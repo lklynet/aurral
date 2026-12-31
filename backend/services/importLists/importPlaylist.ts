@@ -77,6 +77,7 @@ export type ImportList = {
   rotating?: boolean;
   isConnected?: (userId: number, externalId: string) => boolean;
   connectionKey?: (externalId: string) => string;
+  version?: (userId: number | undefined, externalId: string) => Promise<string | null>;
   fetch: (reference: ImportReference) => Promise<ImportedPlaylist>;
 };
 
@@ -98,6 +99,7 @@ const youtubePlaylistId = (reference: string) =>
 const nativeImportLists = {
   "spotify-playlist": {
     isConnected: (userId) => Boolean(spotifyConnectionStore.getConnection(userId)),
+    version: (userId, externalId) => spotifyClient.getPlaylistVersion(userId, externalId),
     fetch: async ({ userId, externalId, forceRefresh = false }) => {
       const items = await spotifyClient.listPlaylistTracks(userId, externalId, { forceRefresh });
       const artworkUrl = await spotifyClient
