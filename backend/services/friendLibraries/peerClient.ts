@@ -8,6 +8,7 @@ import { authorized, hubLinksEnabled, hubRequest, markLinkBroken, refusalOf } fr
 import { logger } from "../logger.ts";
 import { trackAudioTransfer } from "../playbackActivity.ts";
 import { streamSubsonicAudio } from "../subsonicTranscodeService.ts";
+import { assertPublicShareUrl } from "../shareLinks/remote.ts";
 import {
   getConnectedFriendLibrary,
   parseFriendMediaPath,
@@ -250,6 +251,7 @@ export async function fetchPeer(
       ? AbortSignal.any([options.signal, timeoutSignal])
       : timeoutSignal;
     try {
+      await assertPublicShareUrl(access.tunnelUrl);
       return await fetch(`${access.tunnelUrl}${peerPath}`, {
         method,
         headers: { ...headers, Authorization: `Bearer ${access.token}` },

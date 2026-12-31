@@ -3,6 +3,8 @@ import { signedInAs } from "../helpers/honoApp.ts";
 import assert from "node:assert/strict";
 import { test, beforeEach, afterEach, afterAll, vi } from "vite-plus/test";
 import crypto from "node:crypto";
+import dns from "node:dns/promises";
+import { getRequestListener } from "@hono/node-server";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -40,13 +42,16 @@ type LookupEntry = { method?: string; url?: string; body: { secret: string; url:
 const lookupRequests: LookupEntry[] = [];
 const lookupWaiters = new Set<(entry: LookupEntry) => void>();
 let lookupStatus = 204;
+let answerLookup: (() => Promise<void>) | null = null;
+const refusedOrigins = new Set<string>();
 let resolvedManifest: unknown = null;
 const lookup = await createMockHttpServer((request, response) => {
   let body = "";
   request.on("data", (chunk) => {
     body += chunk;
   });
-  request.on("end", () => {
+  request.on("end", async () => {
+    await answerLookup?.();
     const entry = {
       method: request.method,
       url: request.url,
@@ -59,7 +64,7 @@ const lookup = await createMockHttpServer((request, response) => {
       response.end(JSON.stringify({ manifest: resolvedManifest, files: null }));
       return;
     }
-    response.statusCode = lookupStatus;
+    response.statusCode = refusedOrigins.has(entry.body?.url) ? 422 : lookupStatus;
     response.end();
   });
 });
@@ -114,6 +119,7 @@ const PAYLOAD = "AQIDdGVzdA";
 
 const owner = userOps.createUser("sharer", "hash", "user", { shareFiles: true });
 assert.ok(owner != null);
+const admin = requireFixture(userOps.createUser("share-admin", "hash", "admin"));
 const stranger = userOps.createUser("stranger", "hash");
 
 async function seedFile(relativePath: string, size: number) {
@@ -586,7 +592,7 @@ test("a slow Cloudflare address keeps starting instead of looking broken", async
           await vi.advanceTimersByTimeAsync(5000);
           assert.ok(lookupRequests.length > seen);
         },
-        { timeout: 5000 },
+        { timeout: 5000, interval: 1 },
       );
     }
   };
@@ -597,6 +603,131 @@ test("a slow Cloudflare address keeps starting instead of looking broken", async
   lookupStatus = 204;
   await retriesUntil(1);
   await vi.waitFor(async () => assert.equal((await callApi("GET", "")).body.tunnel, "online"));
+});
+
+async function mainServer(t: import("vite-plus/test").TestContext) {
+  const { app } = await import("../../backend/app.ts");
+  const server = await createMockHttpServer(
+    getRequestListener(app.fetch, { overrideGlobalObjects: false }),
+  );
+  t.onTestFinished(async () => {
+    await callApi("PUT", "/origin", { user: admin, body: { origin: null } });
+    await server.close();
+  });
+  return server.url;
+}
+const DOMAIN = "https://music.example.com";
+const setOrigin = (origin: string | null, user = admin) =>
+  callApi("PUT", "/origin", { user, body: { origin } });
+
+test("sharing from the server's own domain serves shares on the main server and opens no tunnel", async (t) => {
+  const main = await mainServer(t);
+  const wellKnown = `${main}/share/.well-known/aurral`;
+  const servesShares = async () =>
+    (await fetch(wellKnown)).headers.get("content-type")?.includes("json") === true;
+  assert.equal(await servesShares(), false);
+  assert.equal((await setOrigin(DOMAIN, owner)).status, 403);
+  assert.equal((await setOrigin("https://192.168.1.4")).status, 400);
+
+  lookupStatus = 422;
+  const refused = await setOrigin(DOMAIN);
+  assert.equal(refused.status, 422);
+  assert.match(refused.body.message, /let.*\/share/);
+  assert.equal((await callApi("GET", "/origin", { user: admin })).body.origin, null);
+  assert.equal(await servesShares(), false);
+
+  lookupStatus = 204;
+  let servedWhileVerifying = false;
+  answerLookup = async () => {
+    servedWhileVerifying = await servesShares();
+  };
+  assert.deepEqual((await setOrigin(DOMAIN)).body, { origin: DOMAIN, failing: false });
+  answerLookup = null;
+  assert.ok(servedWhileVerifying, "aurral.org can reach the server before the switch is on");
+
+  lookupRequests.length = 0;
+  const link = await createLink({ kind: "album", albumMbid: FIRST_ALBUM_MBID });
+  const registered = await nextLookup(
+    (entry) => entry.method === "PUT" && entry.url?.startsWith("/api/instances/") === true,
+  );
+  assert.equal(registered.body?.url, DOMAIN);
+  assert.equal((await launches()).length, 0);
+  const share = await fetch(`${main}/share/${tokenOf(link)}`);
+  assert.equal(share.status, 200);
+  assert.equal(share.headers.get("access-control-allow-origin"), "*");
+  assert.equal(share.headers.get("cross-origin-resource-policy"), "cross-origin");
+  assert.equal((await fetch(`${main}/share/unknown`)).status, 404);
+  const importPage = await fetch(`${main}/share/import?url=x`);
+  assert.equal(importPage.headers.get("access-control-allow-origin"), null);
+
+  assert.equal((await setOrigin(null)).status, 200);
+  assert.equal(await servesShares(), false);
+  await vi.waitFor(async () => assert.equal((await launches()).length, 1), { timeout: 5000 });
+});
+
+test("Lounge code guesses on the main server count per real client, not per forwarded header", async (t) => {
+  const main = await mainServer(t);
+  assert.equal((await setOrigin(DOMAIN)).status, 200);
+  const { loungeService } = await import("../../backend/services/loungeService.ts");
+  const join = vi.spyOn(loungeService, "joinAsGuest");
+  t.onTestFinished(() => join.mockRestore());
+  await fetch(`${main}/share/lounge/${"x".repeat(22)}/join`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "cf-connecting-ip": "203.0.113.9",
+      "x-forwarded-for": "203.0.113.10, 198.51.100.7",
+    },
+    body: JSON.stringify({ code: "1234" }),
+  });
+  assert.equal(join.mock.calls[0]?.[1].clientIp, "198.51.100.7");
+});
+
+test("sharing falls back to a tunnel while the domain is unreachable and returns to it", async (t) => {
+  await mainServer(t);
+  assert.equal((await setOrigin(DOMAIN)).status, 200);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  refusedOrigins.add(DOMAIN);
+  t.onTestFinished(() => refusedOrigins.clear());
+  await createLink({ kind: "album", albumMbid: SECOND_ALBUM_MBID });
+  const advanceUntil = (check: () => Promise<void>) =>
+    vi.waitFor(
+      async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+        await check();
+      },
+      { timeout: 20_000, interval: 5 },
+    );
+  const status = async () => (await callApi("GET", "/origin", { user: admin })).body;
+  await advanceUntil(async () => {
+    assert.deepEqual(await status(), { origin: DOMAIN, failing: true });
+    assert.equal((await launches()).length, 1);
+    assert.equal((await callApi("GET", "")).body.tunnel, "online");
+  });
+  refusedOrigins.clear();
+  lookupRequests.length = 0;
+  await advanceUntil(async () => {
+    assert.deepEqual(await status(), { origin: DOMAIN, failing: false });
+    assert.equal(lookupRequests.at(-1)?.body?.url, DOMAIN);
+    assert.equal((await callApi("GET", "")).body.tunnel, "online");
+  });
+});
+
+test("a share on someone's own domain is fetched only from a public address", async () => {
+  const lookupHost = vi.spyOn(dns, "lookup");
+  const answer = (address: string) =>
+    lookupHost.mockResolvedValue([{ address, family: 4 }] as never);
+  try {
+    answer("192.168.1.4");
+    await assert.rejects(remote.assertPublicShareUrl(`${DOMAIN}/share/x`), /private address/);
+    answer("8.8.8.8");
+    await remote.assertPublicShareUrl(`${DOMAIN}/share/x`);
+    lookupHost.mockClear();
+    await remote.assertPublicShareUrl("https://quiet-river.trycloudflare.com/share/x");
+    assert.equal(lookupHost.mock.calls.length, 0);
+  } finally {
+    lookupHost.mockRestore();
+  }
 });
 
 test("a crashed tunnel restarts and registers its new address", async () => {

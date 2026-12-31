@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import dns from "node:dns/promises";
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, it, vi } from "vite-plus/test";
@@ -532,6 +533,46 @@ describe("friend libraries", () => {
       availableOnly: "library",
     });
     assert.equal(albumsAfterUnlink.total, 2);
+  });
+
+  it("never contacts a friend whose domain points inside this network", async () => {
+    const { db } = await import("../../backend/config/db-sqlite.ts");
+    const { SHARE_ORIGIN } = await import("../../backend/services/shareLinks/store.ts");
+    const { userOps } = await import("../../backend/db/helpers/index.ts");
+    const { fetchPeer } = await import("../../backend/services/friendLibraries/peerClient.ts");
+    const admin = userOps.createUser("admin-private-friend", "password123", "admin");
+    assert.ok(admin);
+    db.prepare(
+      "INSERT INTO hub_links (user_id, origin, token, handle, account_id, linked_at, broken) VALUES (?, ?, ?, ?, ?, ?, 0)",
+    ).run(admin.id, SHARE_ORIGIN, "p".repeat(43), "lee-p", "acct-lee-p", Date.now());
+    const contacted: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL) => {
+      const url = String(input);
+      if (!url.endsWith("/v1/friend-libraries/grant-private/token")) {
+        contacted.push(url);
+        return Response.json({});
+      }
+      return Response.json({
+        grantId: "grant-private",
+        instanceId: "inst-private",
+        handle: "private",
+        tunnelUrl: "https://music.example.com",
+        token: "peer-token",
+        expiresAt: Date.now() + 600_000,
+      });
+    });
+    const lookup = vi.spyOn(dns, "lookup");
+    try {
+      lookup.mockResolvedValue([{ address: "192.168.1.4", family: 4 }] as never);
+      assert.equal(await fetchPeer("grant-private", "/share/library/manifest"), null);
+      assert.deepEqual(contacted, []);
+      lookup.mockResolvedValue([{ address: "8.8.8.8", family: 4 }] as never);
+      assert.equal((await fetchPeer("grant-private", "/share/library/manifest"))?.status, 200);
+      assert.deepEqual(contacted, ["https://music.example.com/share/library/manifest"]);
+    } finally {
+      lookup.mockRestore();
+      db.prepare("DELETE FROM hub_links WHERE user_id = ?").run(admin.id);
+    }
   });
 
   it("persists scoped friend genre stats, queries friend home rails, and deduplicates peer token fetches", async () => {

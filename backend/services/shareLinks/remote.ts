@@ -3,6 +3,8 @@ import {
   parseShareManifest,
   parseShareTrack,
 } from "../../../lib/shareManifest.ts";
+import { resolvePublicUrl } from "../../../lib/publicUrl.ts";
+import { isShareOrigin, isTunnelOrigin } from "../../../lib/shareOrigin.ts";
 import { SHARE_ORIGIN } from "./store.ts";
 
 export function normalizeShareUrl(value: unknown) {
@@ -19,16 +21,19 @@ export function normalizeShareUrl(value: unknown) {
   return `${SHARE_ORIGIN}${url.pathname}`;
 }
 
-const REMOTE_SHARE_BASE_RE =
-  /^https:\/\/[a-z0-9-]+\.(?:trycloudflare\.com|aurral\.dev)\/share\/[A-Za-z0-9_-]{22}$/;
+const SHARE_PATH = /\/share\/[A-Za-z0-9_-]{22}$/;
+
+const isRemoteShareBase = (value: string) =>
+  SHARE_PATH.test(value) && isShareOrigin(value.replace(SHARE_PATH, ""));
+
+// Anyone can point their own domain at an address inside this server's network.
+export async function assertPublicShareUrl(url: string) {
+  if (!isTunnelOrigin(new URL(url).origin)) await resolvePublicUrl(url);
+}
 
 function parseRemoteShareFiles(files: unknown) {
   if (!files || typeof files !== "object") return null;
-  if (
-    !("base" in files) ||
-    typeof files.base !== "string" ||
-    !REMOTE_SHARE_BASE_RE.test(files.base)
-  )
+  if (!("base" in files) || typeof files.base !== "string" || !isRemoteShareBase(files.base))
     return null;
   if (!("allowDownload" in files) || files.allowDownload !== true) return null;
   if (!("tracks" in files) || !Array.isArray(files.tracks)) return null;

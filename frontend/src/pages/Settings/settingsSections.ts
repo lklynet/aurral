@@ -232,6 +232,8 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
   connect: {
     Connect:
       "set up aurral connect connection remote access away from home tunnel aurral.dev address subdomain music.aurral.org subsonic apps household billing subscribe trial online turn off",
+    "Your own domain":
+      "share from your own domain reverse proxy public URL lounge guest links tunnel cloudflared",
     "Server details": {
       keywords: "server name address slug Sign in with Aurral Connect aurral.org",
       when: (context) => context.connectEnabled,

@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import readline from "node:readline";
 import { activeConnectOrigin } from "../connect/connectClient.ts";
 import { logger } from "../logger.ts";
+import { getOwnShareOrigin } from "./ownOrigin.ts";
 import { getShareInstance, SHARE_ORIGIN } from "./store.ts";
 
 declare function clearTimeout(timeout: NodeJS.Timeout | string | number | null | undefined): void;
@@ -14,6 +15,9 @@ const REGISTER_TIMEOUT_MS = 15000;
 const VERIFY_GRACE_MS = 2 * 60 * 1000;
 // Cloudflare can take over 20 minutes to publish a new quick tunnel's DNS record.
 const QUICK_TUNNEL_VERIFY_GRACE_MS = 30 * 60 * 1000;
+
+// How often to check whether the server's own address works again after falling back.
+const OWN_ORIGIN_RETRY_MS = 15 * 60 * 1000;
 
 type TunnelState = "off" | "starting" | "online" | "unreachable" | "unavailable";
 
@@ -33,6 +37,8 @@ let state: TunnelState = "off";
 let restartTimer: NodeJS.Timeout | null = null;
 let restartAttempt = 0;
 let desiredPort: number | null = null;
+let ownOriginFailed = false;
+let ownOriginTimer: NodeJS.Timeout | null = null;
 let tunnelTransition = Promise.resolve();
 const stateListeners = new Set<(next: TunnelState) => void>();
 
@@ -52,7 +58,7 @@ export function onShareTunnelStateChange(listener: (next: TunnelState) => void) 
 const delayFor = (delays: readonly [number, ...number[]], attempt: number) =>
   delays[Math.min(attempt, delays.length - 1)] ?? delays[0];
 
-async function callLookup(method: "PUT" | "DELETE", body: { url?: string }) {
+export async function callLookup(method: "PUT" | "DELETE", body: { url?: string }) {
   const { id, secret } = getShareInstance();
   const response = await fetch(`${SHARE_ORIGIN}/api/instances/${id}`, {
     method,
@@ -70,6 +76,66 @@ async function callLookup(method: "PUT" | "DELETE", body: { url?: string }) {
   }
 }
 
+const isRefused = (status: number | undefined) => status === 400 || status === 422;
+
+export const isOwnShareOriginFailing = () => ownOriginFailed;
+
+export function resetOwnShareOrigin() {
+  ownOriginFailed = false;
+  clearTimeout(ownOriginTimer);
+  ownOriginTimer = null;
+}
+
+const usableOwnOrigin = () => (ownOriginFailed ? null : getOwnShareOrigin());
+const fixedOrigin = () => usableOwnOrigin() ?? activeConnectOrigin();
+
+function fallBackFromOwnOrigin(origin: string) {
+  ownOriginFailed = true;
+  logger.warn("share", `aurral.org cannot reach shares at ${origin}, so a tunnel is used instead`);
+  scheduleOwnOriginRetry(origin);
+  void reconcileShareTunnel();
+}
+
+function scheduleOwnOriginRetry(origin: string) {
+  clearTimeout(ownOriginTimer);
+  ownOriginTimer = setTimeout(async () => {
+    const stillWanted = () => ownOriginFailed && getOwnShareOrigin() === origin;
+    if (!stillWanted()) return;
+    const works =
+      desiredPort === null ||
+      (await callLookup("PUT", { url: origin }).then(
+        () => true,
+        () => false,
+      ));
+    if (!stillWanted()) return;
+    if (!works) return scheduleOwnOriginRetry(origin);
+    resetOwnShareOrigin();
+    void reconcileShareTunnel();
+  }, OWN_ORIGIN_RETRY_MS);
+  ownOriginTimer.unref();
+}
+
+// Returns false once this address should no longer be tried.
+function handleRegisterFailure(
+  url: string,
+  failure: ShareLookupError | undefined,
+  inGrace: boolean,
+) {
+  if (!inGrace && isRefused(failure?.status) && url === getOwnShareOrigin()) {
+    fallBackFromOwnOrigin(url);
+    return false;
+  }
+  if (inGrace && failure?.status === 422) {
+    setState("starting");
+    return true;
+  }
+  setState("unreachable");
+  logger.warn("share", "Could not register the share tunnel with aurral.org:", {
+    message: failure?.message,
+  });
+  return true;
+}
+
 async function register(current: ShareTunnel, url: string) {
   const foundAt = Date.now();
   const graceMs = current.child ? QUICK_TUNNEL_VERIFY_GRACE_MS : VERIFY_GRACE_MS;
@@ -83,14 +149,8 @@ async function register(current: ShareTunnel, url: string) {
       return;
     } catch (error) {
       if (tunnel !== current) return;
-      const failure = asAppError(error);
-      const stillPropagating = failure?.status === 422 && Date.now() - foundAt < graceMs;
-      setState(stillPropagating ? "starting" : "unreachable");
-      if (!stillPropagating) {
-        logger.warn("share", "Could not register the share tunnel with aurral.org:", {
-          message: failure?.message,
-        });
-      }
+      const inGrace = Date.now() - foundAt < graceMs;
+      if (!handleRegisterFailure(url, asAppError(error), inGrace)) return;
       await new Promise((resolve) => {
         current.retryTimer = setTimeout(resolve, delayFor(REGISTER_DELAYS_MS, attempt));
         current.retryTimer.unref();
@@ -166,12 +226,12 @@ async function tearDownActiveTunnel() {
 
 function launchForPort(port: number) {
   restartAttempt = 0;
-  const connectOrigin = activeConnectOrigin();
-  if (connectOrigin) {
-    const current: ShareTunnel = { child: null, port, url: connectOrigin, retryTimer: null };
+  const origin = fixedOrigin();
+  if (origin) {
+    const current: ShareTunnel = { child: null, port, url: origin, retryTimer: null };
     tunnel = current;
     setState("starting");
-    void register(current, connectOrigin);
+    void register(current, origin);
     return;
   }
   launch(port);
@@ -187,14 +247,14 @@ export function reconcileShareTunnel() {
     const targetPort = desiredPort;
     if (targetPort === null) return;
     const current = tunnel;
-    const connectOrigin = activeConnectOrigin();
+    const origin = fixedOrigin();
     if (current) {
-      const usingConnect = current.child === null;
-      if (current.port === targetPort && usingConnect && connectOrigin === current.url) return;
-      if (current.port === targetPort && !usingConnect && !connectOrigin) return;
+      const usingFixedOrigin = current.child === null;
+      if (current.port === targetPort && usingFixedOrigin && origin === current.url) return;
+      if (current.port === targetPort && !usingFixedOrigin && !origin) return;
       await tearDownActiveTunnel();
     } else if (restartTimer) {
-      if (!connectOrigin) return;
+      if (!origin) return;
       clearTimeout(restartTimer);
       restartTimer = null;
     }
@@ -225,8 +285,10 @@ export function hasCloudflared() {
 }
 
 export async function canOpenShareTunnel() {
-  return activeConnectOrigin() !== null || (await hasCloudflared());
+  return fixedOrigin() !== null || (await hasCloudflared());
 }
+
+export const isSharing = () => desiredPort !== null;
 
 export function getShareTunnelState() {
   return state;

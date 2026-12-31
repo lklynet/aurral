@@ -20,7 +20,7 @@ import {
 import { finalizePipelineJobSuccess } from "../pipelineHelpers.ts";
 import type { PipelinePayload } from "../downloadPipeline.ts";
 import { getShareDownload } from "./downloadStore.ts";
-import { loadRemoteShare } from "./remote.ts";
+import { assertPublicShareUrl, loadRemoteShare } from "./remote.ts";
 import { UnsupportedTagFormatError } from "../audioTags.ts";
 
 export const REMOTE_AUDIO_FORMATS = new Set([
@@ -148,6 +148,7 @@ export async function processShareDownload(payload: PipelinePayload) {
   if (!job || !share || !isPipelinePayloadActive(payload)) return null;
   const { base, file, format } = await resolveRemoteShareFile(share.share_url, share.track_path);
   downloadTracker.setDownloading(job.id);
+  await assertPublicShareUrl(base);
   const response = await fetch(`${base}/${share.track_path}/download`, {
     redirect: "manual",
     signal: AbortSignal.timeout(15 * 60 * 1000),

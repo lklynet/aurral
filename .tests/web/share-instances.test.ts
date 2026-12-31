@@ -72,14 +72,46 @@ test("an instance registers a tunnel only when the tunnel proves it is that inst
   const db = fakeD1();
   const restore = tunnelAnswering({
     [`${TUNNEL}/share/.well-known/aurral`]: () => json({ instanceId: "someone-else-id1" }),
-    ["https://evil.example.com/share/.well-known/aurral"]: () => json({ instanceId: INSTANCE_ID }),
+    ["https://other.example.com/share/.well-known/aurral"]: () =>
+      json({ instanceId: "someone-else-id1" }),
   });
   t.onTestFinished(restore);
 
-  assert.equal((await put(db, { secret: SECRET, url: "https://evil.example.com" })).status, 400);
+  for (const url of [
+    "http://music.example.com",
+    "https://music.example.com:8443",
+    "https://user@music.example.com",
+    "https://192.168.1.4",
+    "https://[::1]",
+    "https://nas",
+    "https://nas.local",
+    "https://music.example.com; script-src *",
+  ])
+    assert.equal((await put(db, { secret: SECRET, url })).status, 400, url);
+  assert.equal((await put(db, { secret: SECRET, url: "https://other.example.com" })).status, 422);
   assert.equal((await put(db, { secret: SECRET, url: `${TUNNEL}/path` })).status, 400);
   assert.equal((await put(db, { secret: SECRET, url: TUNNEL })).status, 422);
   assert.equal(storedUrl(db), null);
+});
+
+test("a listen link plays from the server's own domain", async (t: import("vite-plus/test").TestContext) => {
+  const db = fakeD1();
+  const domain = "https://music.example.com";
+  t.onTestFinished(
+    tunnelAnswering({
+      [`${domain}/share/.well-known/aurral`]: () => json({ instanceId: INSTANCE_ID }),
+      [`${domain}/share/${TOKEN}`]: () =>
+        json({ kind: "track", tracks: [{ path: "tracks/4/9", title: "Song" }] }),
+    }),
+  );
+  assert.equal((await put(db, { secret: SECRET, url: domain })).status, 204);
+  const segment = `${PAYLOAD}~${INSTANCE_ID}.${TOKEN}`;
+  const page = await sharePage({
+    env: { SHARE_DB: db },
+    params: { path: [segment] },
+    request: new Request(`https://aurral.org/s/${segment}`),
+  });
+  assert.ok((await page.text()).includes(`src="${domain}/share/${TOKEN}/tracks/4/9/stream"`));
 });
 
 test("the first secret owns the instance and other secrets cannot move or clear it", async (t: import("vite-plus/test").TestContext) => {
