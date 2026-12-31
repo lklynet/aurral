@@ -529,6 +529,104 @@ test("a paused or post-processing Usenet download keeps waiting while the client
   });
 });
 
+// SABnzbd names a slot's labels in its own language, and `translate` says how.
+function serveSabnzbdQueue(
+  slots: { nzo_id: string; status: string; labels: string[] }[],
+  encrypted: string | null,
+) {
+  dbOps.updateSettings({
+    integrations: { sabnzbd: { enabled: true, url: "http://127.0.0.1:9", apiKey: "test-key" } },
+  });
+  const deleted: unknown[] = [];
+  vi.spyOn(getDownloadClient("sabnzbd"), "api").mockImplementation(async (mode, params = {}) => {
+    if (mode === "translate") {
+      if (encrypted === null) throw new Error("SABnzbd translate failed: HTTP 500");
+      return { value: params.value === "ENCRYPTED" ? encrypted : params.value };
+    }
+    if (params.name === "delete") {
+      if (mode === "queue") deleted.push(params.value);
+      return { status: true };
+    }
+    return mode === "queue" ? { queue: { slots } } : { history: { slots: [] } };
+  });
+  return deleted;
+}
+
+test.each(["ENCRYPTED", "VERSCHLÜSSELT"])(
+  "a download SABnzbd paused as %s is removed and the next release is tried",
+  async (label) => {
+    const deleted = serveSabnzbdQueue(
+      [{ nzo_id: "SAB_locked", status: "Paused", labels: [label] }],
+      label,
+    );
+    const jobId = addJob();
+    const next = await processSourcePipelinePayload(
+      {
+        phase: "poll",
+        source: "usenet",
+        jobId,
+        pendingId: "sabnzbd:SAB_locked",
+        candidateIndex: 0,
+        candidates: [
+          usenetCandidate({ guid: "locked", title: "First" }),
+          usenetCandidate({ guid: "open", title: "First" }),
+        ],
+      },
+      usenetSource,
+      failSource,
+    );
+    assert.deepEqual([next?.phase, next?.candidateIndex], ["download", 1]);
+    assert.deepEqual(deleted, ["SAB_locked"]);
+    assert.deepEqual(downloadTracker.getJob(jobId)?.deniedRemoteSources, [
+      ["usenet", "album:locked"],
+    ]);
+  },
+);
+
+test("only a download SABnzbd paused as encrypted leaves the ones that keep waiting", async () => {
+  const waiting = [
+    { nzo_id: "SAB_paused", status: "Paused", labels: [] },
+    { nzo_id: "SAB_duplicate", status: "Paused", labels: ["DUPLIKAT"] },
+    { nzo_id: "SAB_resumed", status: "Downloading", labels: ["VERSCHLÜSSELT"] },
+  ];
+  const locked = { nzo_id: "SAB_locked", status: "Paused", labels: ["DUPLIKAT", "VERSCHLÜSSELT"] };
+  serveSabnzbdQueue([...waiting, locked], "VERSCHLÜSSELT");
+  const ids = waiting.map(({ nzo_id }) => `sabnzbd:${nzo_id}`);
+
+  for (const id of ids)
+    assert.deepEqual(await usenetSource.status({ id, directory }), { done: false }, id);
+  const named = await usenetSource.inFlight([...ids, "sabnzbd:SAB_locked"]);
+  assert.deepEqual([...named.keys()], ids);
+});
+
+test("without a translation only a download SABnzbd paused as ENCRYPTED in English stops waiting", async () => {
+  serveSabnzbdQueue(
+    [
+      { nzo_id: "SAB_duplicate", status: "Paused", labels: ["DUPLIKAT"] },
+      { nzo_id: "SAB_locked", status: "Paused", labels: ["ENCRYPTED"] },
+    ],
+    null,
+  );
+  const [duplicate, locked] = ["sabnzbd:SAB_duplicate", "sabnzbd:SAB_locked"] as const;
+
+  assert.deepEqual(await usenetSource.status({ id: duplicate, directory }), { done: false });
+  await assert.rejects(usenetSource.status({ id: locked, directory }), /needs a password/);
+  const named = await usenetSource.inFlight([duplicate, locked]);
+  assert.deepEqual([...named.keys()], [duplicate]);
+});
+
+test("a check of an active download asks SABnzbd once for its queue and for no translation", async () => {
+  serveSabnzbdQueue([{ nzo_id: "SAB_active", status: "Downloading", labels: [] }], "ENCRYPTED");
+
+  assert.deepEqual(await usenetSource.status({ id: "sabnzbd:SAB_active", directory }), {
+    done: false,
+  });
+  assert.deepEqual(
+    vi.mocked(getDownloadClient("sabnzbd").api).mock.calls.map(([mode]) => mode),
+    ["history", "queue"],
+  );
+});
+
 test("a Usenet download that left both the queue and the history is gone", async () => {
   const client = getDownloadClient("nzbget");
   const history = vi.spyOn(client, "getHistoryItem").mockImplementation(async () => null);
