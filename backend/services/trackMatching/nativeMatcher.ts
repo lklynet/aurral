@@ -70,6 +70,7 @@ type RecordingRequest = {
   titleAliases?: NameList;
   albumName?: string | null;
   albumAliases?: NameList;
+  releaseYear?: unknown;
   artists?: NameList;
   artist?: NameList;
   artistAliases?: NameList;
@@ -410,8 +411,74 @@ type PreparedTitleVariant = {
   renditions: TitleRendition[];
 };
 
-function toPreparedTitleVariant(raw: string | null | undefined): PreparedTitleVariant | null {
-  const stripped = stripMatchTitleNoise(raw);
+// Video uploaders often add the release year to a version name, as in
+// "Song (1982 Dub version)" for a 1982 recording whose title says only
+// "(Dub version)". The extra year does not name another version when it is
+// the request's own release year and the rest of the group is a version label.
+// The year stays significant in ordinary title notes such as "(Summer 1982)".
+const VERSION_QUALIFIER_WORDS = new Set([
+  "acoustic",
+  "album",
+  "alternate",
+  "alternative",
+  "bonus",
+  "club",
+  "concert",
+  "cover",
+  "dance",
+  "demo",
+  "dub",
+  "edit",
+  "extended",
+  "hidden",
+  "instrumental",
+  "karaoke",
+  "live",
+  "mix",
+  "mono",
+  "nightcore",
+  "original",
+  "radio",
+  "rehearsal",
+  "remaster",
+  "remastered",
+  "remix",
+  "reverb",
+  "session",
+  "single",
+  "slowed",
+  "sped",
+  "stereo",
+  "track",
+  "unplugged",
+  "up",
+  "version",
+]);
+
+function isVersionQualifier(text: string) {
+  const words = normalizeMatchText(text).split(" ").filter(Boolean);
+  return words.length > 0 && words.every((word) => VERSION_QUALIFIER_WORDS.has(word));
+}
+
+function stripVersionYear(title: string | null | undefined, releaseYear: unknown) {
+  const year = String(releaseYear ?? "").trim();
+  if (!/^(?:19|20)\d{2}$/u.test(year)) return String(title || "");
+  const leading = new RegExp(`^${year}\\s*[-–—]?\\s+(.+)$`, "u");
+  const trailing = new RegExp(`^(.+?)\\s+${year}$`, "u");
+  return String(title || "").replace(/[([]([^)\]]*)[)\]]/gu, (group, inner: string) => {
+    const rest = leading.exec(inner)?.[1] ?? trailing.exec(inner)?.[1];
+    if (!rest?.trim() || !isVersionQualifier(rest)) return group;
+    return `${group[0]}${rest.trim()}${group.at(-1)}`;
+  });
+}
+
+function toPreparedTitleVariant(
+  raw: string | null | undefined,
+  releaseYear?: unknown,
+): PreparedTitleVariant | null {
+  const stripped = stripMatchTitleNoise(
+    releaseYear == null ? raw : stripVersionYear(raw, releaseYear),
+  );
   const core = normalizeMatchText(stripped);
   const key = exactTitleText(stripped);
   if (!key) return null;
@@ -444,7 +511,7 @@ export function prepareRecordingRequest(request: RecordingRequest) {
     ...asNames(request.pressingDurationsMs),
   ].map(Number);
   const titleVariants = [request.title, ...asNames(request.titleAliases)]
-    .map(toPreparedTitleVariant)
+    .map((title) => toPreparedTitleVariant(title, request.releaseYear))
     .filter((entry): entry is PreparedTitleVariant => entry !== null);
   const coreTitles = titleVariants.map((entry) => entry.core).filter(Boolean);
   const requestedEditVariants = titleVersions(request.title).filter(
@@ -453,6 +520,7 @@ export function prepareRecordingRequest(request: RecordingRequest) {
   return {
     durations: [...new Set(lengths.filter((length) => Number.isFinite(length) && length > 0))],
     recordingIds: readRequestRecordingIds(request),
+    releaseYear: request.releaseYear,
     titleVariants,
     coreTitles,
     hasNonLatinCoreTitle: titleVariants.some((entry) => entry.nonLatin),
@@ -636,7 +704,7 @@ function hasPreparedNonLatinTitleContradiction(
 ) {
   if (prepared.coreTitles.length === 0) return false;
   if (!prepared.hasNonLatinCoreTitle && !hasNonAscii(String(candidateTitle || ""))) return false;
-  const offered = toPreparedTitleVariant(candidateTitle);
+  const offered = toPreparedTitleVariant(candidateTitle, prepared.releaseYear);
   if (!offered?.core) return false;
   if (!prepared.hasNonLatinCoreTitle && !offered.nonLatin) return false;
   return prepared.titleVariants
@@ -663,7 +731,7 @@ export function bestTitleSimilarity(
   prepared: ReturnType<typeof prepareRecordingRequest>,
   candidateTitle: string | null | undefined,
 ) {
-  const offered = toPreparedTitleVariant(candidateTitle);
+  const offered = toPreparedTitleVariant(candidateTitle, prepared.releaseYear);
   if (!offered || prepared.titleVariants.length === 0) return 0;
   let best = 0;
   for (const variant of prepared.titleVariants) {
@@ -1042,15 +1110,18 @@ export function verifyDownloadedRecording(
 }
 
 // The comparable core of a title, without versions, guests, and promotion.
-export function titleKey(title: string | null | undefined) {
-  return titleMatchText(coreMatchTitle(title));
+export function titleKey(title: string | null | undefined, releaseYear?: unknown) {
+  return titleMatchText(
+    coreMatchTitle(releaseYear == null ? title : stripVersionYear(title, releaseYear)),
+  );
 }
 
 export function titleSimilarity(
   requested: string | null | undefined,
   offered: string | null | undefined,
+  releaseYear?: unknown,
 ) {
-  return keySimilarity(titleKey(requested), titleKey(offered));
+  return keySimilarity(titleKey(requested, releaseYear), titleKey(offered, releaseYear));
 }
 
 export const withoutGuests = (title: string | null | undefined) =>

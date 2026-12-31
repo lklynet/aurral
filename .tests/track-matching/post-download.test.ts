@@ -711,6 +711,51 @@ test("a YouTube title with extra uploader words goes to review instead of import
   );
 });
 
+test("a version name may repeat the requested release year", async () => {
+  const validate = (fileTitle: string) =>
+    validateDownloadedTrackFile({
+      request: {
+        artistName: "Culture Club",
+        trackName: "Do You Really Want to Hurt Me (dub version)",
+        albumName: "Kissing to Be Clever",
+        releaseYear: 1982,
+        durationMs: 218000,
+      },
+      candidate: {
+        provider: { id: "b7Rv5ZlvkCU", uploader: "Culture Club - Topic" },
+        raw: { title: fileTitle, channel: "Culture Club - Topic" },
+      },
+      filePath: `/staging/${fileTitle.replaceAll(" ", "_")}.m4a`,
+      source: "ytdlp",
+      options: {
+        parseFile: stubParseFile(
+          stubParsed({}, 219.823, {
+            lossless: false,
+            bitrate: 128000,
+            container: "MPEG-4",
+            codec: "AAC",
+          }),
+        ),
+      },
+    });
+  const requestedYear = await validate(
+    "Culture Club - Do you really want to hurt me (1982 Dub version)",
+  );
+  assert.equal(
+    requestedYear.decision,
+    POST_DOWNLOAD_DECISIONS.VERIFIED,
+    JSON.stringify(requestedYear),
+  );
+  const anotherYear = await validate(
+    "Culture Club - Do you really want to hurt me (1983 Dub version)",
+  );
+  assert.notEqual(
+    anotherYear.decision,
+    POST_DOWNLOAD_DECISIONS.VERIFIED,
+    JSON.stringify(anotherYear),
+  );
+});
+
 test("a YouTube file's artist comes from the video title when yt-dlp tagged the uploader", async () => {
   const validate = (
     request: { artistName: string; trackName: string; durationMs: number },
