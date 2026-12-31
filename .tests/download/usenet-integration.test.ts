@@ -1122,6 +1122,19 @@ test("release ranking leaves out posts of one helper file from a release", () =>
     ranked.filter((entry) => entry.releaseAdmissible).map((entry) => entry.raw.file),
     ["Fragment Band - Town Songs [2001] FLAC"],
   );
+
+  const [grouped] = rankUsenetReleases(
+    [
+      {
+        title: "Fragment Band - Town Songs [2001].sfv",
+        downloadUrl: "http://nzb",
+        protocol: "usenet",
+        files: 24,
+      },
+    ],
+    { artistName: "Fragment Band", albumName: "Town Songs" },
+  );
+  assert.equal(grouped?.releaseAdmissible, true);
 });
 
 test("Tidarr tries each album once, at its best allowed quality", async () => {
