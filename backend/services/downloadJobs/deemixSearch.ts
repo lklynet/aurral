@@ -6,7 +6,7 @@
 
 import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { normalizeReleaseText } from "../providers/metadataRanking.ts";
-import { titleMatchText } from "../trackMatching/nativeMatcher.ts";
+import { albumMatchText, titleMatchText } from "../trackMatching/nativeMatcher.ts";
 import { stripReleaseTypeSuffix, trackSearchArtist } from "./trackSearchQueries.ts";
 import { coreAlbumTitle } from "../trackMatching/titleText.ts";
 
@@ -26,9 +26,12 @@ function uniqueQueries(queries: string[]) {
   });
 }
 
+const albumKey = (title: string | null | undefined) =>
+  albumMatchText(title) || titleMatchText(coreAlbumTitle(title));
+
 export function isSameCoreAlbum(left: string | null | undefined, right: string | null | undefined) {
-  const key = titleMatchText(coreAlbumTitle(left));
-  return Boolean(key) && key === titleMatchText(coreAlbumTitle(right));
+  const key = albumKey(left);
+  return Boolean(key) && key === albumKey(right);
 }
 
 interface DeemixAlbumContext {

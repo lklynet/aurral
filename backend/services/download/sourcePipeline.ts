@@ -58,12 +58,12 @@ import {
 } from "../trackMatching/index.ts";
 import type { SourceAudioMetadata } from "../trackMatching/postDownloadValidator.ts";
 import {
-  normalizeMatchText,
+  albumMatchText,
   parseListingTitle,
   titleMatchText,
 } from "../trackMatching/nativeMatcher.ts";
 import { buildTrackRequest } from "../trackMatching/trackIdentity.ts";
-import { coreAlbumTitle, inOtherScript } from "../trackMatching/titleText.ts";
+import { inOtherScript } from "../trackMatching/titleText.ts";
 import {
   DownloadFailedError,
   DownloadUnlistedError,
@@ -597,8 +597,8 @@ function folderContextPrefix({ audio: audioFiles, manifest }: Listing) {
   );
   if (roots.size !== 1) return null;
   const [root] = roots;
-  const rootAlbum = normalizeMatchText(coreAlbumTitle(root));
-  const expectedAlbum = normalizeMatchText(coreAlbumTitle(album));
+  const rootAlbum = albumMatchText(root);
+  const expectedAlbum = albumMatchText(album);
   return rootAlbum && rootAlbum === expectedAlbum ? artist : null;
 }
 
