@@ -1,15 +1,23 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test, vi, afterAll } from "vite-plus/test";
 import { setupIsolatedBackend, cleanupIsolatedState } from "../helpers/backendTestHarness.ts";
 
-const [state, { clearPreviews, previewStream }, { getDownloadClient }, { youtubeLimited }] =
-  await setupIsolatedBackend(
-    "preview-stream",
-    () => import("../../backend/services/previewStream.ts"),
-    () => import("../../backend/services/download/downloadClientSettings.ts"),
-    () => import("../../backend/services/apiClients/youtubeLimit.ts"),
-  );
+const [
+  state,
+  { clearPreviews, previewStream },
+  { getDownloadClient },
+  { youtubeLimited },
+  { dbOps },
+] = await setupIsolatedBackend(
+  "preview-stream",
+  () => import("../../backend/services/previewStream.ts"),
+  () => import("../../backend/services/download/downloadClientSettings.ts"),
+  () => import("../../backend/services/apiClients/youtubeLimit.ts"),
+  () => import("../../backend/db/helpers/index.ts"),
+);
 afterAll(async () => {
   vi.restoreAllMocks();
   await cleanupIsolatedState(state);
@@ -34,8 +42,7 @@ test("fragmented audio states its length only in its fragments, so Safari doesn'
     await readFile(new URL("./youtube-music-search.fixtures.json", import.meta.url), "utf8"),
   );
   const client = getDownloadClient("ytdlp");
-  vi.spyOn(client, "isConfigured").mockReturnValue(true);
-  vi.spyOn(client, "isEnabled").mockReturnValue(true);
+  vi.spyOn(client, "canStream").mockReturnValue(true);
   vi.spyOn(client, "keepRunning").mockImplementation(() => {});
   let audio: Buffer = Buffer.alloc(0);
   vi.spyOn(client, "previewAudio").mockImplementation(async () => ({
@@ -73,6 +80,42 @@ test("fragmented audio states its length only in its fragments, so Safari doesn'
 
   const whole = Buffer.concat([movie(header(0, 23)), filled(3)]);
   assert.deepEqual(await play(whole, "Whole"), whole);
+});
+
+test("full songs play when yt-dlp is off as a download source", async () => {
+  const page: unknown = JSON.parse(
+    await readFile(new URL("./youtube-music-search.fixtures.json", import.meta.url), "utf8"),
+  );
+  vi.restoreAllMocks();
+  const bin = await mkdtemp(path.join(tmpdir(), "aurral-ytdlp-"));
+  const exe = path.join(bin, process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp");
+  await writeFile(exe, "", { mode: 0o755 });
+  vi.stubEnv("PATH", bin);
+  dbOps.updateSettings({ integrations: { ytdlp: { enabled: false } } });
+  const client = getDownloadClient("ytdlp");
+  try {
+    assert.equal(client.isConfigured(), false);
+    vi.spyOn(client, "keepRunning").mockImplementation(() => {});
+    vi.spyOn(client, "previewAudio").mockResolvedValue({
+      info: { id: "FfaeB0jZAso", ext: "m4a" },
+      filesize: 9,
+      httpHeaders: {},
+      url: "https://audio.googlevideo.com/audio",
+    });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input).includes(".googlevideo.com")
+        ? new Response(new Uint8Array(filled(9)))
+        : Response.json(page),
+    );
+    const response = await previewStream({ ...track, albumName: "Off" }, request());
+    assert.equal(response?.status, 200);
+    assert.equal((await response.bytes()).length, 9);
+  } finally {
+    dbOps.updateSettings({ integrations: { ytdlp: { enabled: true } } });
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    await rm(bin, { recursive: true, force: true });
+  }
 });
 
 const words = (...values: number[]) => {
@@ -129,8 +172,7 @@ test("iPhones and Safari get a song they can start before it has all arrived", a
     await readFile(new URL("./youtube-music-search.fixtures.json", import.meta.url), "utf8"),
   );
   const client = getDownloadClient("ytdlp");
-  vi.spyOn(client, "isConfigured").mockReturnValue(true);
-  vi.spyOn(client, "isEnabled").mockReturnValue(true);
+  vi.spyOn(client, "canStream").mockReturnValue(true);
   vi.spyOn(client, "keepRunning").mockImplementation(() => {});
   const sample = (value: number) => Buffer.alloc(300_000 + value, value);
   const fragments = [[1, 2, 3], [4, 5, 6], [7]].map((values) => values.map(sample));
@@ -210,8 +252,7 @@ test("a song starts from whichever of YouTube's two servers answers first", asyn
     await readFile(new URL("./youtube-music-search.fixtures.json", import.meta.url), "utf8"),
   );
   const client = getDownloadClient("ytdlp");
-  vi.spyOn(client, "isConfigured").mockReturnValue(true);
-  vi.spyOn(client, "isEnabled").mockReturnValue(true);
+  vi.spyOn(client, "canStream").mockReturnValue(true);
   vi.spyOn(client, "keepRunning").mockImplementation(() => {});
   const size = 3 * 1024 * 1024;
   const lookups = vi.spyOn(client, "previewAudio").mockImplementation(async () => ({
@@ -269,8 +310,7 @@ test("concurrent listeners reuse the prepared URL and audio, refresh a stale URL
     await readFile(new URL("./youtube-music-search.fixtures.json", import.meta.url), "utf8"),
   );
   const client = getDownloadClient("ytdlp");
-  vi.spyOn(client, "isConfigured").mockReturnValue(true);
-  vi.spyOn(client, "isEnabled").mockReturnValue(true);
+  vi.spyOn(client, "canStream").mockReturnValue(true);
   vi.spyOn(client, "keepRunning").mockImplementation(() => {});
   const size = 2 * 1024 * 1024;
   let version = 0;

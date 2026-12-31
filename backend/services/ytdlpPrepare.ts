@@ -252,7 +252,7 @@ export async function resolvePreviewHere(
   purpose: "hover" | "preview" = "preview",
 ) {
   const client = getDownloadClient("ytdlp");
-  if (!client.isConfigured() || youtubeLimited()) return null;
+  if (!client.canStream() || youtubeLimited()) return null;
   if (purpose === "hover" && activePrepares >= MAX_CONCURRENT_PREPARES) return null;
   const query = primaryYtdlpSongQuery(toEvalTrack(track));
   if (!query) return null;
@@ -268,7 +268,7 @@ export async function resolvePreviewHere(
 export async function resolvePreviewUrlHere(videoUrl: string, expiredId?: string) {
   const client = getDownloadClient("ytdlp");
   const parsed = parseYoutubeVideoUrl(videoUrl);
-  if (!parsed || !client.isConfigured() || youtubeLimited()) return null;
+  if (!parsed || !client.canStream() || youtubeLimited()) return null;
   activePrepares++;
   try {
     client.keepRunning();
