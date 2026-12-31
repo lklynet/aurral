@@ -18,6 +18,7 @@ afterAll(async () => {
 test("an install already on the current schema gets the playlist mark column and migrates", async () => {
   const { db } = await import("../../backend/config/db-sqlite.ts");
   db.exec(`
+    DROP TABLE applied_migrations;
     PRAGMA user_version = 0;
     ALTER TABLE download_jobs DROP COLUMN started_by_playlist;
     DELETE FROM settings WHERE key = 'migration:static-playlists-reference-library-v1';
