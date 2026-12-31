@@ -551,12 +551,15 @@ test("removing duplicates finishes a removal a restart interrupted, and a failed
   const { id } = await cleanUp();
   assert.deepEqual(requireValue(describe(id)).sources, { removable: 2, removed: 0 });
   await rm(gone.worse);
-  const realLink = fsPromises.link;
-  vi.spyOn(fsPromises, "link").mockImplementation(async (from, to) => {
-    if (path.resolve(String(from)) === stuck.better)
-      throw Object.assign(new Error("denied"), { code: "EACCES" });
-    return realLink(from, to);
-  });
+  for (const name of ["link", "rename"] as const) {
+    const move = fsPromises[name];
+    vi.spyOn(fsPromises, name).mockImplementation(async (from, to) => {
+      const source = path.resolve(String(from));
+      if (source === stuck.better || (name === "link" && source === gone.better))
+        throw Object.assign(new Error("denied"), { code: "EACCES" });
+      return move(from, to);
+    });
+  }
   await operations.removeDuplicateFiles(id);
   assert.equal(requireValue(await runUntilSettled(id)).status, "complete");
 

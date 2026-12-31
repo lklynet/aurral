@@ -13,7 +13,7 @@ import {
   libraryPathKey,
   resolveDownloadRoot,
 } from "../downloadPaths.ts";
-import { withExclusivePublish } from "../downloadUtils.ts";
+import { LINK_UNSUPPORTED, withExclusivePublish } from "../downloadUtils.ts";
 import { writeAudioTags } from "../audioTags.ts";
 import { AUDIO_EXTENSIONS, buildMetadataRecord } from "../libraryFileScanner.ts";
 import { libraryFolderOwner, readOnlyFolderPaths } from "../libraryFolders.ts";
@@ -474,15 +474,6 @@ export async function planCleanup(operation: LibraryFileOperation, deadline: num
   return true;
 }
 
-const LINK_FALLBACK = new Set<string | undefined>([
-  "EPERM",
-  "ENOTSUP",
-  "EOPNOTSUPP",
-  "ENOSYS",
-  "EMLINK",
-  "EXDEV",
-]);
-
 async function renameLibraryFile(from: string, to: string) {
   await fs.mkdir(path.dirname(to), { recursive: true });
   const outcome = await withExclusivePublish(async () => {
@@ -502,7 +493,7 @@ async function renameLibraryFile(from: string, to: string) {
         }
         return { kind: "done" as const, keptOld: true, linked: false };
       }
-      if (LINK_FALLBACK.has(String(failure?.code))) {
+      if (failure?.code === "EXDEV" || LINK_UNSUPPORTED.has(String(failure?.code))) {
         return { kind: "fallback" as const, keptOld: false, linked: false };
       }
       throw error;
