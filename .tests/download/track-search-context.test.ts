@@ -1808,3 +1808,54 @@ test("a compilation track takes its own artist's names, whatever an earlier sear
   const resolved = await resolveTrackSearchContext({ ...track, albumMbid: "game-credited" });
   assert.deepEqual(resolved.artistAliases, ["Just!ce", "Justice", "JUST†CE"]);
 });
+
+test("an album the catalogue names for a song stays when the source names one of its editions", async (t) => {
+  // Spotify names the Legacy Collection edition, with the label in front; on MusicBrainz it is an
+  // edition of the Various Artists soundtrack, which carries a recording the ISRC identified.
+  const chorus = artistEntry("chorus-of-pocahontas", "The Chorus of Pocahontas");
+  const searched = vi.fn();
+  stubMetadata(t, (path) => {
+    if (path === "/v1/album/pocahontas")
+      return {
+        id: "pocahontas",
+        title: "Pocahontas: An Original Walt Disney Records Soundtrack",
+        artistId: VARIOUS_ARTISTS_MBID,
+        artists: [{ id: VARIOUS_ARTISTS_MBID, name: "Various Artists" }],
+        releaseDate: "1995-05-30",
+        releases: [
+          {
+            id: "legacy-release",
+            title: "The Legacy Collection: Pocahontas",
+            status: "Official",
+            releaseDate: "2015-06-23",
+            tracks: [
+              {
+                title: "Steady as the Beating Drum",
+                trackPosition: 2,
+                mediumNumber: 1,
+                durationMs: 123000,
+                recordingId: "legacy-steady",
+                artistId: chorus.id,
+              },
+            ],
+          },
+        ],
+      };
+    if (path.startsWith("/v1/search") || path.startsWith("/ws/2/")) searched(path);
+    return null;
+  });
+
+  const resolved = await resolveTrackSearchContext({
+    artistName: "Chorus - Pocahontas",
+    artistMbid: chorus.id,
+    trackName: "Steady as the Beating Drum - Main Title",
+    albumName: "Walt Disney Records The Legacy Collection: Pocahontas",
+    albumMbid: "pocahontas",
+    trackMbid: "legacy-steady",
+    durationMs: 123000,
+  });
+
+  assert.equal(resolved.albumMbid, "pocahontas");
+  assert.equal(resolved.trackMbid, "legacy-steady");
+  assert.equal(searched.mock.calls.length, 0, "no album search was needed");
+});
