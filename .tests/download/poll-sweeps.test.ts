@@ -9,7 +9,7 @@ import {
   setupIsolatedBackend,
 } from "../helpers/backendTestHarness.ts";
 import { pipelinePayloadSchema } from "../../backend/services/pipelinePayloadSchema.ts";
-import { createTrackedJob } from "./fixtures.ts";
+import { createTrackedJob, trackedJob } from "./fixtures.ts";
 
 const [
   state,
@@ -25,6 +25,8 @@ const [
   { pollSweepSchema },
   { nativeDownloadSource },
   { runPipelineJob, afterPipelineJob, startDownloadPipelineWorker, stopDownloadPipelineWorker },
+  { countLimitedSearches },
+  { cancelDownloadWorkForJobs },
 ] = await setupIsolatedBackend(
   "poll-sweeps",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -39,6 +41,8 @@ const [
   () => import("../../backend/services/downloadPollSweep.ts"),
   () => import("../../backend/services/download/nativeSources.ts"),
   () => import("../../backend/services/downloadPipelineWorker.ts"),
+  () => import("../../backend/services/downloadJobs/slskdSearchSlots.ts"),
+  () => import("../../backend/services/downloadJobs/downloadCancellationService.ts"),
 );
 
 const SECOND = 1000;
@@ -767,6 +771,55 @@ test("a download cancelled while parked never runs and its sweep stops", async (
     [[QBIT_SWEEP_MS, "sweep", "qbittorrent"]],
   );
   assert.deepEqual(downloadPipelineQueue.list(), []);
+});
+
+test("tracks that move on to slskd wait for a place without holding one of the worker's, oldest first", async () => {
+  const { concurrency } = dbOps.getSettings().playlistWorker;
+  const search = (name: string, triedSources: string[], running = false) => ({
+    phase: "search",
+    source: "slskd" as const,
+    jobId: addJob(name),
+    playlistId: "poll-sweeps",
+    playlistGeneration: 0,
+    allowedSources: ["slskd"],
+    triedSources,
+    ...(running && { searchQueries: [name] }),
+  });
+  const rows = (phase: string) =>
+    downloadPipelineQueue.list().filter((row) => row.payload?.phase === phase);
+  const running = Array.from({ length: concurrency }, (_, index) =>
+    search(`running-${index}`, ["tidarr"], true),
+  );
+  const waiting = Array.from({ length: 3 }, (_, index) => search(`waiting-${index}`, ["tidarr"]));
+  for (const payload of [...running, ...waiting]) await continuePipeline(payload);
+
+  assert.equal(rows("search").length, concurrency);
+  assert.deepEqual(
+    rows("waiting").map((row) => row.payload?.jobId),
+    waiting.map(({ jobId }) => jobId),
+  );
+  assert.equal(countLimitedSearches(), 0);
+  // A search that ends, or is cancelled, gives its place to the oldest waiting track.
+  const [first, second] = rows("search");
+  assert.ok(first && second);
+  downloadPipelineQueue.cancel(first.id);
+  afterPipelineJob(search("ended", ["tidarr"], true));
+  assert.deepEqual(
+    rows("waiting").map((row) => row.payload?.jobId),
+    waiting.slice(1).map(({ jobId }) => jobId),
+  );
+  assert.equal(rows("search").length, concurrency);
+  const cancelled = String(second.payload?.jobId);
+  await cancelDownloadWorkForJobs([trackedJob(downloadTracker, cancelled)]);
+  assert.deepEqual(
+    rows("waiting").map((row) => row.payload?.jobId),
+    waiting.slice(2).map(({ jobId }) => jobId),
+  );
+
+  // A track that starts at slskd was let in by the worker, so it goes on and counts.
+  await continuePipeline(search("starts-here", []));
+  assert.equal(rows("search").length, concurrency + 1);
+  assert.equal(countLimitedSearches(), 1);
 });
 
 test("starting the pipeline worker arms a sweep for each source with parked downloads", async () => {
