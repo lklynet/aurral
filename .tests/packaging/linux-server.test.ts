@@ -377,6 +377,22 @@ case "$*" in *is-active*) [ -f "${root}/active" ] ;; esac`,
       assert.equal(fs.readFileSync(path.join(root, "checked"), "utf8"), "4000\n0\n5000\n");
     });
 
+    test("the update button hands the update to a process outside the service", () => {
+      const { root, aurral } = setup();
+      fs.mkdirSync(path.join(root, "home/.aurral"));
+      writeScript(path.join(root, "install.sh"), 'echo "installing $AURRAL_VERSION"; exit 3');
+      writeScript(
+        path.join(root, "stand-ins/systemd-run"),
+        `echo "$*" >> "${root}/calls"; while [ "$1" != sh ]; do shift; done; "$@"`,
+      );
+      assert.equal(aurral("update", "--detach", "3.7.0").status, 0);
+      const log = path.join(root, "home/.aurral/update.log");
+      assert.equal(fs.readFileSync(log, "utf8"), "Updating to 3.7.0\ninstalling 3.7.0\nexit 3\n");
+
+      fs.writeFileSync(path.join(root, "active"), "");
+      assert.match(aurral("update", "--detach", "3.7.0").stderr, /already running/);
+    });
+
     test("says how to start at boot when this account may not set that up", () => {
       const result = setup({ linger: false }).aurral("up");
       assert.equal(result.status, 0);

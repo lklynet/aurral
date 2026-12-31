@@ -43,7 +43,7 @@ go_back() {
   use_version "$previous"
   rm -rf "$target"
   "$home/current/aurral" up || exit 1
-  fail "Aurral $version didn't start, so Aurral ${previous#versions/} is running again with your data as it was. Please report it with the messages above: https://github.com/lklynet/aurral/issues"
+  fail "Aurral $version didn't start, so Aurral ${previous#versions/} is running again with your data as it was. Please report what \"journalctl --user -u aurral\" says: https://github.com/lklynet/aurral/issues"
 }
 
 # Everything runs from here, so a download of this script that is cut off does nothing.
