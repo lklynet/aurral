@@ -40,6 +40,7 @@ import {
   type IconComponent,
 } from "./icons";
 import "./FullscreenPlayer.css";
+import { Tabs } from "./Tabs";
 
 type PlayerTrack = NonNullable<ReturnType<typeof useAudioQueue>["currentTrack"]>;
 
@@ -361,19 +362,8 @@ function TabbedStage(props: StageContent) {
       <NowPlaying {...props} />
       <div className="fullscreen-player__column">
         {!GUEST && (
-          <div className="player-queue__tabs fullscreen-player__chrome" role="tablist">
-            {TABS.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === entry.id}
-                className={`player-queue__tab${tab === entry.id ? " is-active" : ""}`}
-                onClick={() => setTab(entry.id)}
-              >
-                {entry.label}
-              </button>
-            ))}
+          <div className="fullscreen-player__chrome">
+            <Tabs variant="heading" label="Player view" tabs={TABS} value={tab} onChange={setTab} />
           </div>
         )}
         {tab === "lyrics" ? (

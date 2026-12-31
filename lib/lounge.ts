@@ -203,3 +203,28 @@ export function computeSyncCorrection(actualMs: number, expectedMs: number): Syn
   const playbackRate = Number((1 + (driftMs > 0 ? delta : -delta)).toFixed(4));
   return { action: "nudge", playbackRate, driftMs };
 }
+
+export type LoungeListenerLoad = {
+  entryId: string;
+  replacedEntryId: string | null;
+  arrived: boolean;
+};
+
+/**
+ * The player switches songs a moment after it is asked to. Until then it still reports the song
+ * being replaced, which must not count as the listener choosing their own music. The queue also
+ * changes before the audio, so `arrive` leaves one pass before `sync` may seek.
+ */
+export function getListenerSyncStep(
+  hostEntryId: string,
+  load: LoungeListenerLoad | null,
+  current: { entryId: string; inLounge: boolean } | null,
+): "load" | "wait" | "arrive" | "sync" | "leave" {
+  if (load?.entryId !== hostEntryId) return "load";
+  if (!current) return "wait";
+  if (current.inLounge) {
+    if (current.entryId !== hostEntryId) return "wait";
+    return load.arrived ? "sync" : "arrive";
+  }
+  return !load.arrived && current.entryId === load.replacedEntryId ? "wait" : "leave";
+}

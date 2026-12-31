@@ -9,7 +9,7 @@ import {
   type ComponentType,
   type LazyExoticComponent,
 } from "react";
-import { Search } from "../../components/icons";
+import { ChevronRight, Search } from "../../components/icons";
 import { useAuth } from "../../contexts/AuthContext";
 import { useSignInMethods } from "./components/ConnectedAccountsSection";
 import { useVisibleHistoryServers } from "../../hooks/useHistoryServers";
@@ -175,6 +175,11 @@ function SettingsModalContent({
       label="Settings"
       view={route.path === "" ? "nav" : "pane"}
       onClose={route.close}
+      swipeBack={{
+        pageKey: route.path ?? "",
+        onBack: route.back,
+        toNav: !route.path?.includes("/"),
+      }}
       nav={
         <>
           <label className="settings-dialog__search">
@@ -246,7 +251,7 @@ function SettingsModalContent({
                           aria-current={active ? "page" : undefined}
                         >
                           <Icon aria-hidden="true" />
-                          <span>{entry.label}</span>
+                          <span className="settings-dialog__link-label">{entry.label}</span>
                           {entry.id === "connect" && connectNeedsAttention ? (
                             <span className="settings-dialog__alert">
                               <span className="sr-only">Aurral Connect needs attention</span>
@@ -262,6 +267,10 @@ function SettingsModalContent({
                               <span className="sr-only">Storage issues</span>
                             </span>
                           ) : null}
+                          <ChevronRight
+                            className="settings-dialog__link-chevron"
+                            aria-hidden="true"
+                          />
                         </SettingsLink>
                       );
                     })}

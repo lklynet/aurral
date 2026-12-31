@@ -33,6 +33,7 @@ import type {
 } from "../db/rows.ts";
 
 type Migration = (db: Database.Database) => void;
+export type NamedMigration = { name: string; run: Migration };
 
 const indexFinishedDownloadNames: Migration = (db) =>
   db.exec(`
@@ -2339,7 +2340,9 @@ const storeYoutubeMatches: Migration = (db) => {
   `);
 };
 
-export const migrations: Migration[] = [
+// A database remembers the migrations it ran by these names. Renaming one runs it again on every
+// install. The keys are the names because the build shortens function names.
+export const migrations: NamedMigration[] = Object.entries({
   createAurral3Schema,
   indexFinishedDownloadNames,
   dropLidarrMode,
@@ -2437,13 +2440,44 @@ export const migrations: Migration[] = [
   storeLibraryReadRollups,
   storePlaylistSourceVideoIds,
   storeYoutubeMatches,
-];
+}).map(([name, run]) => ({ name, run }));
 
-export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
-  const applied = () => Number(db.pragma("user_version", { simple: true }));
-  if (applied() >= steps.length) return;
+const userVersion = (db: Database.Database) => Number(db.pragma("user_version", { simple: true }));
+
+function appliedMigrations(db: Database.Database, steps: readonly NamedMigration[]) {
+  const recorded = db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'applied_migrations'")
+    .get();
+  // Up to 3.5.2, Aurral only counted migrations.
+  if (!recorded) return steps.slice(0, userVersion(db)).map((step) => step.name);
+  return db.prepare<[], string>("SELECT name FROM applied_migrations").pluck().all();
+}
+
+export function migrationStatus(
+  db: Database.Database,
+  steps: readonly NamedMigration[] = migrations,
+) {
+  const applied = appliedMigrations(db, steps);
+  const known = new Set(steps.map((step) => step.name));
+  const done = new Set(applied);
+  return {
+    applied,
+    pending: steps.filter((step) => !done.has(step.name)),
+    unknown: applied.filter((name) => !known.has(name)),
+  };
+}
+
+export function migrate(db: Database.Database, steps: readonly NamedMigration[] = migrations) {
   db.transaction(() => {
-    for (const step of steps.slice(applied())) step(db);
-    db.pragma(`user_version = ${steps.length}`);
+    const { applied, pending } = migrationStatus(db, steps);
+    db.exec("CREATE TABLE IF NOT EXISTS applied_migrations (name TEXT PRIMARY KEY) WITHOUT ROWID");
+    const record = db.prepare("INSERT OR IGNORE INTO applied_migrations (name) VALUES (?)");
+    for (const name of applied) record.run(name);
+    for (const step of pending) {
+      step.run(db);
+      record.run(step.name);
+    }
+    // Versions up to 3.5.2 and the upgrade gate read this count.
+    if (userVersion(db) < steps.length) db.pragma(`user_version = ${steps.length}`);
   }).immediate();
 }

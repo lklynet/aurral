@@ -1,0 +1,84 @@
+---
+title: Linux server without Docker
+description: Install Aurral on a Linux server with one command.
+sidebar:
+  label: Linux server
+---
+
+One command installs everything Aurral needs, including ffmpeg and yt-dlp. You don't need Docker, Node, or root.
+
+```bash
+curl -fsSL https://aurral.org/install.sh | sh
+```
+
+Then start it:
+
+```bash
+aurral up
+```
+
+Aurral prints the address to open, usually `http://localhost:3001` on the same computer. Create the admin account and continue with [First run](/getting-started/first-run/).
+
+It keeps running in the background and starts again when the computer does. If your account isn't allowed to set that up, Aurral prints the one `sudo` command to run.
+
+It works on 64-bit Intel, AMD, and ARM computers with a glibc distribution, such as Debian, Ubuntu, Fedora, and Arch. On Alpine, use [Docker](/getting-started/docker/). For macOS, Windows, or a Linux computer with a screen, get [Aurral Desktop](/using/desktop/).
+
+:::caution
+Anyone who can reach the address can create the admin account until you do. On a server with a public address, start with `aurral up --host 127.0.0.1` and open it through an SSH tunnel, or block the port in your firewall first. Once you have an account, `aurral up --host 0.0.0.0` opens it to your network.
+:::
+
+## Commands
+
+| Command                 | What it does                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| `aurral up`             | Runs Aurral in the background. Run it again to restart or to change options. |
+| `aurral down`           | Stops it, and stops it from starting at boot.                                |
+| `aurral serve`          | Runs it in this terminal until you press **Ctrl+C**.                         |
+| `aurral update`         | [Updates it](#update).                                                       |
+| `aurral reset-password` | [Resets the admin password](/admin/users/#reset-the-admin-password).         |
+
+`aurral up` runs a systemd service in your own account. To follow its messages, run `journalctl --user -u aurral -f`. If your system doesn't use systemd, start `aurral serve` from the service manager it has.
+
+## Options
+
+| Option                | Default          | What it sets                                                     |
+| --------------------- | ---------------- | ---------------------------------------------------------------- |
+| `--port <number>`     | `3001`           | The port to listen on.                                           |
+| `--host <address>`    | Every network    | The address to listen on. `127.0.0.1` keeps it to this computer. |
+| `--data-dir <folder>` | `~/.aurral/data` | Where the database, settings, and backups go.                    |
+
+These work with `aurral up` and `aurral serve`. `aurral up` remembers them, so you only type them once.
+
+The [environment variables](/admin/environment/) work here too. Add them to `~/.aurral/aurral.env`, one `NAME=value` per line without quotes, then run `aurral up`.
+
+## Update
+
+```bash
+aurral update
+```
+
+This installs the newest stable version and restarts Aurral. If the new version doesn't start, the last one comes back with your data as it was before the update.
+
+If you use `aurral serve`, stop it and start it again yourself.
+
+To install a specific version, such as an older one or a nightly from the [release list](https://github.com/lklynet/aurral/releases), name it:
+
+```bash
+aurral update 3.6.0
+```
+
+## Move from Docker
+
+1. In the old Aurral, download a backup in **Settings > System > Backup**, then stop the container.
+2. Install and start Aurral here, and create an admin account.
+3. Restore the backup in the same place.
+4. The backup keeps the folder paths from the container, such as `/data`. Set the new ones in **Settings > Library**.
+
+## Uninstall
+
+```bash
+aurral down
+rm -rf ~/.aurral/versions ~/.aurral/current ~/.local/bin/aurral
+```
+
+Your data stays in `~/.aurral/data`. Your music stays in your Library folder.

@@ -19,7 +19,7 @@ async function guestDiscovery(page: Page) {
   const link = (name: string) => page.getByRole("link", { name, exact: true }).first();
   await link("Shows").click();
   await page.getByRole("button", { name: "Choose location" }).click();
-  await page.getByRole("menuitem", { name: "Your location" }).click();
+  await page.getByRole("menuitemradio", { name: "Your location" }).click();
   await page.getByRole("button", { name: "Location: " + HOME.city }).waitFor();
   await link("Saved").click();
   await page.locator(".feed-lead").getByText("Radiohead Live").waitFor();

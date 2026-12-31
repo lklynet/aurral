@@ -9,6 +9,7 @@ import { queryKeys } from "../../queryClient.ts";
 import { pluginsClient } from "../../utils/api/clients/plugins.ts";
 import { getBrowserStorage } from "../../utils/browserCapabilities.ts";
 import { formatDuration } from "../library/libraryShared.tsx";
+import { Tabs } from "../../components/Tabs";
 
 const getAlbumGroups = pluginsClient["album-groups"][":albumId"].$get;
 type AlbumGroup = InferResponseType<typeof getAlbumGroups, 200>["groups"][number];
@@ -63,24 +64,15 @@ export function useAlbumGroups(
 export function AlbumGroupTabs({ tabs }: { tabs: ReturnType<typeof useAlbumGroups>["tabs"] }) {
   if (!tabs) return null;
   return (
-    <div className="artist-tabs" role="group" aria-label="Album view">
-      {(
-        [
-          ["groups", tabs.tab],
-          ["tracks", "By track"],
-        ] as const
-      ).map(([view, label]) => (
-        <button
-          key={view}
-          type="button"
-          className={`artist-tab${tabs.view === view ? " is-active" : ""}`}
-          aria-pressed={tabs.view === view}
-          onClick={() => tabs.choose(view)}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
+    <Tabs
+      label="Album view"
+      tabs={[
+        { id: "groups", label: tabs.tab },
+        { id: "tracks", label: "By track" },
+      ]}
+      value={tabs.view}
+      onChange={tabs.choose}
+    />
   );
 }
 
