@@ -68,11 +68,13 @@ export function previewSelectedPlaylist(reference: ImportReference) {
   );
 }
 
-type SpotifyTokens = {
-  accessToken: string;
-  refreshToken: string;
-  expiresIn: string | number | null | undefined;
-};
+type SpotifyTokens =
+  | { code: string }
+  | {
+      accessToken: string;
+      refreshToken: string;
+      expiresIn: string | number | null | undefined;
+    };
 
 const SYNC_INTERVAL_OPTIONS = [
   { value: 0, label: "None" },
@@ -182,6 +184,8 @@ function ImportTracks({
 
 function tokensFromHandoffPayload(payload: unknown): SpotifyTokens | null {
   const fields = isRecord(payload) ? payload : {};
+  const code = String(fields.code || "").trim();
+  if (code) return { code };
   const accessToken = String(fields.access_token || "").trim();
   const refreshToken = String(fields.refresh_token || "").trim();
   if (!accessToken || !refreshToken) return null;
@@ -195,7 +199,7 @@ function tokensFromHandoffPayload(payload: unknown): SpotifyTokens | null {
 
 function getOAuthCallbackUrl() {
   const base = normalizeBasePathWithTrailingSlash(getAppBasePath());
-  return `${window.location.origin}${base}oauth.html`;
+  return `${window.location.origin}${base}callback/spotify`;
 }
 
 function openSpotifyOAuthPopup(oauthUrl: string) {
@@ -245,12 +249,13 @@ function openSpotifyOAuthPopup(oauthUrl: string) {
       onComplete?.();
       const params = new URLSearchParams(query.startsWith("?") ? query.slice(1) : query);
       const tokens = tokensFromHandoffPayload({
+        code: params.get("code"),
         access_token: params.get("access_token"),
         refresh_token: params.get("refresh_token"),
         expires_in: params.get("expires_in"),
       });
       if (!tokens) {
-        fail("Spotify sign-in returned no tokens");
+        fail("Spotify sign-in was not completed");
         return;
       }
       finish(tokens);

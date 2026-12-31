@@ -49,6 +49,7 @@ if (check) {
 async function generate() {
   const { db } = await import("../backend/config/db-sqlite.ts");
   await import("../backend/services/metadataProviderBudget.ts");
+  await import("../backend/services/spotify/spotifyPace.ts");
   try {
     return render(db);
   } finally {

@@ -18,7 +18,10 @@ import { filterBlockedArtistsForUser } from "../discovery/feedback.ts";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
-import { SPOTIFY_RENEW_TIMEOUT_CODE } from "../spotify/spotifyClient.ts";
+import {
+  SPOTIFY_RATE_LIMITED_CODE,
+  SPOTIFY_RENEW_UNAVAILABLE_CODE,
+} from "../spotify/spotifyClient.ts";
 import {
   isDownloadOwnerProcess,
   requestDownloadOwner,
@@ -29,11 +32,17 @@ type ImportSource = NonNullable<StaticPlaylist["importSource"]>;
 type SyncUser = NonNullable<Parameters<typeof flowPlaylistConfig.canUserAccessStaticPlaylist>[0]>;
 type SyncStaticPlaylistImportOptions = { playlistId: string; user?: SyncUser; force?: boolean };
 
-const HOUR_MS = 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
+// Scheduled Spotify requests go out seconds apart, so a long playlist takes many minutes.
+const SCHEDULED_SYNC_TIMEOUT_MS = 30 * MINUTE_MS;
+const REQUESTED_SYNC_TIMEOUT_MS = 5 * MINUTE_MS;
 
 // Every playlist on the connection would fail the same way, so the rest wait for the next run.
 const connectionUnavailable = (error: ReturnType<typeof asAppError>) =>
-  error?.statusCode === 401 || error?.code === SPOTIFY_RENEW_TIMEOUT_CODE;
+  error?.statusCode === 401 ||
+  error?.code === SPOTIFY_RENEW_UNAVAILABLE_CODE ||
+  error?.code === SPOTIFY_RATE_LIMITED_CODE;
 
 function isImportSourceDue(importSource: ImportSource | null | undefined, now = Date.now()) {
   if (!importSource?.syncEnabled) return false;
@@ -60,7 +69,7 @@ export async function syncStaticPlaylistImport(options: SyncStaticPlaylistImport
           force,
         },
       ],
-      { timeoutMs: 5 * 60 * 1000 },
+      { timeoutMs: force ? REQUESTED_SYNC_TIMEOUT_MS : SCHEDULED_SYNC_TIMEOUT_MS },
     );
     if (!response.ok) {
       const error: CodedError = new Error(response.error.message);
@@ -240,6 +249,7 @@ async function fetchImportSourceForSync(
   importSource: ImportSource,
   ownerUserId: number | undefined,
   externalPlaylistId: string,
+  background: boolean,
 ) {
   const list = requireImportList(importSource.provider);
   return list
@@ -248,6 +258,7 @@ async function fetchImportSourceForSync(
       externalId: externalPlaylistId,
       externalUsername: importSource.externalUsername,
       forceRefresh: true,
+      background,
     })
     .catch((error: unknown) => {
       if (list.rotating && asAppError(error)?.code === "PLAYLIST_NOT_FOUND") return null;
@@ -380,11 +391,17 @@ async function syncFromSource(
   const version = await requireImportList(importSource.provider).version?.(
     ownerUserId,
     externalPlaylistId,
+    !force,
   );
   if (!force && isUnchanged(playlist, importSource, version)) {
     return { skipped: true, reason: await recordUnchangedImportSource(playlist) };
   }
-  const source = await fetchImportSourceForSync(importSource, ownerUserId, externalPlaylistId);
+  const source = await fetchImportSourceForSync(
+    importSource,
+    ownerUserId,
+    externalPlaylistId,
+    !force,
+  );
   return applyOrSkipFetchedImportSource(
     playlist,
     importSource,
