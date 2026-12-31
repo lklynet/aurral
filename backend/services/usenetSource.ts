@@ -262,13 +262,8 @@ function nzbSource(id: NzbSourceId) {
       });
     };
     const fetchQueryReleases = async (query: string) => {
-      const key = `${id}\0${query}`;
-      const cached = searchResults.get(key);
-      if (cached) return cached;
       try {
-        const fetched = await run(query);
-        searchResults.set(key, fetched);
-        return fetched;
+        return await searchResults.load(`${id}\0${query}`, () => run(query));
       } catch (error) {
         lastError = failure(error);
         logger.warn("usenet", `${searchLabel} search failed`, { query, error: lastError });
