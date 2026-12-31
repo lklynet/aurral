@@ -3,7 +3,7 @@ title: Environment variables
 description: Deployment variables that you set outside the web UI.
 ---
 
-Set most options in the web UI. Use these variables in your Compose file when you [install Aurral with Docker](/getting-started/docker/) for deployment settings.
+Set most options in the web UI. For deployment settings, use these variables in your Compose file when you [install Aurral with Docker](/getting-started/docker/), or in `~/.aurral/aurral.env` on a [server without Docker](/getting-started/server/#options).
 
 ## Mounts and permissions
 
@@ -97,13 +97,13 @@ Use these variables to control background processing and memory use.
 
 ## Spotify playlist import
 
-These variables change the shared Spotify OAuth proxy that Lidarr also uses. The defaults work for most installations.
+Aurral connects to Spotify through `data.aurral.org`. To use your own Spotify app and sign-in relay instead, set all three variables. Aurral ignores them if one is missing.
 
-| Variable                     | Purpose                                                                   |
-| ---------------------------- | ------------------------------------------------------------------------- |
-| `SPOTIFY_CLIENT_ID`          | The OAuth client ID.                                                      |
-| `SPOTIFY_OAUTH_REDIRECT_URI` | The authorization redirect. Default `https://spotify.lidarr.audio/auth`.  |
-| `SPOTIFY_OAUTH_RENEW_URI`    | The token refresh endpoint. Default `https://spotify.lidarr.audio/renew`. |
+| Variable                     | Purpose                                                         |
+| ---------------------------- | --------------------------------------------------------------- |
+| `SPOTIFY_CLIENT_ID`          | The client ID of your Spotify app.                              |
+| `SPOTIFY_OAUTH_REDIRECT_URI` | Your relay's sign-in address, registered with your Spotify app. |
+| `SPOTIFY_OAUTH_RENEW_URI`    | Your relay's address for renewing a login.                      |
 
 ## Example
 

@@ -1294,6 +1294,34 @@ test("a worker starts no more searches than its concurrency allows", async () =>
   }
 });
 
+test("a track that moved on to slskd doesn't keep the worker from starting another", async () => {
+  const worker = new DownloadWorker(isolatedState.baseDir);
+  await worker.updateWorkerSettings({ concurrency: 1 });
+  const dispatched = vi.spyOn(worker, "processJob").mockImplementation(async () => {});
+  vi.spyOn(worker, "scheduleReuseLinkRepair").mockImplementation(() => {});
+  db.prepare("DELETE FROM jobs WHERE queue = 'download-pipeline'").run();
+  insertJob(db, "download-pipeline", {
+    phase: "search",
+    source: "slskd",
+    jobId: "moved-on",
+    triedSources: ["tidarr"],
+  });
+  const jobId = createTrackedJob(
+    trackerModule.downloadTracker,
+    { artistName: "Artist", trackName: "Next Song" },
+    "library",
+  );
+  await worker.start();
+  try {
+    assert.deepEqual(
+      dispatched.mock.calls.map((call) => call[0].id),
+      [jobId],
+    );
+  } finally {
+    worker.stop();
+  }
+});
+
 test("a search that ends frees its place for the next download at once", async () => {
   const worker = localDownloadWorker(workerModule.downloadWorker);
   const wake = vi.spyOn(worker, "wake");

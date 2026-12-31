@@ -20,7 +20,7 @@ const KIND_LABELS: Partial<Record<string, string>> = {
   playlist: "Playlist",
 };
 const TUNNEL_NOTES: Partial<Record<ShareLinksResponse["tunnel"], string>> = {
-  starting: "Connecting your links to aurral.org…",
+  starting: "Setting up your links. This can take a few minutes.",
   unreachable: "Links cannot play yet. Retrying the connection to aurral.org.",
   unavailable: "Install cloudflared on your server to enable playback links.",
 };

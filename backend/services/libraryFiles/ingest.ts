@@ -1550,6 +1550,8 @@ async function revertDuplicateFiledCopy(
 // recording the Library already had, the ingest takes it back out: Copy and
 // Hardlink remove it, since the source still has it, and Move returns it to
 // the source folder to be offered for removal like any source the Library has.
+// On a disk that ignores letter case, the scan can list the filed copy itself under another
+// spelling, which is not a second file.
 async function takeBackDouble(
   operation: LibraryFileOperation,
   item: SettledItem,
@@ -1557,15 +1559,19 @@ async function takeBackDouble(
   removed: Set<string>,
 ) {
   const root = resolveDownloadRoot();
+  const filedKey = libraryPathKey(item.target_path);
   const others = db
-    .prepare<[number, number | null, string], string>(
+    .prepare<[number, number | null], string>(
       `SELECT path FROM library_media_files
-     WHERE track_id = ? AND album_id IS ? AND source = 'aurral' AND available = 1 AND path != ?
+     WHERE track_id = ? AND album_id IS ? AND source = 'aurral' AND available = 1
      ORDER BY id`,
     )
     .pluck()
-    .all(media.track_id, media.album_id, item.target_path)
-    .filter((other) => !removed.has(other) && isPathInsideRoot(other, root));
+    .all(media.track_id, media.album_id)
+    .filter(
+      (other) =>
+        libraryPathKey(other) !== filedKey && !removed.has(other) && isPathInsideRoot(other, root),
+    );
   const filed = await readRecording(item.target_path);
   const kept = [];
   for (const other of others) {

@@ -664,7 +664,20 @@ test("normalizes YouTube Music import sources without a schema migration", () =>
     lastSyncFailedAt: null,
     lastSyncError: null,
     lastSyncTrackCount: 8,
+    sourceVersion: null,
   });
+});
+
+test("Spotify playlists sync at most every 12 hours, including ones saved with less", () => {
+  const hours = (provider: string, syncIntervalHours: number) =>
+    normalizeImportSource({ provider, externalId: "id", syncEnabled: true, syncIntervalHours })
+      ?.syncIntervalHours;
+
+  assert.equal(hours("spotify-playlist", 1), 12);
+  assert.equal(hours("spotify-playlist", 6), 12);
+  assert.equal(hours("spotify-playlist", 72), 72);
+  assert.equal(hours("spotify-playlist", 0), 0);
+  assert.equal(hours("youtube-music-playlist", 6), 6);
 });
 
 test("rejects unsupported playlist import providers", () => {

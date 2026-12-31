@@ -58,10 +58,30 @@ const YTDLP: Record<string, { asset: string; onedir?: string }> = {
 const NODE_ARCHIVES: Record<string, string> = {
   "linux-x64": "linux-x64.tar.xz",
   "linux-arm64": "linux-arm64.tar.xz",
+  "darwin-arm64": "darwin-arm64.tar.xz",
+  "darwin-x64": "darwin-x64.tar.xz",
 };
 
 const LIPO_ARCHS: Record<string, string> = { "darwin-arm64": "arm64", "darwin-x64": "x86_64" };
 const FAT_MACH_O = [0xcafebabe, 0xcafebabf];
+
+const FONTS: Download[] = [
+  {
+    url: "https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.zip",
+    sha256: "7576310b219e04159d35ff61dd4a4ec4cdba4f35c00e002a136f00e96a908b0a",
+    files: ["dejavu-fonts-ttf-2.37/ttf/DejaVuSans-Bold.ttf"],
+  },
+  {
+    url: "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTC/NotoSansCJK-Bold.ttc",
+    sha256: "faa5f3656a78b2e2d450d27fe8382c778bc2b6bb5ea29c986664a6a435056ceb",
+    files: [],
+  },
+  {
+    url: "https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/NotoColorEmoji.ttf",
+    sha256: "72a635cb3d2f3524c51620cdde406b217204e8a6a06c6a096ff8ed4b5fd6e27b",
+    files: [],
+  },
+];
 
 const PREBUILD_PACKAGES = ["better-sqlite3", "bcrypt"];
 const UNUSED_AT_RUNTIME = [
@@ -77,6 +97,7 @@ const repo = path.resolve(import.meta.dirname, "..", "..");
 const desktop = path.join(repo, "desktop");
 const server = path.join(desktop, "build", "server");
 const bin = path.join(server, "bin");
+const packaging = path.join(repo, "packaging", "server");
 const cache = path.join(desktop, "build", "downloads");
 const target = `${process.platform}-${process.arch}`;
 const isWindows = process.platform === "win32";
@@ -174,10 +195,10 @@ const unpack = (archive: string) => {
   return scratch;
 };
 
-const extract = (archive: string, files: string[]) => {
+const extract = (archive: string, files: string[], folder = bin) => {
   const scratch = unpack(archive);
   for (const file of files) {
-    const output = path.join(bin, path.basename(file));
+    const output = path.join(folder, path.basename(file));
     fs.copyFileSync(path.join(scratch, file), output);
     fs.chmodSync(output, 0o755);
   }
@@ -348,25 +369,23 @@ const BOOT_CHECK_TIMEOUT_MS = 120_000;
 
 const toolPath = () => [bin, process.env.PATH].join(path.delimiter);
 
-const bootServer = async (node: string) => {
+const bootServer = async (command: string, args: string[]) => {
   const dataDir = fs.mkdtempSync(path.join(cache, "boot-"));
-  const child = spawn(
-    node,
-    ["--max-semi-space-size=4", "--optimize-for-size", "backend/dist/server.mjs"],
-    {
-      cwd: server,
-      stdio: "inherit",
-      env: {
-        ...process.env,
-        PATH: toolPath(),
-        PORT: String(BOOT_CHECK_PORT),
-        AURRAL_HOST: "127.0.0.1",
-        AURRAL_DATA_DIR: dataDir,
-        APP_VERSION: version,
-        ELECTRON_RUN_AS_NODE: "1",
-      },
+  const child = spawn(command, args, {
+    cwd: server,
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      PATH: toolPath(),
+      PORT: String(BOOT_CHECK_PORT),
+      AURRAL_HOST: "127.0.0.1",
+      AURRAL_DATA_DIR: dataDir,
+      APP_VERSION: version,
+      ELECTRON_RUN_AS_NODE: "1",
+      // Keeps it away from the settings of an Aurral server on this computer.
+      HOME: dataDir,
     },
-  );
+  });
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
   const deadline = Date.now() + BOOT_CHECK_TIMEOUT_MS;
   let ready = false;
@@ -404,7 +423,56 @@ const verifyServer = async () => {
   );
   run(path.join(bin, `ffmpeg${exe}`), ["-hide_banner", "-version"], server);
   run(path.join(bin, `yt-dlp${exe}`), ["--version"], server, { PATH: toolPath() });
-  await bootServer(node);
+  await bootServer(node, [
+    "--max-semi-space-size=4",
+    "--optimize-for-size",
+    "backend/dist/server.mjs",
+  ]);
+};
+
+// Desktop gets this from the system packages it depends on. A bare server has neither it nor fonts.
+const addLibatomic = () => {
+  const lib = path.join(server, "lib");
+  fs.mkdirSync(lib);
+  const linked = execFileSync("ldd", [path.join(bin, "node")], { encoding: "utf8" });
+  const libatomic = /libatomic\.so\.1 => (\/\S+)/.exec(linked)?.[1];
+  if (!libatomic) throw new Error("Install libatomic1 to pack the Linux server");
+  fs.copyFileSync(libatomic, path.join(lib, "libatomic.so.1"));
+  fs.copyFileSync(path.join(packaging, "libatomic.LICENSE"), path.join(lib, "libatomic.LICENSE"));
+};
+
+const addFonts = async () => {
+  const fonts = path.join(server, "fonts");
+  fs.mkdirSync(fonts);
+  fs.copyFileSync(path.join(packaging, "fonts.conf"), path.join(fonts, "fonts.conf"));
+  for (const { url, sha256, files } of FONTS) {
+    const file = await download(url, sha256);
+    if (files.length) extract(file, files, fonts);
+    else fs.copyFileSync(file, path.join(fonts, path.basename(new URL(url).pathname)));
+  }
+};
+
+const TAR_FLAGS: Record<string, string[]> = {
+  linux: ["--owner=0", "--group=0", "--transform=s,^server,aurral,"],
+  darwin: ["--uid=0", "--gid=0", "--no-xattrs", "--no-mac-metadata", "-s,^server,aurral,"],
+};
+
+const packServer = async (tarFlags: string[]) => {
+  if (process.platform === "linux") addLibatomic();
+  if (!bundlesNode) await stageNode();
+  await addFonts();
+  const command = path.join(server, "aurral");
+  fs.copyFileSync(path.join(packaging, "aurral"), command);
+  fs.copyFileSync(path.join(repo, "web", "install.sh"), path.join(server, "install.sh"));
+  fs.writeFileSync(path.join(server, "VERSION"), `${version}\n`);
+  await bootServer(command, ["serve"]);
+  const release = path.join(desktop, "release");
+  const name = `aurral-server-${target.replace("darwin", "mac")}.tar.gz`;
+  run("tar", ["-czf", path.join(release, name), ...tarFlags, "-C", path.dirname(server), "server"]);
+  fs.writeFileSync(
+    path.join(release, `${name}.sha256`),
+    `${sha256Of(path.join(release, name))}  ${name}\n`,
+  );
 };
 
 const stableTags = () =>
@@ -457,3 +525,5 @@ await withRetries("Packaging", () =>
     signingEnv,
   ),
 );
+const tarFlags = TAR_FLAGS[process.platform];
+if (tarFlags) await packServer(tarFlags);

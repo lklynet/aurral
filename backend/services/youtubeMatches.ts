@@ -143,6 +143,15 @@ export const videoAudio = (url: string) =>
       return null;
     });
 
+// The link already names the recording, so a song listed on another album only has to have the
+// right title, artist and length, and an album that isn't live or a remix.
+async function matchPublished(song: YoutubeSong, track: MatchTrack, fits: Fits) {
+  if (await fits(song)) return song;
+  const { song: isSong, ...upload } = song;
+  if (!isSong || !(await fits({ ...song, album: track.albumName }))) return null;
+  return (await fits(upload)) ? upload : null;
+}
+
 // MusicBrainz also links music videos and other cuts, so YouTube's own title, artist and
 // length have to fit the track like those of a search result.
 export async function publishedYoutubeSong(track: MatchTrack, fits: Fits, signal?: AbortSignal) {
@@ -153,7 +162,8 @@ export async function publishedYoutubeSong(track: MatchTrack, fits: Fits, signal
     const audio = await videoAudio(songUrl(id));
     if (audio?.info.id !== id) continue;
     const song = toSong(id, audio.info);
-    if (await fits(song)) return song;
+    const match = await matchPublished(song, track, fits);
+    if (match) return match;
   }
   return null;
 }

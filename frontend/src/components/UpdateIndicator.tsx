@@ -15,11 +15,13 @@ import {
 } from "../../../lib/release-version.ts";
 import { useToast } from "../contexts/ToastContext";
 import { DesktopUpdateButton } from "./DesktopUpdateButton";
+import { ServerUpdateAction, ServerUpdateFailure, type SelfUpdate } from "./ServerUpdateAction";
 import { DotLoader } from "./DotLoader";
 import { Download, ExternalLink } from "./icons";
 import TooltipButton from "./TooltipButton";
 import { PopupBackdrop } from "./PopupBackdrop";
 import { useDesktopUpdate } from "../hooks/useDesktopUpdate.ts";
+import { useReloadAfterUpdate } from "../hooks/useReloadAfterUpdate.ts";
 import { queryKeys } from "../queryClient.ts";
 import { managedSlskdInstallClient } from "../utils/api/clients/downloadClientSettings.ts";
 import { updatesClient } from "../utils/api/clients/updates.ts";
@@ -174,13 +176,16 @@ function AppUpdateSection({
   app,
   appChannel,
   hasAppUpdate,
+  selfUpdate,
 }: {
   updateInfo: UpdateSummary;
   app: ReturnType<typeof useDesktopUpdate>;
   appChannel: "stable" | "nightly";
   hasAppUpdate: boolean;
+  selfUpdate: SelfUpdate | null;
 }) {
   const latestAge = formatReleaseAge(updateInfo.releasedAt);
+  const hasButton = hasAppUpdate || Boolean(selfUpdate);
   const multipleReleases = updateInfo.releaseNotes.length > 1;
   return (
     <>
@@ -256,7 +261,10 @@ function AppUpdateSection({
         )}
       </div>
 
+      <ServerUpdateFailure selfUpdate={selfUpdate} />
+
       <div className="app-update-indicator__actions">
+        {selfUpdate ? <ServerUpdateAction selfUpdate={selfUpdate} /> : null}
         {desktop && app && hasAppUpdate ? (
           <DesktopUpdateButton
             bridge={desktop}
@@ -270,7 +278,7 @@ function AppUpdateSection({
           href={updateInfo.url}
           target="_blank"
           rel="noreferrer"
-          className={`btn btn-sm ${hasAppUpdate ? "btn-secondary" : "btn-primary"}`}
+          className={`btn btn-sm ${hasButton ? "btn-secondary" : "btn-primary"}`}
         >
           View {updateInfo.channel === "nightly" ? "changes" : "release"}
           <ExternalLink aria-hidden="true" />
@@ -324,21 +332,36 @@ function SlskdUpdateSection({
   );
 }
 
-function useAvailableUpdates(visible: boolean) {
+function useServerUpdates(visible: boolean) {
   const { data } = useQuery({
     queryKey: ["updates"],
     queryFn: ({ signal }) => parseResponse(updatesClient.$get({}, { init: { signal } })),
     enabled: visible,
-    refetchInterval: 15 * 60 * 1000,
+    refetchInterval: (query) =>
+      query.state.data?.selfUpdate?.state === "updating" ? 2000 : 15 * 60 * 1000,
     staleTime: 5 * 60 * 1000,
   });
-  const serverUpdate = visible ? (data?.update ?? null) : null;
-  const slskdUpdate = visible ? (data?.slskdUpdate ?? null) : null;
+  const serverUpdate = (visible && data?.update) || null;
+  const slskdUpdate = (visible && data?.slskdUpdate) || null;
+  const selfUpdate = (visible && data?.selfUpdate) || null;
+  useReloadAfterUpdate(selfUpdate?.state);
+  return { serverUpdate, slskdUpdate, selfUpdate };
+}
+
+function useAvailableUpdates(visible: boolean) {
+  const { serverUpdate, slskdUpdate, selfUpdate } = useServerUpdates(visible);
   const app = useDesktopUpdate();
   const { appChannel, appUpdate } = resolveAppUpdate(app, serverUpdate);
   const updateInfo =
     appUpdate ?? (!onThisComputer && serverUpdate ? toUpdateSummary(serverUpdate) : null);
-  return { app, appChannel, appUpdate, updateInfo, slskdUpdate };
+  return {
+    app,
+    appChannel,
+    appUpdate,
+    updateInfo,
+    slskdUpdate,
+    selfUpdate: appUpdate ? null : selfUpdate,
+  };
 }
 
 const UpdateIndicator = ({ visible = true }: { visible?: boolean }) => {
@@ -347,7 +370,8 @@ const UpdateIndicator = ({ visible = true }: { visible?: boolean }) => {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const queryClient = useQueryClient();
   const { showSuccess, showError } = useToast();
-  const { app, appChannel, appUpdate, updateInfo, slskdUpdate } = useAvailableUpdates(visible);
+  const { app, appChannel, appUpdate, updateInfo, slskdUpdate, selfUpdate } =
+    useAvailableUpdates(visible);
 
   if (!updateInfo && !slskdUpdate) return null;
 
@@ -396,6 +420,7 @@ const UpdateIndicator = ({ visible = true }: { visible?: boolean }) => {
                 app={app}
                 appChannel={appChannel}
                 hasAppUpdate={Boolean(appUpdate)}
+                selfUpdate={selfUpdate}
               />
             ) : null}
 

@@ -1171,8 +1171,8 @@ test("a published video plays without waiting for a search only when it is the s
         ...found.info,
         track: live ? "I Caught Fire (Live)" : "I Caught Fire",
         artists: [found.info.id === "OtherArtist" ? "Other Band" : "The Used"],
-        album: live ? "Live" : "In Love and Death",
-        duration: live ? 290 : 205,
+        album: live ? "Live" : found.info.id === "OtherAlbum1" ? "Singles" : "In Love and Death",
+        duration: live ? 290 : found.info.id === "OtherAlbum1" ? 209 : 205,
       },
     };
   };
@@ -1193,6 +1193,12 @@ test("a published video plays without waiting for a search only when it is the s
   assert.equal(await play("0f0b6b0e-6a10-4c8d-9d0c-0d1a3a0b7c12"), "RightSong11");
   published.mockResolvedValue(["OtherArtist", "RightSong11"]);
   assert.equal(await play("0f0b6b0e-6a10-4c8d-9d0c-0d1a3a0b7c13"), "RightSong11");
+
+  published.mockResolvedValue(["OtherAlbum1"]);
+  assert.equal(await play("0f0b6b0e-6a10-4c8d-9d0c-0d1a3a0b7c15"), "OtherAlbum1");
+  published.mockClear();
+  assert.equal(await play("0f0b6b0e-6a10-4c8d-9d0c-0d1a3a0b7c15"), "OtherAlbum1");
+  assert.equal(published.mock.calls.length, 0);
 
   published.mockResolvedValue(["NeverLoads1"]);
   search.mockResolvedValue([

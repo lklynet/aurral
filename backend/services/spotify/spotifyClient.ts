@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as v from "valibot";
 import { asAppError } from "../../../lib/errors.ts";
 import { lenient, lenientText } from "../integrationData.ts";
@@ -5,7 +6,9 @@ import {
   spotifyPlaylistItemSchema,
   type SpotifyPlaylistItem,
 } from "../importLists/spotifyTracks.ts";
-import { SPOTIFY_API_BASE, SPOTIFY_RENEW_URI } from "./spotifyConfig.ts";
+import { OWN_RENEW_URL, SPOTIFY_API_BASE } from "./spotifyConfig.ts";
+import { holdSpotifyRequests, waitForSpotifyTurn } from "./spotifyPace.ts";
+import { lookUpSpotifyApp, takeSpotifySignIn } from "./spotifyLogin.ts";
 import { spotifyConnectionStore, type SpotifyConnection } from "./spotifyConnectionStore.ts";
 import createCache from "../apiClients/simpleCache.ts";
 import { runSharedInflight, type InflightRequests } from "../sharedInflight.ts";
@@ -42,6 +45,7 @@ const spotifyPlaylistSummarySchema = v.fallback(
     ),
     id: lenientText,
     name: lenientText,
+    snapshot_id: lenientText,
     items: spotifyTotalSchema,
     tracks: spotifyTotalSchema,
   }),
@@ -69,19 +73,24 @@ type SpotifySearchParams = Record<string, string | number>;
 interface SpotifyRequestOptions {
   searchParams?: SpotifySearchParams;
   url?: string;
+  background?: boolean;
 }
 
 interface FetchAllPagesOptions {
   searchParams?: SpotifySearchParams;
   playlistId?: string;
+  background?: boolean;
   onPage?: (page: SpotifyPageSummary) => void;
 }
 
 const TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
 export const SPOTIFY_AUTH_REQUIRED_CODE = "SPOTIFY_AUTH_REQUIRED";
-export const SPOTIFY_RENEW_TIMEOUT_CODE = "SPOTIFY_RENEW_TIMEOUT";
+export const SPOTIFY_RENEW_UNAVAILABLE_CODE = "SPOTIFY_RENEW_UNAVAILABLE";
+export const SPOTIFY_RATE_LIMITED_CODE = "SPOTIFY_RATE_LIMITED";
 const SPOTIFY_LIKED_SONGS_ID = "liked";
 const INVALID_GRANT = "invalid_grant";
+// Spotify answers this for a login that another Spotify app created.
+const INVALID_CLIENT = "invalid_client";
 const playlistTrackCache = createCache<SpotifyPlaylistItem[]>(2 * 60, 200);
 const playlistTrackInflight = new Map<string, Promise<SpotifyPlaylistItem[]>>();
 const playlistTrackGeneration = new Map<string, number>();
@@ -162,59 +171,93 @@ const refreshFailure = (
 ) => {
   const failure = asAppError(error);
   if (failure?.code === INVALID_GRANT) return disconnect(userId, connection, error);
-  if (failure?.statusCode === 401) return requireReconnect(userId, connection, error);
+  if (failure?.statusCode === 401 || failure?.code === INVALID_CLIENT) {
+    return requireReconnect(userId, connection, error);
+  }
   return error;
 };
 
 const SPOTIFY_TIMEOUT_MS = 15_000;
 // The relay that renews the login can take more than a minute to answer.
 const SPOTIFY_RENEW_TIMEOUT_MS = 120_000;
-const SPOTIFY_MAX_RETRY_AFTER_SECONDS = 30;
 
-const renewTimeoutError = () => {
+const renewUnavailableError = (statusCode: number) => {
   const error: SpotifyError = new Error(
-    "Spotify took too long to renew the connection. Try again later.",
+    statusCode === 504
+      ? "Spotify took too long to renew the connection. Try again later."
+      : "Spotify connections are unavailable right now. Your playlists keep their songs, and Aurral will try again later.",
   );
-  error.code = SPOTIFY_RENEW_TIMEOUT_CODE;
-  error.statusCode = 504;
+  error.code = SPOTIFY_RENEW_UNAVAILABLE_CODE;
+  error.statusCode = statusCode;
   return error;
 };
 
-async function renewAccessToken(refreshToken: string, signal: AbortSignal) {
-  const url = new URL(SPOTIFY_RENEW_URI);
-  url.searchParams.set("refresh_token", refreshToken);
-  const timeout = AbortSignal.timeout(SPOTIFY_RENEW_TIMEOUT_MS);
-  const response = await fetch(url, {
-    method: "GET",
-    signal: AbortSignal.any([signal, timeout]),
-  }).catch((error: unknown) => {
-    throw timeout.aborted ? renewTimeoutError() : error;
-  });
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    const error: SpotifyError = new Error(
-      body || `Spotify token refresh failed (${response.status})`,
-    );
-    error.statusCode = response.status;
-    if (response.status === 400 && /"error"\s*:\s*"invalid_grant"/.test(body)) {
-      error.code = INVALID_GRANT;
-    }
-    throw error;
+async function renewFailure(response: Response) {
+  if (response.status >= 500) {
+    await response.body?.cancel();
+    return renewUnavailableError(response.status);
   }
+  // The reply can be another site's error page, so only its short reason is kept.
+  const body = await response.text().catch(() => "");
+  const reason = /"error"\s*:\s*"([a-z_]{1,40})"/.exec(body)?.[1];
+  const error: SpotifyError = new Error(
+    `Spotify token refresh failed (${response.status}${reason ? `: ${reason}` : ""})`,
+  );
+  error.statusCode = response.status;
+  if (response.status === 400 && (reason === INVALID_GRANT || reason === INVALID_CLIENT)) {
+    error.code = reason;
+  }
+  return error;
+}
+
+function requestTokens(fields: Record<string, string>, signal: AbortSignal) {
+  if (OWN_RENEW_URL) {
+    const url = new URL(OWN_RENEW_URL);
+    url.searchParams.set("refresh_token", fields.refresh_token ?? "");
+    return fetch(url, { signal });
+  }
+  return lookUpSpotifyApp(signal).then((app) => {
+    if (!app) throw renewUnavailableError(503);
+    return fetch(app.url, {
+      method: "POST",
+      body: new URLSearchParams({
+        ...fields,
+        client_id: app.clientId,
+        ...(fields.code && { redirect_uri: app.redirectUrl }),
+      }),
+      signal,
+    });
+  });
+}
+
+async function fetchTokens(fields: Record<string, string>, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(SPOTIFY_RENEW_TIMEOUT_MS);
+  const response = await requestTokens(
+    fields,
+    signal ? AbortSignal.any([signal, timeout]) : timeout,
+  ).catch((error: unknown) => {
+    throw timeout.aborted ? renewUnavailableError(504) : error;
+  });
+  if (!response.ok) throw await renewFailure(response);
   const payload = v.parse(spotifyTokenSchema, await response.json());
   const accessToken = String(payload.access_token || payload.accessToken || "").trim();
-  const nextRefreshToken = String(
-    payload.refresh_token || payload.refreshToken || refreshToken,
+  const refreshToken = String(
+    payload.refresh_token || payload.refreshToken || fields.refresh_token || "",
   ).trim();
   const expiresIn = Number(payload.expires_in ?? payload.expiresIn ?? 3600);
-  if (!accessToken) {
-    throw new Error("Spotify token refresh returned no access token");
+  if (!accessToken || !refreshToken) {
+    throw new Error("Spotify returned an incomplete login");
   }
-  return {
-    accessToken,
-    refreshToken: nextRefreshToken,
-    expiresAt: Date.now() + Math.max(expiresIn, 60) * 1000,
-  };
+  return { accessToken, refreshToken, expiresAt: Date.now() + Math.max(expiresIn, 60) * 1000 };
+}
+
+const renewAccessToken = (refreshToken: string, signal: AbortSignal) =>
+  fetchTokens({ grant_type: "refresh_token", refresh_token: refreshToken }, signal);
+
+export async function completeSpotifySignIn(userId: number, code: string) {
+  const verifier = takeSpotifySignIn(userId);
+  if (!verifier) throw new Error("This Spotify sign-in expired. Try connecting again.");
+  return fetchTokens({ grant_type: "authorization_code", code, code_verifier: verifier });
 }
 
 const refreshConnection = (
@@ -256,25 +299,30 @@ async function getValidConnection(userId: number | undefined) {
   }
 }
 
-async function sendSpotifyRequest(url: URL, accessToken: string) {
-  const send = () =>
-    fetch(url, {
+const rateLimitedError = () => {
+  const error: SpotifyError = new Error("Spotify asked Aurral to slow down. Try again later.");
+  error.code = SPOTIFY_RATE_LIMITED_CODE;
+  error.statusCode = 429;
+  return error;
+};
+
+async function sendSpotifyRequest(
+  userId: number | undefined,
+  url: URL,
+  accessToken: string,
+  background: boolean | undefined,
+) {
+  for (let attempt = 1; ; attempt += 1) {
+    if (!(await waitForSpotifyTurn(userId, { background }))) throw rateLimitedError();
+    const response = await fetch(url, {
       headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
       signal: AbortSignal.timeout(SPOTIFY_TIMEOUT_MS),
     });
-  const response = await send();
-  const retryAfter = response.headers.get("retry-after");
-  const waitSeconds = Number(retryAfter);
-  if (
-    response.status !== 429 ||
-    retryAfter === null ||
-    !(waitSeconds >= 0 && waitSeconds <= SPOTIFY_MAX_RETRY_AFTER_SECONDS)
-  ) {
-    return response;
+    if (response.status !== 429) return response;
+    await response.body?.cancel();
+    holdSpotifyRequests(userId, Number(response.headers.get("retry-after")) * 1000 || 0);
+    if (attempt === 2) throw rateLimitedError();
   }
-  await response.body?.cancel();
-  await new Promise((resolve) => setTimeout(resolve, waitSeconds * 1000));
-  return send();
 }
 
 function buildSpotifyRequestUrl(
@@ -296,6 +344,7 @@ async function retrySpotifyOnUnauthorized(
   userId: number | undefined,
   url: URL,
   connection: SpotifyConnection,
+  background: boolean | undefined,
 ) {
   const latest = spotifyConnectionStore.getConnection(userId);
   let nextConnection: SpotifyConnection;
@@ -307,7 +356,7 @@ async function retrySpotifyOnUnauthorized(
   } catch (error) {
     throw refreshFailure(userId, connection, error);
   }
-  const response = await sendSpotifyRequest(url, nextConnection.accessToken);
+  const response = await sendSpotifyRequest(userId, url, nextConnection.accessToken, background);
   return { response, nextConnection };
 }
 
@@ -318,10 +367,15 @@ async function spotifyRequest(
 ): Promise<unknown> {
   const connection = await getValidConnection(userId);
   const url = buildSpotifyRequestUrl(path, options);
-  let response = await sendSpotifyRequest(url, connection.accessToken);
+  let response = await sendSpotifyRequest(userId, url, connection.accessToken, options.background);
   let nextConnection = connection;
   if (response.status === 401) {
-    ({ response, nextConnection } = await retrySpotifyOnUnauthorized(userId, url, connection));
+    ({ response, nextConnection } = await retrySpotifyOnUnauthorized(
+      userId,
+      url,
+      connection,
+      options.background,
+    ));
   }
   if (!response.ok) {
     const body = await response.text().catch(() => "");
@@ -371,7 +425,7 @@ async function fetchSpotifyPage<Item extends v.GenericSchema>(
   path: string,
   pageSchema: ReturnType<typeof spotifyPageSchema<Item>>,
   nextUrl: string | null,
-  searchParams: SpotifyRequestOptions["searchParams"],
+  { searchParams, background }: SpotifyRequestOptions,
 ): Promise<{
   pageItems: v.InferOutput<Item>[];
   offset: number | null;
@@ -379,8 +433,8 @@ async function fetchSpotifyPage<Item extends v.GenericSchema>(
   nextUrl: string | null;
 }> {
   const response: unknown = nextUrl
-    ? await spotifyRequest(userId, null, { url: nextUrl })
-    : await spotifyRequest(userId, path, { searchParams });
+    ? await spotifyRequest(userId, null, { url: nextUrl, background })
+    : await spotifyRequest(userId, path, { searchParams, background });
   const payload = v.parse(pageSchema, response);
   return {
     pageItems: payload?.items ?? [],
@@ -394,7 +448,7 @@ async function fetchAllPages<Item extends v.GenericSchema>(
   userId: number | undefined,
   path: string,
   item: Item,
-  { searchParams, playlistId, onPage }: FetchAllPagesOptions = {},
+  { searchParams, playlistId, background, onPage }: FetchAllPagesOptions = {},
 ) {
   const pageSchema = spotifyPageSchema(item);
   const items: v.InferOutput<Item>[] = [];
@@ -407,7 +461,7 @@ async function fetchAllPages<Item extends v.GenericSchema>(
       path,
       pageSchema,
       nextUrl,
-      searchParams,
+      { searchParams, background },
     );
     if (continuations.size === 0) total = page.pageTotal;
     nextUrl = page.nextUrl;
@@ -469,12 +523,46 @@ export const spotifyClient = {
     };
   },
 
-  async getPlaylistArtworkUrl(userId: number | undefined, playlistId: string) {
+  // Changes whenever the playlist's songs do, so a sync can skip reading an unchanged one.
+  async getPlaylistVersion(
+    userId: number | undefined,
+    playlistId: string,
+    { background }: { background?: boolean } = {},
+  ) {
+    if (playlistId !== SPOTIFY_LIKED_SONGS_ID) {
+      const playlist = v.parse(
+        spotifyPlaylistSummarySchema,
+        await spotifyRequest(userId, `/playlists/${encodeURIComponent(playlistId)}`, {
+          searchParams: { fields: "snapshot_id" },
+          background,
+        }),
+      );
+      return playlist.snapshot_id || null;
+    }
+    if (!canReadLikedSongs(userId)) return null;
+    // Liked Songs has no snapshot. New songs go first, so any change moves the total or this page.
+    const page = v.parse(
+      spotifyPageSchema(spotifyPlaylistItemSchema),
+      await spotifyRequest(userId, "/me/tracks", { searchParams: { limit: 50 }, background }),
+    );
+    if (page?.total == null || !page.items) return null;
+    const newest = page.items.map((item) => [item?.added_at, item?.track?.name]);
+    return createHash("sha256")
+      .update(JSON.stringify([page.total, newest]))
+      .digest("base64url");
+  },
+
+  async getPlaylistArtworkUrl(
+    userId: number | undefined,
+    playlistId: string,
+    { background }: { background?: boolean } = {},
+  ) {
     if (playlistId === SPOTIFY_LIKED_SONGS_ID) return null;
     const playlist = v.parse(
       spotifyPlaylistSummarySchema,
       await spotifyRequest(userId, `/playlists/${encodeURIComponent(playlistId)}`, {
         searchParams: { fields: "images" },
+        background,
       }),
     );
     return (
@@ -487,7 +575,7 @@ export const spotifyClient = {
   async listPlaylistTracks(
     userId: number | undefined,
     playlistId: string,
-    { forceRefresh = false }: { forceRefresh?: boolean } = {},
+    { forceRefresh = false, background }: { forceRefresh?: boolean; background?: boolean } = {},
   ): Promise<SpotifyPlaylistItem[]> {
     await getValidConnection(userId);
     if (playlistId === SPOTIFY_LIKED_SONGS_ID && !canReadLikedSongs(userId)) {
@@ -509,6 +597,7 @@ export const spotifyClient = {
         ? fetchAllPages(userId, "/me/tracks", spotifyPlaylistItemSchema, {
             searchParams: { limit: 50 },
             playlistId,
+            background,
             onPage,
           })
         : fetchAllPages(
@@ -523,6 +612,7 @@ export const spotifyClient = {
                   "items(added_at,item(type,name,duration_ms,artists(name),album(name),external_ids(isrc))),next,total,offset",
               },
               playlistId,
+              background,
               onPage,
             },
           )

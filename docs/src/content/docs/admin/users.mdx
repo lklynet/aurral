@@ -221,7 +221,9 @@ An account created by the proxy has no local password until an admin sets one. A
 
 ## Reset the admin password
 
-Run this command next to your `docker-compose.yml`:
+On a [server without Docker](/getting-started/server/), run `aurral reset-password`. It prints a new random password, which you can change after you sign in.
+
+With Docker, run this command next to your `docker-compose.yml`:
 
 ```bash
 docker compose exec aurral node backend/scripts/resetAdminPassword.ts --password "new-password"
@@ -229,4 +231,4 @@ docker compose exec aurral node backend/scripts/resetAdminPassword.ts --password
 
 To generate a random password, use `--generate` instead of `--password`. From a source checkout, run `pnpm run auth:reset-admin-password` with the same options.
 
-It resets the first admin account, or creates an `admin` account if there is none. Add `--username <name>` to reset another one.
+Both reset the first admin account, or create an `admin` account if there is none. Add `--username <name>` to reset another one.

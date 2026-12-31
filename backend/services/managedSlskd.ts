@@ -219,7 +219,7 @@ export function managedSlskdAsset(
 }
 
 export function isManagedSlskdSupported() {
-  if (process.env.AURRAL_DESKTOP !== "1") return false;
+  if (process.env.AURRAL_MANAGED_SLSKD !== "1") return false;
   if (process.env.AURRAL_MANAGED_SLSKD_BIN) return true;
   return managedSlskdAsset() !== null;
 }
@@ -1839,7 +1839,7 @@ export async function setupManagedSlskd(input: {
   updateOnly?: boolean;
 }) {
   if (!isManagedSlskdSupported()) {
-    throw new ManagedSlskdError(400, "Automatic slskd setup is only available in Aurral Desktop.");
+    throw new ManagedSlskdError(400, "Aurral can't set up slskd on this server.");
   }
   const { username, password } = validateManagedCredentials(input.username, input.password);
   const updateOnly = input.updateOnly === true;
@@ -1874,7 +1874,7 @@ export async function setupManagedSlskd(input: {
 
 function assertManagedModeForMutation() {
   if (!isManagedSlskdSupported()) {
-    throw new ManagedSlskdError(400, "Automatic slskd setup is only available in Aurral Desktop.");
+    throw new ManagedSlskdError(400, "Aurral can't set up slskd on this server.");
   }
   const existing = dbOps.getSettings().integrations.slskd;
   if (existing?.mode !== "managed") {
@@ -2123,7 +2123,7 @@ export async function switchManagedSlskdToManual() {
 
 export function dismissManagedSlskdPrompt() {
   if (!isManagedSlskdSupported()) {
-    throw new ManagedSlskdError(400, "Automatic slskd setup is only available in Aurral Desktop.");
+    throw new ManagedSlskdError(400, "Aurral can't set up slskd on this server.");
   }
   updateStoredSlskd({ promptDismissed: true });
 }

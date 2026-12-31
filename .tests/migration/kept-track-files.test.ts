@@ -35,6 +35,7 @@ test("upgrading unmonitors tracks whose file was kept and drops keep_file", asyn
   const db = new Database(state.dbPath);
   try {
     db.exec(`
+      DROP TABLE applied_migrations;
       PRAGMA user_version = 0;
       ALTER TABLE library_tracks ADD COLUMN keep_file INTEGER NOT NULL DEFAULT 0;
     `);

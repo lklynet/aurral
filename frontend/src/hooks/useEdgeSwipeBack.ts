@@ -1,105 +1,100 @@
-import { useEffect, useRef, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  type RefObject,
+} from "react";
+import { showPageSnapshot } from "../navigation/pageSnapshots.ts";
+import { attachTouchDrag, isFlick } from "../utils/touchDrag.ts";
+import { useMediaQuery } from "./useMediaQuery.ts";
 
 const EDGE_PX = 24;
 const COMMIT_RATIO = 0.35;
-const COMMIT_VELOCITY = 0.5;
-const SETTLE_MS = 220;
-const VELOCITY_MAX_AGE_MS = 100;
+const SETTLE_MS = 240;
+const BENEATH_SHIFT = 0.24;
 
+/** Swiping in from the left edge slides the page away and shows the previous one beneath it. */
 export function useEdgeSwipeBack(
-  targetRef: RefObject<HTMLElement | null>,
-  { enabled, onBack, resetKey }: { enabled: boolean; onBack: () => void; resetKey: string },
+  pageRef: RefObject<HTMLElement | null>,
+  {
+    enabled,
+    onBack,
+    pageKey,
+    previousKey,
+  }: {
+    enabled: boolean;
+    onBack: () => void;
+    pageKey: string;
+    previousKey: () => string | undefined;
+  },
 ) {
-  const onBackRef = useRef(onBack);
-  useEffect(() => {
-    onBackRef.current = onBack;
-  });
-  const settleTimerRef = useRef<number | undefined>(undefined);
+  const back = useEffectEvent(onBack);
+  const keyBeneath = useEffectEvent(previousKey);
+  const isPhone = useMediaQuery("(max-width: 767px)");
+  const beneathRef = useRef<HTMLElement | null>(null);
+  const timerRef = useRef<number | undefined>(undefined);
+
+  const reset = useCallback(() => {
+    window.clearTimeout(timerRef.current);
+    beneathRef.current?.remove();
+    beneathRef.current = null;
+    const page = pageRef.current;
+    if (!page) return;
+    delete page.dataset.swiping;
+    page.style.removeProperty("transition");
+    page.style.removeProperty("translate");
+  }, [pageRef]);
+
+  useLayoutEffect(() => reset, [pageKey, reset]);
 
   useEffect(() => {
-    window.clearTimeout(settleTimerRef.current);
-    const target = targetRef.current;
-    if (!target) return;
-    target.style.transition = "";
-    target.style.transform = "";
-  }, [resetKey, targetRef]);
+    const page = pageRef.current;
+    if (!enabled || !isPhone || !page) return undefined;
 
-  useEffect(() => {
-    const target = targetRef.current;
-    if (!enabled || !target) return undefined;
-    const mobile = window.matchMedia("(max-width: 767px)");
-    let swipe: { id: number; x: number; y: number; locked: boolean } | null = null;
-    let last = { dx: 0, t: 0, velocity: 0 };
-
-    const settle = (to: number, done?: () => void) => {
-      target.style.transition = `transform ${SETTLE_MS}ms cubic-bezier(0.2, 0.8, 0.2, 1)`;
-      target.style.transform = to ? `translate3d(${to}px, 0, 0)` : "";
-      window.clearTimeout(settleTimerRef.current);
-      settleTimerRef.current = window.setTimeout(() => {
-        if (!to) target.style.transition = "";
-        done?.();
-      }, SETTLE_MS);
+    const place = (x: number, transition = "none") => {
+      const progress = x / page.clientWidth;
+      page.style.transition = transition;
+      page.style.translate = `${x}px 0`;
+      const beneath = beneathRef.current;
+      if (!beneath) return;
+      beneath.style.transition = transition;
+      beneath.style.translate = `${(progress - 1) * BENEATH_SHIFT * 100}% 0`;
+      beneath.style.opacity = String(0.55 + 0.45 * progress);
     };
 
-    const handleStart = (event: TouchEvent) => {
-      const touch = event.touches[0];
-      if (event.touches.length !== 1 || !touch || !mobile.matches || touch.clientX > EDGE_PX) {
-        if (swipe?.locked) settle(0);
-        swipe = null;
-        return;
-      }
-      swipe = { id: touch.identifier, x: touch.clientX, y: touch.clientY, locked: false };
-      last = { dx: 0, t: event.timeStamp, velocity: 0 };
-    };
-
-    const handleMove = (event: TouchEvent) => {
-      if (!swipe) return;
-      const touch = [...event.changedTouches].find((item) => item.identifier === swipe?.id);
-      if (!touch) return;
-      const dx = touch.clientX - swipe.x;
-      const dy = touch.clientY - swipe.y;
-      if (!swipe.locked) {
-        if (dx <= 0 || Math.abs(dy) >= dx || !event.cancelable) {
-          swipe = null;
-          return;
-        }
-        swipe.locked = true;
-        target.style.transition = "none";
-      }
-      event.preventDefault();
-      const elapsed = event.timeStamp - last.t;
-      if (elapsed > 0) last = { dx, t: event.timeStamp, velocity: (dx - last.dx) / elapsed };
-      target.style.transform = `translate3d(${Math.max(0, dx)}px, 0, 0)`;
-    };
-
-    const handleEnd = (event: TouchEvent) => {
-      if (!swipe?.locked) {
-        swipe = null;
-        return;
-      }
-      const cancelled = event.type === "touchcancel";
-      swipe = null;
-      const width = target.clientWidth;
-      const fresh = event.timeStamp - last.t <= VELOCITY_MAX_AGE_MS;
-      const commit =
-        !cancelled &&
-        (last.dx > width * COMMIT_RATIO || (fresh && last.velocity > COMMIT_VELOCITY));
-      if (commit) settle(width, () => onBackRef.current());
-      else settle(0);
-    };
-
-    target.addEventListener("touchstart", handleStart, { passive: true });
-    target.addEventListener("touchmove", handleMove, { passive: false });
-    target.addEventListener("touchend", handleEnd);
-    target.addEventListener("touchcancel", handleEnd);
+    let dragging = false;
+    const detach = attachTouchDrag(page, {
+      axis: "x",
+      direction: 1,
+      accepts: (touch) => touch.clientX <= EDGE_PX,
+      onTouch: () => {
+        // Laying out the previous page takes longer than a frame, so start before the finger moves.
+        reset();
+        page.dataset.swiping = "";
+        beneathRef.current = showPageSnapshot(keyBeneath(), page);
+        place(0);
+        dragging = false;
+        return false;
+      },
+      onStart: () => {
+        dragging = true;
+      },
+      onRelease: () => {
+        if (!dragging) reset();
+      },
+      onMove: (distance) => place(Math.max(0, distance)),
+      onEnd: (distance, velocity) => {
+        const commit = distance > 0 && isFlick(distance, velocity, page.clientWidth * COMMIT_RATIO);
+        const ease = `${SETTLE_MS}ms cubic-bezier(0.2, 0.8, 0.2, 1)`;
+        place(commit ? page.clientWidth : 0, `translate ${ease}, opacity ${ease}`);
+        timerRef.current = window.setTimeout(() => (commit ? back() : reset()), SETTLE_MS);
+      },
+    });
     return () => {
-      target.removeEventListener("touchstart", handleStart);
-      target.removeEventListener("touchmove", handleMove);
-      target.removeEventListener("touchend", handleEnd);
-      target.removeEventListener("touchcancel", handleEnd);
-      window.clearTimeout(settleTimerRef.current);
-      target.style.transition = "";
-      target.style.transform = "";
+      detach();
+      reset();
     };
-  }, [enabled, targetRef]);
+  }, [enabled, isPhone, pageRef, reset]);
 }
