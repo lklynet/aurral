@@ -216,14 +216,14 @@ export async function fetchAudioRange(
   }
 }
 
-async function downloadRangesToFile(
+export async function fetchWholeAudio(
   direct: DirectAudio,
-  directory: string,
   { signal, timeoutMs }: { signal?: AbortSignal; timeoutMs: number },
-): Promise<{ rawPath: string; info: YtdlpInfo }> {
+  fetchRange?: (url: string, init: RequestInit) => Promise<Response>,
+): Promise<Buffer<ArrayBuffer>> {
   const count = rangeChunkCount(direct.filesize);
   const partSize = Math.ceil(direct.filesize / count);
-  const audio = Buffer.allocUnsafe(direct.filesize);
+  const audio = Buffer.allocUnsafeSlow(direct.filesize);
   const stop = new AbortController();
   const active = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
   try {
@@ -232,7 +232,7 @@ async function downloadRangesToFile(
         const start = index * partSize;
         const chunk = audio.subarray(start, start + partSize);
         const load = () =>
-          fetchAudioRange(direct, start, chunk, buildRangeSignal(timeoutMs, active));
+          fetchAudioRange(direct, start, chunk, buildRangeSignal(timeoutMs, active), fetchRange);
         try {
           await load();
         } catch (error) {
@@ -246,10 +246,19 @@ async function downloadRangesToFile(
   } finally {
     stop.abort();
   }
+  return audio;
+}
+
+async function downloadRangesToFile(
+  direct: DirectAudio,
+  directory: string,
+  options: { signal?: AbortSignal; timeoutMs: number },
+): Promise<{ rawPath: string; info: YtdlpInfo }> {
+  const audio = await fetchWholeAudio(direct, options);
   const rawId = cleanText(direct.info.id).replace(/[^a-zA-Z0-9_-]/g, "") || "track";
   const ext = cleanText(direct.info.ext).replace(/[^a-zA-Z0-9]/g, "") || "m4a";
   const rawPath = path.join(directory, `${rawId}.raw.${ext}`);
-  await fsPromises.writeFile(rawPath, audio, { signal });
+  await fsPromises.writeFile(rawPath, audio, { signal: options.signal });
   return { rawPath, info: direct.info };
 }
 
