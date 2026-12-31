@@ -204,7 +204,7 @@ exit 1`,
       fs.writeFileSync(path.join(root, "VERSION"), "3.6.0\n");
       writeScript(
         path.join(root, "bin/node"),
-        `case "$1" in -e) exit ;; esac
+        `case "$1" in -e) exit ;; -p) echo secret; exit ;; esac
 echo "$PORT|$AURRAL_HOST|$AURRAL_DATA_DIR|$APP_VERSION" >> "${root}/starts"
 n=$(wc -l < "${root}/starts")
 ${server}`,
@@ -213,7 +213,7 @@ ${server}`,
         const file = path.join(root, "starts");
         return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n") : [];
       };
-      const env = { HOME: "/home/lee", PATH: "/usr/bin:/bin" };
+      const env = { HOME: path.join(root, "home"), PATH: "/usr/bin:/bin" };
       return { root, starts, command: path.join(root, "aurral"), env };
     };
 
@@ -223,7 +223,7 @@ ${server}`,
       assert.equal(result.status, 7);
       assert.deepEqual(
         starts(),
-        Array.from({ length: 2 }, () => "3001||/home/lee/.aurral/data|3.6.0"),
+        Array.from({ length: 2 }, () => `3001||${env.HOME}/.aurral/data|3.6.0`),
       );
     });
 
@@ -231,12 +231,29 @@ ${server}`,
       const { command, env, starts } = setup("exit 1");
       spawnSync(
         command,
-        ["serve", "--port", "4000", "--host", "127.0.0.1", "--data-dir", "/data"],
+        ["serve", "--port", "4000", "--host", "127.0.0.1", "--data-dir", `${env.HOME}/data`],
         {
           env: { ...env, PORT: "5000" },
         },
       );
-      assert.deepEqual(starts(), ["4000|127.0.0.1|/data|3.6.0"]);
+      assert.deepEqual(starts(), [`4000|127.0.0.1|${env.HOME}/data|3.6.0`]);
+    });
+
+    test("only a new server gets a setup link, which stays the same until setup is done", () => {
+      const { command, env } = setup("exit 1");
+      const data = path.join(env.HOME, ".aurral/data");
+      const link = path.join(data, "setup-token");
+      spawnSync(command, ["serve"], { env });
+      assert.equal(fs.readFileSync(link, "utf8"), "secret\n");
+      assert.equal(fs.statSync(link).mode & 0o777, 0o600);
+      fs.writeFileSync(link, "kept");
+      spawnSync(command, ["serve"], { env });
+      assert.equal(fs.readFileSync(link, "utf8"), "kept");
+
+      fs.writeFileSync(path.join(data, "aurral.db"), "");
+      fs.rmSync(link);
+      spawnSync(command, ["serve"], { env });
+      assert.equal(fs.existsSync(link), false);
     });
 
     test("stopping it waits for the server to finish, and doesn't start it again", async () => {
@@ -268,12 +285,12 @@ while :; do sleep 0.05; done`,
       fs.mkdirSync(path.join(home, ".aurral"), { recursive: true });
       fs.writeFileSync(
         path.join(home, ".aurral/aurral.env"),
-        "# mine\nPORT=4000\nAURRAL_HOST=127.0.0.1\nAURRAL_DATA_DIR=/my $HOME data",
+        `# mine\nPORT=4000\nAURRAL_HOST=127.0.0.1\nAURRAL_DATA_DIR=${home}/my $HOME data`,
       );
       spawnSync(command, ["serve", "--port", "5000"], {
         env: { ...env, HOME: home, AURRAL_HOST: "" },
       });
-      assert.deepEqual(starts(), ["5000||/my $HOME data|3.6.0"]);
+      assert.deepEqual(starts(), [`5000||${home}/my $HOME data|3.6.0`]);
     });
   });
 
@@ -367,7 +384,7 @@ case "$*" in *is-active*) [ -f "${root}/active" ] ;; esac`,
     });
   });
 
-  test("aurral reset-password doesn't create a database in the wrong folder", () => {
+  test("aurral reset-password only runs on a server that is set up", () => {
     const root = makeTemp();
     fs.copyFileSync(path.join(repo, "packaging/linux/aurral"), path.join(root, "aurral"));
     fs.writeFileSync(path.join(root, "VERSION"), "3.6.0\n");
@@ -382,6 +399,10 @@ case "$*" in *is-active*) [ -f "${root}/active" ] ;; esac`,
     assert.match(wrong.stderr, /no Aurral database/);
     assert.equal(fs.existsSync(path.join(root, "ran")), false);
     fs.writeFileSync(path.join(root, "aurral.db"), "");
+    fs.writeFileSync(path.join(root, "setup-token"), "secret");
+    assert.match(reset(root).stderr, /no admin account yet/);
+    assert.equal(fs.existsSync(path.join(root, "ran")), false);
+    fs.rmSync(path.join(root, "setup-token"));
     assert.equal(reset(root).status, 0);
     assert.ok(fs.existsSync(path.join(root, "ran")));
   });

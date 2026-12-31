@@ -17,14 +17,16 @@ Then start it:
 aurral up
 ```
 
-Aurral prints the address to open, usually `http://localhost:3001` on the same computer. Create the admin account and continue with [First run](/getting-started/first-run/).
+Aurral prints a private setup link. Open it to create the admin account, then continue with [First run](/getting-started/first-run/).
 
 It keeps running in the background and starts again when the computer does. If your account isn't allowed to set that up, Aurral prints the one `sudo` command to run.
 
 It works on 64-bit Intel, AMD, and ARM computers with a glibc distribution, such as Debian, Ubuntu, Fedora, and Arch. On Alpine, use [Docker](/getting-started/docker/). For macOS, Windows, or a Linux computer with a screen, get [Aurral Desktop](/using/desktop/).
 
-:::caution
-Anyone who can reach the address can create the admin account until you do. On a server with a public address, start with `aurral up --host 127.0.0.1` and open it through an SSH tunnel, or block the port in your firewall first. Once you have an account, `aurral up --host 0.0.0.0` opens it to your network.
+:::note
+Until the admin account exists, only someone with the setup link can use the server. Run `aurral up` to see the link again. It stops working once the account is made.
+
+On a server with a public address, passwords and the setup link travel unencrypted over plain `http`. Start with `aurral up --host 127.0.0.1` and open it through an SSH tunnel, or put [HTTPS](/using/music-aurral-org/#your-server-needs-an-https-address) in front.
 :::
 
 ## Commands
