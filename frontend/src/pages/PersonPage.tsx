@@ -213,6 +213,8 @@ export default function PersonPage() {
           { init: { signal } },
         ),
       ),
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[2] === username ? previous : undefined,
     retry: false,
   });
   const person = profile.data ?? null;

@@ -99,7 +99,7 @@ Everything that floats above the page shares one surface: `--aurral-surface-popo
 
 Pages with an artwork wash swap `--aurral-surface-raised`, `--aurral-surface-hover`, and `--aurral-surface-selected` for see-through versions, so controls pick up the color beneath them. The shared floating rules reset them to solid values. A control that sits on artwork uses the solid `--aurral-overlay-raised` and `--aurral-overlay-hover` instead.
 
-Two shared rules near the end of `frontend/src/index.css` apply the surface. One covers menus, popovers, suggestions, and toasts, and the other covers modals. Add a new floating element to the matching selector list instead of setting its border, radius, background, or shadow in its own rule. The shared rules come later in the file, so those values would never show. Tooltips set the surface themselves and use `--aurral-radius-sm`. Build a new menu on an existing menu class such as `.artist-options-menu` when you can. It already has the surface and opens as a bottom sheet on phones. Give an action `LibraryMenuItem` a `description` when it needs context, such as where a queue stopped. It shows as a muted second line.
+Two shared rules near the end of `frontend/src/index.css` apply the surface. One covers menus, popovers, suggestions, and toasts, and the other covers modals. Add a new floating element to the matching selector list instead of setting its border, radius, background, or shadow in its own rule. The shared rules come later in the file, so those values would never show. Tooltips set the surface themselves and use `--aurral-radius-sm`. Build every menu with `LibraryItemMenu`. Give an action `LibraryMenuItem` a `description` when it needs context, such as where a queue stopped. It shows as a muted second line.
 
 `--aurral-surface-field` mixes the raised and hover surfaces equally in Oklab so fields follow the surrounding surface. Use `Select` from `components/Select.tsx` for dropdowns. It opens on the menu surface, and as a bottom sheet on phones. Pass `searchable` when the list is too long to scroll, such as a list of countries.
 
@@ -252,6 +252,16 @@ Use `TooltipButton` for icon-only actions. Its tooltip waits one second on hover
   <RefreshCw aria-hidden="true" />
 </TooltipButton>
 ```
+
+Use `Tabs` from `components/Tabs.tsx` to switch between views or filters on a page. It has one underlined look. Pass `variant="heading"` only where the tabs are the panel's title, as in the player. Pass `panelId` when the tabs control a single panel. Arrow keys move between tabs, and **Enter** or **Space** selects one, so moving through them never loads anything. For links to other pages, use a `nav` with `.artist-tabs` and `.artist-tab` instead.
+
+```jsx
+<Tabs label="Release type" tabs={RELEASE_TABS} value={tab} onChange={setTab} />
+```
+
+Use `LibraryItemMenu` for every menu, including sort and view options. Pass `items`, and use `groupMenuItems` to separate groups. It handles position, focus, arrow keys, **Escape** and the bottom sheet on phones. Set `radio` and `selected` for choices, `href` for links outside Aurral, and `closeBeforeSelect` when an action opens a dialog. Put form fields in a dialog, not in the menu.
+
+The linter rejects `role="tablist"`, `role="tab"` and `role="menu"` outside these two components.
 
 Use `Tooltip` for a tooltip on another element. A `Tooltip` opens on hover and on keyboard focus, but not on a mouse click that moves focus. The linter rejects native `title` tooltips on HTML elements. Keep `iframe` titles, because they name the frame for assistive technology.
 

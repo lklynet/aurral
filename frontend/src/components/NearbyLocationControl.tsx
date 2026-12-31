@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ChevronDown, Locate, MapPin } from "./icons";
-import { PopupBackdrop } from "./PopupBackdrop";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { ChevronDown, Locate, MapPin, X } from "./icons";
+import { groupMenuItems, LibraryItemMenu } from "./LibraryItemMenu";
+import { ModalShell } from "./PlaylistModals";
 
 import type { useNearbyShows } from "../hooks/useNearbyShows";
 
@@ -21,163 +22,141 @@ function isZipDraftValid(zip: string, country: string) {
   return !trimmedCountry || /^[A-Za-z]{2}$/.test(trimmedCountry);
 }
 
-function NearbyZipForm({
+function NearbyLocationDialog({
   location,
   onChange,
-  onCancel,
-}: Pick<NearbyLocationControlProps, "location" | "onChange"> & { onCancel: () => void }) {
+  onClose,
+}: Pick<NearbyLocationControlProps, "location" | "onChange"> & { onClose: () => void }) {
   const initial = location?.source === "zip" ? location : null;
-  const [zipDraft, onZipChange] = useState(initial?.postalCode ?? "");
-  const [countryDraft, onCountryChange] = useState(initial?.countryCode ?? "");
-  const zipInputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    zipInputRef.current?.focus();
-  }, []);
-  const onSave = () => {
-    if (!isZipDraftValid(zipDraft, countryDraft)) return;
-    onChange({ mode: "zip", zip: zipDraft.trim(), country: countryDraft.trim().toUpperCase() });
-    onCancel();
+  const [zip, setZip] = useState(initial?.postalCode ?? "");
+  const [country, setCountry] = useState(initial?.countryCode ?? "");
+  const zipRef = useRef<HTMLInputElement>(null);
+  const id = useId();
+  const valid = isZipDraftValid(zip, country);
+  const save = () => {
+    if (!valid) return;
+    onChange({ mode: "zip", zip: zip.trim(), country: country.trim().toUpperCase() });
+    onClose();
   };
-  const handleEnter = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== "Enter") return;
-    event.preventDefault();
-    onSave();
+  const saveOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter" && !event.nativeEvent.isComposing) save();
   };
   return (
-    <div className="artist-nearby-zip-editor artist-nearby-zip-editor--menu">
-      <div className="artist-nearby-zip-editor__field">
-        <label htmlFor="nearby-location-zip">ZIP or postal code</label>
-        <input
-          ref={zipInputRef}
-          id="nearby-location-zip"
-          type="text"
-          value={zipDraft}
-          onChange={(event) => onZipChange(event.target.value)}
-          onKeyDown={handleEnter}
-          className="artist-nearby-zip-editor__input"
-          placeholder="ZIP or postal code"
-        />
+    <ModalShell
+      open
+      title="Enter a location"
+      className="playlist-modal--create"
+      initialFocusRef={zipRef}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn btn-primary" disabled={!valid} onClick={save}>
+            Save
+          </button>
+        </>
+      }
+    >
+      <div className="playlist-modal__fields">
+        <div>
+          <label className="playlist-field__label" htmlFor={id}>
+            ZIP or postal code
+          </label>
+          <input
+            ref={zipRef}
+            id={id}
+            className="input input--tall"
+            value={zip}
+            onChange={(event) => setZip(event.target.value)}
+            onKeyDown={saveOnEnter}
+          />
+        </div>
+        <div>
+          <label className="playlist-field__label" htmlFor={`${id}-country`}>
+            Country code <span className="playlist-field__optional">(optional)</span>
+          </label>
+          <input
+            id={`${id}-country`}
+            className="input input--tall"
+            value={country}
+            onChange={(event) => setCountry(event.target.value)}
+            onKeyDown={saveOnEnter}
+            placeholder="e.g. FR"
+            maxLength={2}
+            autoCapitalize="characters"
+            autoComplete="country"
+          />
+        </div>
       </div>
-      <div className="artist-nearby-zip-editor__field">
-        <label htmlFor="nearby-location-country">Country code (optional)</label>
-        <input
-          id="nearby-location-country"
-          type="text"
-          value={countryDraft}
-          onChange={(event) => onCountryChange(event.target.value)}
-          onKeyDown={handleEnter}
-          className="artist-nearby-zip-editor__input"
-          placeholder="e.g. FR"
-          maxLength={2}
-          autoCapitalize="characters"
-          autoComplete="country"
-        />
-      </div>
-      <div className="artist-nearby-zip-editor__actions">
-        <button type="button" onClick={onCancel} className="btn btn-secondary btn-sm">
-          Cancel
-        </button>
-        <button
-          type="button"
-          onClick={onSave}
-          className="btn btn-primary btn-sm"
-          disabled={!isZipDraftValid(zipDraft, countryDraft)}
-        >
-          Save
-        </button>
-      </div>
-    </div>
+    </ModalShell>
   );
 }
 
 function NearbyLocationControl({ location, disabled, onChange }: NearbyLocationControlProps) {
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [showZipForm, setShowZipForm] = useState(false);
+  const [editing, setEditing] = useState(false);
   const cityLabel = getNearbyCityLabel(location);
 
-  const closeMenu = () => {
-    setMenuOpen(false);
-    setShowZipForm(false);
-  };
-
-  const trigger = {
-    ref: triggerRef,
-    type: "button",
-    disabled,
-    "aria-haspopup": "menu",
-    "aria-expanded": menuOpen,
-    onClick: () => (menuOpen ? closeMenu() : setMenuOpen(true)),
-  } as const;
   return (
-    <div className="artist-nearby-location">
-      {location ? (
-        <button
-          {...trigger}
-          className={`artist-nearby-badge${menuOpen ? " is-open" : ""}`}
-          aria-label={`Location: ${cityLabel}`}
-        >
-          <span>{cityLabel}</span>
-          <ChevronDown
-            className={`artist-icon-xs artist-nearby-badge__chevron${menuOpen ? " artist-chevron--open" : ""}`}
-            aria-hidden="true"
-          />
-        </button>
-      ) : (
-        <button {...trigger} className="btn btn-primary btn-sm">
-          <MapPin className="artist-icon-sm" aria-hidden="true" />
-          Choose location
-        </button>
-      )}
-      {menuOpen && (
-        <>
-          <PopupBackdrop onClose={closeMenu} returnFocusTo={triggerRef} />
-          <div
-            className="artist-dropdown artist-dropdown--right artist-nearby-location__menu"
-            role="menu"
-          >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onChange({ mode: "ip" });
-                closeMenu();
-              }}
-              className={`artist-menu-item${location?.source === "ip" ? " is-active" : ""}`}
-            >
-              <span className="artist-menu-item__label">
-                <Locate className="artist-icon-sm" aria-hidden="true" />
-                Your location
-              </span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => setShowZipForm(true)}
-              className={`artist-menu-item${location?.source === "zip" ? " is-active" : ""}`}
-            >
-              Enter a location
-            </button>
-            {location && (
-              <button
-                type="button"
-                role="menuitem"
-                className="artist-menu-item"
-                onClick={() => {
-                  onChange({ mode: "none" });
-                  closeMenu();
-                }}
-              >
-                Clear location
-              </button>
-            )}
-            {showZipForm && (
-              <NearbyZipForm location={location} onChange={onChange} onCancel={closeMenu} />
-            )}
-          </div>
-        </>
-      )}
-    </div>
+    <>
+      <LibraryItemMenu
+        label="Location"
+        triggerLabel={location ? `Location: ${cityLabel}` : "Choose location"}
+        triggerClassName={location ? "artist-nearby-badge" : "btn btn-primary btn-sm"}
+        triggerIcon={
+          location ? (
+            <>
+              {cityLabel}
+              <ChevronDown className="artist-icon-xs" aria-hidden="true" />
+            </>
+          ) : (
+            <>
+              <MapPin className="artist-icon-sm" aria-hidden="true" />
+              Choose location
+            </>
+          )
+        }
+        contextMenu={false}
+        disabled={disabled}
+        items={groupMenuItems(
+          [
+            {
+              id: "ip",
+              label: "Your location",
+              icon: Locate,
+              radio: true,
+              selected: location?.source === "ip",
+              onSelect: () => onChange({ mode: "ip" }),
+            },
+            {
+              id: "zip",
+              label: "Enter a location",
+              icon: MapPin,
+              radio: true,
+              selected: location?.source === "zip",
+              closeBeforeSelect: true,
+              onSelect: () => setEditing(true),
+            },
+          ],
+          [
+            location && {
+              id: "clear",
+              label: "Clear location",
+              icon: X,
+              onSelect: () => onChange({ mode: "none" }),
+            },
+          ],
+        )}
+      />
+      {editing ? (
+        <NearbyLocationDialog
+          location={location}
+          onChange={onChange}
+          onClose={() => setEditing(false)}
+        />
+      ) : null}
+    </>
   );
 }
 

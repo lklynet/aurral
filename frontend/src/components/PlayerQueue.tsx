@@ -48,6 +48,7 @@ const LoungeListenerQueueList = lazy(() =>
   import("./LoungeControls").then((module) => ({ default: module.LoungeListenerQueueList })),
 );
 import { PANEL_VIEWS, type PlayerPanelView, type PlayerRailState } from "./PlayerRailShell";
+import { tabId, Tabs } from "./Tabs";
 
 export { type PlayerRailState };
 
@@ -562,7 +563,7 @@ export const PlayerQueuePanel = memo(function PlayerQueuePanel({
   rail: PlayerRailState;
 }) {
   const { currentTrack, activeSource } = useAudioQueue();
-  const tabsId = useId();
+  const panelId = useId();
   const playingFrom = activeSource?.label;
   const [managingFriends, setManagingFriends] = useState(false);
   const friends = useFriends(rail.view === "friends");
@@ -581,22 +582,14 @@ export const PlayerQueuePanel = memo(function PlayerQueuePanel({
       }}
     >
       <div className="player-queue__header">
-        <div className="player-queue__tabs" role="tablist" aria-label="Player panel">
-          {PANEL_VIEWS.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              role="tab"
-              id={`${tabsId}-${entry.id}`}
-              aria-selected={view === entry.id}
-              aria-controls={`${tabsId}-panel`}
-              className={`player-queue__tab${view === entry.id ? " is-active" : ""}`}
-              onClick={() => rail.setView(entry.id)}
-            >
-              {entry.label}
-            </button>
-          ))}
-        </div>
+        <Tabs
+          variant="heading"
+          label="Player panel"
+          tabs={PANEL_VIEWS}
+          value={view}
+          onChange={rail.setView}
+          panelId={panelId}
+        />
         {view === "friends" && friends.data?.state === "linked" ? (
           <TooltipButton
             label="Add friends"
@@ -615,9 +608,9 @@ export const PlayerQueuePanel = memo(function PlayerQueuePanel({
         </TooltipButton>
       </div>
       <div
-        id={`${tabsId}-panel`}
+        id={panelId}
         role="tabpanel"
-        aria-labelledby={`${tabsId}-${view}`}
+        aria-labelledby={tabId(panelId, view)}
         className="player-queue__view"
       >
         <PlayerRailTabPanel
