@@ -34,6 +34,7 @@ import {
 import {
   albumTracksStmt,
   linkLibraryAlbumTrack,
+  listedIsrc,
   matchLibraryAlbumTrack,
   rekeyLibraryAlbum,
   syncLibrarySearchAlbumAndTracks,
@@ -204,6 +205,18 @@ export function getUntaggedLibraryAlbums({ retry = false }: { retry?: boolean } 
 }
 
 export type UntaggedLibraryAlbum = ReturnType<typeof getUntaggedLibraryAlbums>[number];
+
+const albumFileTagsStmt = db.prepare<[number], Pick<LibraryTracksRow, "metadata_json">>(
+  `SELECT track.metadata_json FROM library_album_tracks AS link
+   JOIN library_tracks AS track ON track.id = link.track_id
+   WHERE link.album_id = ? AND EXISTS (
+     SELECT 1 FROM library_media_files AS media
+     WHERE media.track_id = track.id AND media.album_id = link.album_id AND media.available = 1
+   )`,
+);
+
+export const getLibraryAlbumIsrcs = (albumId: number) =>
+  albumFileTagsStmt.all(albumId).flatMap((track) => listedIsrc(track) ?? []);
 
 export function noteLibraryAlbumLookup(albumId: number, basis: string) {
   db.prepare<[string, number]>(

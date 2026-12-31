@@ -1,6 +1,6 @@
 import "../helpers/unpacedMetadata.ts";
-import { stubMissingMusicbrainz } from "../helpers/stubFetch.ts";
-import { afterAll, beforeEach, test, vi } from "vite-plus/test";
+import { json, stubFetch, stubMissingMusicbrainz } from "../helpers/stubFetch.ts";
+import { afterAll, beforeEach, test, vi, type TestContext } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import path from "node:path";
@@ -29,6 +29,7 @@ const [
   { clearMetadataProviderCaches, getAlbumByMbid },
   { retagLibraryAlbum },
   { matchLibraryTrack },
+  { scanConfiguredLibrary },
 ] = await setupIsolatedBackend(
   "library-isrc-import",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -40,6 +41,7 @@ const [
   () => import("../../backend/services/providers/metadataProvider.ts"),
   () => import("../../backend/services/libraryFiles/editionRetag.ts"),
   () => import("../../backend/services/libraryFiles/trackMatch.ts"),
+  () => import("../../backend/services/libraryIndexService.ts"),
 );
 
 const root = resolveDownloadRoot();
@@ -417,4 +419,73 @@ test("edition retagging and explicit track matching write formatted catalog genr
   assert.equal("error" in matched, false);
   const afterMatch = await parseFile(albumFile);
   assert.deepEqual(afterMatch.common.genres, ["Ambient", "Downtempo", "Electronic"]);
+});
+
+async function scanUntaggedAlbum(t: TestContext, songs: { title: string; isrc?: string }[]) {
+  const fetchBefore = globalThis.fetch;
+  stubFetch(t, (url, init) =>
+    url.hostname === "musicbrainz.org" && url.pathname === "/ws/2/release-group"
+      ? json({ count: 0, "release-groups": [] })
+      : fetchBefore(url, init),
+  );
+  const album = "The Legacy Collection: Daybreak";
+  for (const [index, { title, isrc }] of songs.entries()) {
+    await makeTrack(path.join(outside, album, `0${index + 1}.flac`), {
+      albumartist: "Various Artists",
+      artist: "Solaris",
+      album,
+      title,
+      track: String(index + 1),
+      ...(isrc && { ISRC: isrc }),
+    });
+  }
+  const scan = () => scanConfiguredLibrary({ musicRoot: outside, includeReadOnly: false });
+  await scan();
+  return {
+    scan,
+    releaseGroups: db
+      .prepare<[], string | null>("SELECT release_group_mbid FROM library_albums")
+      .pluck()
+      .all(),
+  };
+}
+
+test("an album whose title finds nothing takes the release group most of its songs' ISRCs name", async (t) => {
+  const { scan, releaseGroups } = await scanUntaggedAlbum(t, [
+    { title: "First Light", isrc: "USAAA2400001" },
+    { title: "Second Wind", isrc: "US-AAA-24-00002" },
+    { title: "Unreleased Demo" },
+  ]);
+
+  assert.deepEqual(releaseGroups, [albumARg]);
+  assert.deepEqual(idRequests, [["isrc:USAAA2400001", "isrc:USAAA2400002"]]);
+  await scan();
+  assert.equal(idRequests.length, 1);
+});
+
+test.for([
+  ["one song", [{ title: "First Light", isrc: "USAAA2400001" }]],
+  [
+    "songs from different albums",
+    [
+      { title: "First Light", isrc: "USAAA2400001" },
+      { title: "Midnight Run", isrc: "USBBB2400001" },
+    ],
+  ],
+  [
+    "half of its songs",
+    [
+      { title: "First Light", isrc: "USAAA2400001" },
+      { title: "Second Wind", isrc: "USAAA2400002" },
+      { title: "Unreleased Demo" },
+      { title: "Another Demo" },
+    ],
+  ],
+] as const)("ISRCs of only %s leave an album unidentified", async ([, songs], t) => {
+  const { scan, releaseGroups } = await scanUntaggedAlbum(t, [...songs]);
+
+  assert.deepEqual(releaseGroups, [null]);
+  const asked = idRequests.length;
+  await scan();
+  assert.equal(idRequests.length, asked);
 });

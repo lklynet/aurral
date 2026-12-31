@@ -1377,7 +1377,7 @@ type AlbumTrackQuery = {
   durationMs?: number | null;
 };
 
-const listedIsrc = (track: MatchableTrack) => {
+export const listedIsrc = (track: Pick<MatchableTrack, "metadata_json">) => {
   const { tags } = readRawLibraryMetadata(track.metadata_json);
   return isRecord(tags) ? readIsrc(tags.isrcs) : null;
 };

@@ -39,6 +39,7 @@ export {
   chooseLibraryAlbumRelease,
   findHandMatchedLibraryAlbum,
   getLibraryAlbumsToList,
+  getLibraryAlbumIsrcs,
   getUntaggedLibraryAlbums,
   isLibraryAlbumReleaseGroup,
   LIBRARY_TRACK_LIST_RULE,

@@ -17,6 +17,7 @@ import {
   getAvailableLibraryMediaPaths,
   getLibraryMediaPaths,
   chooseLibraryAlbumRelease,
+  getLibraryAlbumIsrcs,
   getLibraryAlbumsToList,
   getUnresolvedLibraryArtists,
   getUntaggedLibraryAlbums,
@@ -34,6 +35,7 @@ import {
 import {
   getAlbumByMbid,
   getCachedAlbumByMbid,
+  lookupIds,
   resolveAlbumByArtistAndTitle,
 } from "./providers/metadataProvider.ts";
 import { selectAlbumRelease } from "./providers/metadataRanking.ts";
@@ -293,22 +295,36 @@ function holdsMostSongs(album: UntaggedLibraryAlbum, group: NormalizedAlbum) {
   return held.length * 2 >= album.files.length;
 }
 
+// The catalogue names one album per recording, its best-known one. A song from
+// a compilation names another album, so one song never decides.
+async function releaseGroupOfMostIsrcs(album: UntaggedLibraryAlbum) {
+  const isrcs = getLibraryAlbumIsrcs(album.id);
+  if (isrcs.length < 2 || isrcs.length * 2 <= album.files.length) return null;
+  const found = await lookupIds(isrcs.map((isrc) => `isrc:${isrc}`));
+  const songs = Map.groupBy(found.values(), ({ albumMbid }) => albumMbid);
+  for (const [albumMbid, { length }] of songs) {
+    if (albumMbid && length >= 2 && length * 2 > album.files.length) return albumMbid;
+  }
+  return null;
+}
+
 // An untagged album of a linked artist takes the release group of its title
-// that holds at least half of its songs, so it lists its tracks like a tagged
-// album.
+// that holds at least half of its songs, or the one most of its songs' ISRCs
+// name, so it lists its tracks like a tagged album.
 async function matchUntaggedLibraryAlbums(retry: boolean) {
   let changed = false;
   for (const album of getUntaggedLibraryAlbums({ retry })) {
     let releaseGroup;
     try {
-      releaseGroup = await resolveAlbumByArtistAndTitle({
-        artistName: album.artistName,
-        artistMbid: album.artistMbid,
-        albumTitle: album.title,
-        releaseYear: album.releaseDate,
-        holds: async (id) =>
-          holdsMostSongs(album, await getAlbumByMbid(id, { withFallbackReleases: true })),
-      });
+      releaseGroup =
+        (await resolveAlbumByArtistAndTitle({
+          artistName: album.artistName,
+          artistMbid: album.artistMbid,
+          albumTitle: album.title,
+          releaseYear: album.releaseDate,
+          holds: async (id) =>
+            holdsMostSongs(album, await getAlbumByMbid(id, { withFallbackReleases: true })),
+        })) ?? (await releaseGroupOfMostIsrcs(album));
     } catch (error) {
       logProviderUnavailable(
         "Stopped matching untagged albums; metadata provider unavailable",
