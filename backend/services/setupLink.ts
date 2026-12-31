@@ -5,7 +5,7 @@ import { resolveAurralDataDir } from "../config/data-dir.ts";
 import { dbOps } from "../db/helpers/index.ts";
 
 // Until setup is done, the API is open so the first visitor can create the admin account. When
-// packaging/linux/aurral leaves this file for a new server, only the visitor with its link gets in.
+// packaging/server/aurral leaves this file for a new server, only the visitor with its link gets in.
 const FILE = path.join(resolveAurralDataDir(), "setup-token");
 const COOKIE = "aurral_setup";
 

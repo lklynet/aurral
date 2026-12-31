@@ -139,7 +139,7 @@ export default defineConfig({
           collapsed: true,
           items: [
             { slug: "getting-started/docker" },
-            { slug: "getting-started/linux" },
+            { slug: "getting-started/server" },
             { slug: "getting-started/storage" },
             { slug: "getting-started/first-run" },
           ],

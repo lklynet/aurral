@@ -1,12 +1,27 @@
 #!/bin/sh
-# The `aurral` command in the Linux server download. desktop/scripts/dist.ts packs it beside the server.
+# The `aurral` command in the Linux and Mac server downloads. desktop/scripts/dist.ts packs it beside the server.
 set -eu
 
 root=$(dirname "$(readlink -f "$0")")
 home="$HOME/.aurral"
 settings="$home/aurral.env"
-service="$HOME/.config/systemd/user/aurral.service"
 update_log="$home/update.log"
+mac=
+if [ "$(uname -s)" = Darwin ]; then
+  mac=1
+  service="$HOME/Library/LaunchAgents/org.aurral.server.plist"
+  # launchd's name for the login session that runs the service.
+  session="gui/$(id -u)"
+  log="$home/aurral.log"
+  read_log="cat $log"
+  follow_log="tail -f $log"
+  starts="when you log in"
+else
+  service="$HOME/.config/systemd/user/aurral.service"
+  read_log="journalctl --user -u aurral"
+  follow_log="$read_log -f"
+  starts="at boot"
+fi
 # Node needs libatomic, which many servers don't have.
 export LD_LIBRARY_PATH="$root/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
@@ -14,7 +29,7 @@ usage() {
   cat <<EOF
 Usage: aurral <command>
 
-  up                    Run Aurral in the background, and start it at boot
+  up                    Run Aurral in the background, and start it $starts
   down                  Stop running it in the background
   serve                 Run it in this terminal until you press Ctrl+C
   update [version]      Install the newest stable version, or the one you name
@@ -45,17 +60,27 @@ services() {
   XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" systemctl --user "$@"
 }
 
+# Runs an update outside the service, which stops during the update.
+detach() {
+  if [ -n "$mac" ]; then
+    # The service's environment has its old settings, which would win over the saved ones.
+    # shellcheck disable=SC2016
+    exec env -u PORT -u AURRAL_HOST -u AURRAL_DATA_DIR "$root/bin/node" -e \
+      'child_process.spawn("sh", process.argv.slice(1), { detached: true, stdio: "ignore" }).unref()' -- "$@"
+  fi
+  exec systemd-run --user --quiet --collect --unit=aurral-update sh "$@"
+}
+
 command="${1:-}"
 case "$command" in
   serve | up | down | reset-password) shift ;;
   update)
-    # The update button uses this. It runs outside the service, which stops during the update.
+    # The update button uses this.
     if [ "${2:-}" = --detach ] && [ $# -eq 3 ]; then
-      ! services is-active --quiet aurral-update || fail "an update is already running" 1
+      [ -n "$mac" ] || ! services is-active --quiet aurral-update || fail "an update is already running" 1
       echo "Updating to $3" >"$update_log"
       # shellcheck disable=SC2016
-      exec systemd-run --user --quiet --collect --unit=aurral-update sh -c \
-        '"$1" update "$2" >>"$3" 2>&1; echo "exit $?" >>"$3"' sh "$root/aurral" "$3" "$update_log"
+      detach -c '"$1" update "$2" >>"$3" 2>&1; echo "exit $?" >>"$3"' sh "$root/aurral" "$3" "$update_log"
     fi
     [ $# -le 2 ] || fail "update takes one version, such as 3.6.0"
     case "${2:-}" in -h | --help) usage; exit ;; esac
@@ -106,8 +131,9 @@ export APP_VERSION PATH="$root/bin:$PATH" AURRAL_MANAGED_SLSKD=1
 export FONTCONFIG_FILE="${FONTCONFIG_FILE:-$root/fonts/fonts.conf}"
 # slskd stops at startup without the ICU library unless this is set.
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
-case "$(uname -m)" in
-  aarch64 | arm64) ytdlp=yt-dlp_linux_aarch64 ;;
+case "$(uname -sm)" in
+  Darwin*) ytdlp=yt-dlp_macos.zip ;;
+  *aarch64 | *arm64) ytdlp=yt-dlp_linux_aarch64 ;;
   *) ytdlp=yt-dlp_linux ;;
 esac
 export AURRAL_YTDLP_ASSET="${AURRAL_YTDLP_ASSET:-$ytdlp}"
@@ -169,6 +195,20 @@ answers() {
   '
 }
 
+# Makes sure this account can run a service, and that it keeps running where that takes a setting.
+prepare_service() {
+  if [ -n "$mac" ]; then
+    launchctl print "$session" >/dev/null 2>&1 ||
+      fail "$(id -un) has to be logged in on this Mac's own screen. Log in there, then try again. Or use \"aurral serve\" instead." 1
+    return
+  fi
+  # Without this, systemd stops the account's services at logout and doesn't start them at boot.
+  # Some systems only let an admin turn it on.
+  loginctl --no-ask-password enable-linger "$(id -un)" >/dev/null 2>&1 ||
+    [ "$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null)" = yes ] || stays=
+  reach_systemd
+}
+
 reach_systemd() {
   tries=0
   until services daemon-reload 2>/dev/null; do
@@ -182,30 +222,50 @@ reach_systemd() {
   done
 }
 
-up() {
-  # Without this, systemd stops the account's services at logout and doesn't start them at boot.
-  # Some systems only let an admin turn it on.
-  stays=1
-  loginctl --no-ask-password enable-linger "$(id -un)" >/dev/null 2>&1 ||
-    [ "$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null)" = yes ] || stays=
-  reach_systemd
-  # A running Aurral holds its own port, so only check the address with a free one.
-  check_port=$PORT
-  if services is-active --quiet aurral && grep -qsxF "PORT=$PORT" "$settings"; then check_port=0; fi
-  can_listen "$check_port" || exit 1
+is_running() {
+  if [ -n "$mac" ]; then
+    launchctl print "$session/org.aurral.server" 2>/dev/null | grep -q '^[[:space:]]*pid = '
+  else
+    services is-active --quiet aurral
+  fi
+}
 
-  mkdir -p "$home" "${service%/*}"
-  # People keep secrets here, such as OIDC_CLIENT_SECRET.
-  (umask 077 && : >"$settings.new")
-  {
-    [ ! -f "$settings" ] || grep -vE '^(PORT|AURRAL_HOST|AURRAL_DATA_DIR)=' "$settings" || true
-    printf '%s\n' "PORT=$PORT" "AURRAL_HOST=$AURRAL_HOST" "AURRAL_DATA_DIR=$AURRAL_DATA_DIR"
-  } >>"$settings.new"
-  mv "$settings.new" "$settings"
+has_crashed() {
+  if [ -n "$mac" ]; then
+    ! launchctl print "$session/org.aurral.server" 2>/dev/null | grep -q 'last exit code = (never exited)'
+  else
+    ! services is-active --quiet aurral
+  fi
+}
+
+write_service() {
+  mkdir -p "${service%/*}"
+  if [ -n "$mac" ]; then
+    folder=$(printf %s "$home" | sed 's/&/\&amp;/g; s/</\&lt;/g')
+    cat >"$service" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>org.aurral.server</string>
+  <key>ProgramArguments</key>
+  <array><string>$folder/current/aurral</string><string>serve</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>AURRAL_BACKGROUND</key><string>1</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ExitTimeOut</key><integer>90</integer>
+  <key>StandardOutPath</key><string>$folder/aurral.log</string>
+  <key>StandardErrorPath</key><string>$folder/aurral.log</string>
+</dict>
+</plist>
+EOF
+    return
+  fi
   cat >"$service" <<EOF
 [Unit]
 Description=Aurral
-Documentation=https://docs.aurral.org/getting-started/linux/
+Documentation=https://docs.aurral.org/getting-started/server/
 
 [Service]
 Environment=AURRAL_BACKGROUND=1
@@ -217,23 +277,73 @@ KillMode=mixed
 [Install]
 WantedBy=default.target
 EOF
+}
+
+stop_service() {
+  if [ -n "$mac" ]; then
+    # This can return before the server has finished stopping.
+    while launchctl print "$session/org.aurral.server" >/dev/null 2>&1; do
+      launchctl bootout "$session/org.aurral.server" 2>/dev/null || sleep 1
+    done
+  else
+    services stop aurral
+  fi
+}
+
+start_service() {
+  if [ -n "$mac" ]; then
+    stop_service
+    [ ! -f "$log" ] || mv "$log" "$log.old"
+    launchctl enable "$session/org.aurral.server"
+    launchctl bootstrap "$session" "$service" ||
+      fail "macOS didn't start Aurral. Check that it's allowed in System Settings > General > Login Items & Extensions." 1
+  else
+    started=$(date +%s)
+    services daemon-reload
+    services --quiet enable aurral
+    services restart aurral
+  fi
+}
+
+show_log() {
+  if [ -n "$mac" ]; then
+    tail -n 20 "$log"
+  else
+    journalctl --user -u aurral --since "@$started" -n 20 --no-pager -o cat
+  fi
+}
+
+up() {
+  stays=1
+  prepare_service
+  # A running Aurral holds its own port, so only check the address with a free one.
+  check_port=$PORT
+  if is_running && grep -qsxF "PORT=$PORT" "$settings"; then check_port=0; fi
+  can_listen "$check_port" || exit 1
+
+  mkdir -p "$home"
+  # People keep secrets here, such as OIDC_CLIENT_SECRET.
+  (umask 077 && : >"$settings.new")
+  {
+    [ ! -f "$settings" ] || grep -vE '^(PORT|AURRAL_HOST|AURRAL_DATA_DIR)=' "$settings" || true
+    printf '%s\n' "PORT=$PORT" "AURRAL_HOST=$AURRAL_HOST" "AURRAL_DATA_DIR=$AURRAL_DATA_DIR"
+  } >>"$settings.new"
+  mv "$settings.new" "$settings"
+  write_service
 
   make_setup_link
   echo "Starting Aurral $APP_VERSION"
-  since=$(date +%s)
-  services daemon-reload
-  services --quiet enable aurral
-  services restart aurral
+  start_service
   tries=0
   until answers; do
-    if ! services is-active --quiet aurral; then
-      services stop aurral
-      journalctl --user -u aurral --since "@$since" -n 20 --no-pager -o cat >&2 2>/dev/null || true
-      fail "Aurral $APP_VERSION stopped while it was starting. To see why: journalctl --user -u aurral" 1
+    if has_crashed; then
+      stop_service
+      show_log >&2 2>/dev/null || true
+      fail "Aurral $APP_VERSION stopped while it was starting. To see why: $read_log" 1
     fi
     tries=$((tries + 1))
     if [ "$tries" -ge 300 ]; then
-      echo "Aurral is still starting. To see what it's doing: journalctl --user -u aurral -f"
+      echo "Aurral is still starting. To see what it's doing: $follow_log"
       return
     fi
     sleep 1
@@ -241,7 +351,7 @@ EOF
   echo
   show_addresses
   if [ -n "$stays" ]; then
-    echo "It runs in the background and starts at boot. To stop it: aurral down"
+    echo "It runs in the background and starts $starts. To stop it: aurral down"
   else
     echo "It stops when you log out. To keep it running and start it at boot, run:"
     printf '\n  sudo loginctl enable-linger %s\n' "$(id -un)"
@@ -252,11 +362,16 @@ case "$command" in
   up) up; exit ;;
   down)
     [ -f "$service" ] || fail "Aurral isn't running in the background" 1
-    reach_systemd
-    services --quiet disable --now aurral
-    rm -f "$service"
-    services daemon-reload
-    echo "Aurral is stopped and won't start at boot. Your data is still in $AURRAL_DATA_DIR"
+    if [ -n "$mac" ]; then
+      stop_service
+      rm -f "$service"
+    else
+      reach_systemd
+      services --quiet disable --now aurral
+      rm -f "$service"
+      services daemon-reload
+    fi
+    echo "Aurral is stopped and won't start $starts. Your data is still in $AURRAL_DATA_DIR"
     exit
     ;;
   reset-password)

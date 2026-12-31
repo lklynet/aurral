@@ -151,3 +151,10 @@ jobs:
         if: always() && runner.environment == 'self-hosted'
         shell: bash
         run: rm -rf desktop/release desktop/build/server "${RUNNER_TEMP}/AuthKey.p8"
+
+  mac-server:
+    if: ${{ !inputs.sign }}
+    needs: build
+    uses: ./.github/workflows/mac-server.yml
+    with:
+      version: ${{ inputs.version }}
