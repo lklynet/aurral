@@ -12,7 +12,7 @@ import { findTrackLyrics, saveSyncedSidecar } from "../backend/services/lyricsSe
 import { testUser } from "./helpers/userFixtures.ts";
 
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), "aurral-lyrics-sync-"));
-process.env.DOWNLOAD_FOLDER = dir;
+process.env.LIBRARY_FOLDER = dir;
 const filePath = path.join(dir, "02 Tide Line.flac");
 const sidecar = path.join(dir, "02 Tide Line.lrc");
 const track = { artist: "Harbor Lights", title: "Tide Line", album: "Small Hours" };
