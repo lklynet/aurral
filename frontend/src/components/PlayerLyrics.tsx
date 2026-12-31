@@ -8,7 +8,7 @@ import { queryKeys } from "../queryClient";
 import { lyricsClient } from "../utils/api/clients/lyrics";
 import { groupLyricLines } from "../utils/lyricsGroups.ts";
 
-const TICK_MS = 250;
+const TICK_MS = 100;
 const MANUAL_SCROLL_HOLD_MS = 3000;
 
 type PlayerTrack = NonNullable<ReturnType<typeof useAudioQueue>["currentTrack"]>;
@@ -82,10 +82,13 @@ export default function PlayerLyrics({
     if (!list || !line || Date.now() - manualScrollAt.current < MANUAL_SCROLL_HOLD_MS) return;
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     list.scrollTo({
-      top: line.offsetTop - list.clientHeight / 2 + line.offsetHeight / 2,
+      top:
+        variant === "sheet"
+          ? line.offsetTop - list.clientHeight / 4
+          : line.offsetTop - list.clientHeight / 2 + line.offsetHeight / 2,
       behavior: reduceMotion ? "auto" : "smooth",
     });
-  }, [active]);
+  }, [active, variant]);
 
   const className = `player-lyrics player-lyrics--${variant}`;
 

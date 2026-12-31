@@ -354,7 +354,7 @@ function collectSurfaceAndCaseFindings(
         filePath,
         line,
         "aurral/no-backdrop-blur",
-        "blurs the surface behind a floating element; floating surfaces in Aurral are solid with no backdrop blur.",
+        "blurs the surface behind a floating element; floating surfaces in Aurral are solid. Only the phone shell is glass, through --aurral-glass-filter.",
       ),
     );
   }

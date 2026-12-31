@@ -16,6 +16,21 @@ test("each artist shows in one section, and the best matches keep their place", 
   assert.deepEqual(split("AXEYZ"), ["XEY", "ABC", "DFGH"]);
 });
 
+test("a scrolling recent row can be short, but not nearly empty", () => {
+  const split = (recent: string) =>
+    names(
+      discoverSections(
+        feed,
+        [...recent].map((name) => pick(name)),
+        new Set(),
+        3,
+        2,
+      ).recent,
+    );
+  assert.equal(split("XY"), "XY");
+  assert.equal(split("X"), "");
+});
+
 test("a recent row that can't be filled gives its artists back to the feed", () => {
   assert.deepEqual(split("EX"), ["", "ABC", "DEFGH"]);
   assert.deepEqual(split("DEX", ["x"]), ["", "ABC", "DEFGH"]);

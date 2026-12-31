@@ -5,6 +5,7 @@ import { libraryAlbumPath } from "../../../lib/albumPath.ts";
 import { DiscoverRail } from "../components/DiscoverRail";
 import { ShowFeedTile } from "../components/DiscoverFeed";
 import { AlbumCard } from "../components/AlbumCard";
+import { GUEST } from "../utils/server.ts";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 import { useAuth } from "../contexts/AuthContext";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
@@ -27,6 +28,7 @@ import { useReleaseAlbumAction } from "./useReleaseAlbumAction";
 const NearbyLocationControl = lazy(() => import("../components/NearbyLocationControl"));
 
 const recentAlbums = { kind: "albums", page: 1, pageSize: 20, sort: "newest" } as const;
+const playedAlbums = { kind: "albums", page: 1, pageSize: 6, sort: "played" } as const;
 
 type RecentReleasesResponse = InferResponseType<
   (typeof libraryMiscClient)["recent-releases"]["$get"],
@@ -42,17 +44,17 @@ const isLibraryPageResponse = (value: unknown): value is LibraryPageResponse =>
 const isRecentReleasesResponse = (value: unknown): value is RecentReleasesResponse =>
   Array.isArray(value);
 
-export function RecentlyAdded({ maxItems }: { maxItems?: number } = {}) {
-  const playbackFor = useCatalogPlayback();
+function useAlbumPage(name: string, page: typeof recentAlbums | typeof playedAlbums) {
   const { user } = useAuth();
-  const cacheKey = user?.id != null ? `discover:recent-albums:${user.id}` : null;
+  const cacheKey = user?.id != null ? `discover:${name}:${user.id}` : null;
   const initialData = useMemo(
     () => (cacheKey ? (readStaleView(cacheKey, isLibraryPageResponse) ?? undefined) : undefined),
     [cacheKey],
   );
   const { data } = useQuery({
-    queryKey: queryKeys.libraryPage(libraryPageParams(recentAlbums)),
-    queryFn: ({ signal }) => fetchLibraryPage(recentAlbums, { signal }),
+    queryKey: queryKeys.libraryPage(libraryPageParams(page)),
+    queryFn: ({ signal }) => fetchLibraryPage(page, { signal }),
+    enabled: !GUEST,
     initialData,
     initialDataUpdatedAt: 0,
     staleTime: 15_000,
@@ -60,6 +62,41 @@ export function RecentlyAdded({ maxItems }: { maxItems?: number } = {}) {
   useEffect(() => {
     if (cacheKey && data) writeStaleView(cacheKey, data);
   }, [cacheKey, data]);
+  return data;
+}
+
+/** The albums played last, as tiles in full rows of two. */
+export function JumpBackIn() {
+  const playbackFor = useCatalogPlayback();
+  const albums = useAlbumPage("played-albums", playedAlbums)?.albums ?? [];
+  const tiles = albums.slice(0, albums.length - (albums.length % 2));
+  if (!tiles.length) return null;
+  return (
+    <section className="jump-back-in">
+      <h2 className="artist-section-title--discover">Jump back in</h2>
+      <div className="jump-back-in__tiles">
+        {tiles.map((album) => (
+          <AlbumCard
+            key={album.id}
+            row
+            name={album.title}
+            artistName={album.albumArtist}
+            detail=""
+            mbid={album.releaseGroupMbid}
+            libraryId={album.id}
+            link={{ to: libraryAlbumPath(album) }}
+            coverUrl={album.coverUrl}
+            playbackFor={playbackFor}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function RecentlyAdded({ maxItems }: { maxItems?: number } = {}) {
+  const playbackFor = useCatalogPlayback();
+  const data = useAlbumPage("recent-albums", recentAlbums);
   if (!data?.albums.length) return null;
   const albums = maxItems !== undefined ? data.albums.slice(0, maxItems) : data.albums;
   return (
