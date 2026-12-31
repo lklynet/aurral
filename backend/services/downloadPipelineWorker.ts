@@ -24,6 +24,7 @@ import { isAnyDownloadSourceConfigured } from "./downloadSourceService.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import { recordAlbumGrabQueued, recordAlbumGrabPhase } from "./albumGrabActivity.ts";
 import { downloadTracker } from "./downloadJobs/downloadTracker.ts";
+import { startWaitingSlskdSearches } from "./downloadJobs/slskdSearchSlots.ts";
 import { downloadWorker } from "./downloadJobs/downloadWorker.ts";
 import { hasShareDownloads } from "./shareLinks/downloadStore.ts";
 import { withDownloadPayloadMutation } from "./downloadJobs/downloadOwnership.ts";
@@ -83,7 +84,10 @@ export const runPipelineJob = (payload: PipelineJob) =>
 
 export function afterPipelineJob(payload: PipelineJob) {
   if (isPollSweep(payload)) rearmPollSweep(payload.source);
-  else if (payload.phase === "search") downloadWorker.wake(0);
+  else {
+    if (payload.source === "slskd") startWaitingSlskdSearches();
+    if (payload.phase === "search") downloadWorker.wake(0);
+  }
 }
 
 function getDownloadPipelineConcurrency() {
@@ -101,6 +105,7 @@ const { start, stop: stopDownloadPipelineWorker } = createJobWorker(downloadPipe
     console.log("[pipeline] worker starting");
     enqueuePendingJobsWithoutBatch();
     rearmPollSweeps();
+    startWaitingSlskdSearches();
     return true;
   },
   processJob: runPipelineJob,
@@ -120,9 +125,10 @@ const { start, stop: stopDownloadPipelineWorker } = createJobWorker(downloadPipe
       stack: failure?.stack || null,
     });
     const failed: PipelinePayload = job.payload;
-    return withDownloadPayloadMutation(failed, async (current) =>
-      continuePipeline(await failPipelineJob(current, message)),
-    );
+    return withDownloadPayloadMutation(failed, async (current) => {
+      await continuePipeline(await failPipelineJob(current, message));
+      startWaitingSlskdSearches();
+    });
   },
 });
 

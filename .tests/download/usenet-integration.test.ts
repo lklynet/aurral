@@ -1106,6 +1106,37 @@ for (const albumGrab of [false, true]) {
   });
 }
 
+test("release ranking leaves out posts of one helper file from a release", () => {
+  const ranked = rankUsenetReleases(
+    [
+      "Fragment Band - Town Songs [2001] FLAC",
+      "Fragment Band - Town Songs [2001] .sfv",
+      "Fragment Band - Town Songs [2001] .vol000+001",
+      "Fragment Band - Town Songs [2001] back.jpg",
+      "Fragment Band - Town Songs 01 of 10 .nfo",
+      '[002/111] - "Fragment Band - Town Songs.part001.rar" yEnc',
+    ].map((title) => ({ title, downloadUrl: "http://nzb", guid: title, protocol: "usenet" })),
+    { artistName: "Fragment Band", albumName: "Town Songs" },
+  );
+  assert.deepEqual(
+    ranked.filter((entry) => entry.releaseAdmissible).map((entry) => entry.raw.file),
+    ["Fragment Band - Town Songs [2001] FLAC"],
+  );
+
+  const [grouped] = rankUsenetReleases(
+    [
+      {
+        title: "Fragment Band - Town Songs [2001].sfv",
+        downloadUrl: "http://nzb",
+        protocol: "usenet",
+        files: 24,
+      },
+    ],
+    { artistName: "Fragment Band", albumName: "Town Songs" },
+  );
+  assert.equal(grouped?.releaseAdmissible, true);
+});
+
 test("Tidarr tries each album once, at its best allowed quality", async () => {
   const albumName = "I'm Still Here";
   const server = await fakeTidarr([
@@ -1129,6 +1160,50 @@ test("Tidarr tries each album once, at its best allowed quality", async () => {
       assert.deepEqual(guids(result).sort(), expected);
     }
     assert.equal(server.searches[0], "Tidal Band I'm Still Here");
+  } finally {
+    await server.close();
+  }
+});
+
+test("Tidarr takes a copy labelled live for an album the catalogue lists as live", async (t) => {
+  const server = await fakeTidarr([
+    { id: "123", artist: "Live Strings", title: "Mountain Sets (Live)", tracks: 1 },
+  ]);
+  try {
+    useTidarr(server.url);
+    const jobId = createTrackedJob(
+      downloadTracker,
+      {
+        artistName: "Live Strings",
+        trackName: "First",
+        trackNumber: 1,
+        albumName: "Mountain Sets",
+        albumMbid: "tidarr-live-album",
+        releaseMbid: "tidarr-live-release",
+        requestGroupId: "tidarr-live-album",
+        durationMs: 180000,
+      },
+      "library",
+    );
+    assert.ok(jobId != null);
+    await serveGroups(t, [
+      brainzmashGroup({
+        id: "tidarr-live-album",
+        title: "Mountain Sets",
+        artist: "Live Strings",
+        secondaryTypes: ["Live"],
+        releases: [{ id: "tidarr-live-release", tracks: [{ title: "First", durationMs: 180000 }] }],
+      }),
+    ]);
+    for (const albumGrab of [false, true]) {
+      const result = await searchUntilDone({
+        phase: "search",
+        source: "tidarr",
+        jobId,
+        ...(albumGrab && { albumGrab, releaseMbid: "tidarr-live-release" }),
+      });
+      assert.deepEqual(guids(result), ["123-hires_lossless"], `album grab: ${albumGrab}`);
+    }
   } finally {
     await server.close();
   }
