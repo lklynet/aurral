@@ -191,7 +191,10 @@ export function buildM3u(
     const title = oneLine(track.trackName);
     const album = oneLine(track.albumName);
     if (!artist || !title) continue;
-    const seconds = track.durationMs ? Math.round(track.durationMs / 1000) : -1;
+    const seconds =
+      typeof track.durationMs === "number" && Number.isFinite(track.durationMs) && track.durationMs > 0
+        ? Math.round(track.durationMs / 1000)
+        : -1;
     // Readers split at the first " - ", so an artist that has one goes in EXTART alone.
     const display = artist.includes(" - ") ? title : `${artist} - ${title}`;
     lines.push(`#EXTINF:${seconds},${display}`, `#EXTART:${artist}`);
