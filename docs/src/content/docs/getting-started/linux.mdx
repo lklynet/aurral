@@ -1,0 +1,65 @@
+---
+title: Linux server without Docker
+description: Install Aurral on a Linux server with one command.
+sidebar:
+  label: Linux server
+---
+
+One command installs everything Aurral needs, including ffmpeg and yt-dlp. You don't need Docker, Node, or root.
+
+```bash
+curl -fsSL https://aurral.org/install.sh | sh
+```
+
+Then start it:
+
+```bash
+aurral serve
+```
+
+Aurral prints the address to open, usually `http://localhost:3001` on the same computer. Create the admin account and continue with [First run](/getting-started/first-run/).
+
+It works on 64-bit Intel, AMD, and ARM computers with a glibc distribution, such as Debian, Ubuntu, Fedora, and Arch. On Alpine, use [Docker](/getting-started/docker/). For macOS, Windows, or a Linux computer with a screen, get [Aurral Desktop](/using/desktop/).
+
+Aurral runs until you press **Ctrl+C** or close the terminal. To keep it running, start `aurral serve` from a service manager such as systemd, as your own user.
+
+:::caution
+Anyone who can reach the address can create the admin account until you do. On a server with a public address, start with `aurral serve --host 127.0.0.1` and open it through an SSH tunnel, or block the port in your firewall first.
+:::
+
+## Options
+
+| Option                | Default          | What it sets                                                     |
+| --------------------- | ---------------- | ---------------------------------------------------------------- |
+| `--port <number>`     | `3001`           | The port to listen on.                                           |
+| `--host <address>`    | Every network    | The address to listen on. `127.0.0.1` keeps it to this computer. |
+| `--data-dir <folder>` | `~/.aurral/data` | Where the database, settings, and backups go.                    |
+
+The [environment variables](/admin/environment/) work here too.
+
+## Update
+
+Run the install command again, then stop Aurral and start it again. Your data stays as it is, and the last version stays installed until the next update.
+
+To install a specific version, such as an older one or a nightly from the [release list](https://github.com/lklynet/aurral/releases), name it:
+
+```bash
+curl -fsSL https://aurral.org/install.sh | AURRAL_VERSION=3.6.0 sh
+```
+
+## Move from Docker
+
+1. In the old Aurral, download a backup in **Settings > System > Backup**, then stop the container.
+2. Install and start Aurral here, and create an admin account.
+3. Restore the backup in the same place.
+4. The backup keeps the folder paths from the container, such as `/data`. Set the new ones in **Settings > Library**.
+
+## Uninstall
+
+Stop Aurral, then remove the program:
+
+```bash
+rm -rf ~/.aurral/versions ~/.aurral/current ~/.local/bin/aurral
+```
+
+Your data stays in `~/.aurral/data`. Your music stays in your Library folder.

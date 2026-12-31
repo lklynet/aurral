@@ -1,0 +1,90 @@
+#!/bin/sh
+# The `aurral` command in the Linux server download. desktop/scripts/dist.ts packs it beside the server.
+set -eu
+
+root=$(dirname "$(readlink -f "$0")")
+# Node needs libatomic, which many servers don't have.
+export LD_LIBRARY_PATH="$root/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+usage() {
+  cat <<EOF
+Usage: aurral serve [options]
+
+  --port <number>     Port to listen on (default: 3001)
+  --host <address>    Address to listen on (default: every network this computer is on)
+  --data-dir <folder> Where Aurral keeps its database and settings (default: ~/.aurral/data)
+
+  aurral --version    Show the installed version
+EOF
+}
+
+fail() {
+  echo "aurral: $1" >&2
+  exit 2
+}
+
+case "${1:-}" in
+  serve) shift ;;
+  # The installer runs this to check that the download works on this computer, so it has to use Node.
+  --version) exec "$root/bin/node" -p 'fs.readFileSync(process.argv[1], "utf8").trim()' "$root/VERSION" ;;
+  "" | help | -h | --help) usage; exit ;;
+  *) usage >&2; fail "unknown command: $1" ;;
+esac
+
+while [ $# -gt 0 ]; do
+  case "$1" in -h | --help) usage; exit ;; esac
+  [ $# -ge 2 ] || fail "$1 needs a value"
+  case "$1" in
+    --port) PORT=$2 ;;
+    --host) AURRAL_HOST=$2 ;;
+    --data-dir) AURRAL_DATA_DIR=$2 ;;
+    *) fail "unknown option: $1" ;;
+  esac
+  shift 2
+done
+
+export PORT="${PORT:-3001}" AURRAL_HOST="${AURRAL_HOST:-}"
+export AURRAL_DATA_DIR="${AURRAL_DATA_DIR:-$HOME/.aurral/data}"
+APP_VERSION=$(cat "$root/VERSION")
+export APP_VERSION PATH="$root/bin:$PATH" AURRAL_MANAGED_SLSKD=1
+export FONTCONFIG_FILE="${FONTCONFIG_FILE:-$root/fonts/fonts.conf}"
+# slskd stops at startup without the ICU library unless this is set.
+export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+case "$(uname -m)" in
+  aarch64 | arm64) ytdlp=yt-dlp_linux_aarch64 ;;
+  *) ytdlp=yt-dlp_linux ;;
+esac
+export AURRAL_YTDLP_ASSET="${AURRAL_YTDLP_ASSET:-$ytdlp}"
+
+"$root/bin/node" -e '
+  const { AURRAL_HOST: host, PORT: port, AURRAL_DATA_DIR: data, APP_VERSION: version } = process.env;
+  const lan = Object.values(os.networkInterfaces()).flat()
+    .find((address) => address.family === "IPv4" && !address.internal)?.address;
+  console.log(`Aurral ${version}\n`);
+  console.log(`  On this computer  http://${host || "localhost"}:${port}`);
+  if (!host && lan) console.log(`  On your network   http://${lan}:${port}`);
+  console.log(`  Data              ${data}\n`);
+'
+
+child=
+stopping=
+stop() {
+  stopping=1
+  [ -z "$child" ] || kill -TERM "$child" 2>/dev/null || true
+}
+trap stop INT TERM HUP
+
+# Restoring a backup stops the server so it can start on the restored data.
+while [ -z "$stopping" ]; do
+  "$root/bin/node" --max-semi-space-size=4 --optimize-for-size "$root/backend/dist/server.mjs" &
+  child=$!
+  [ -z "$stopping" ] || stop
+  code=0
+  wait "$child" || code=$?
+  # A signal ends the first wait early, so wait for the server itself to finish.
+  if [ -n "$stopping" ]; then
+    wait "$child" || true
+    exit 0
+  fi
+  [ "$code" -eq 0 ] || exit "$code"
+done
