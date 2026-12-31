@@ -38,6 +38,7 @@ await build({
           "profileAnalyzer.ts",
         ),
         pluginRunner: path.join(repoRoot, "backend", "services", "plugins", "pluginRunner.ts"),
+        resetAdminPassword: path.join(repoRoot, "backend", "scripts", "resetAdminPassword.ts"),
         databaseCompactor: path.join(repoRoot, "backend", "services", "databaseCompactor.ts"),
       },
       external: (id) => !id.startsWith(".") && !path.isAbsolute(id),

@@ -453,6 +453,7 @@ const packLinuxServer = async () => {
   await addServerLibraries();
   const command = path.join(server, "aurral");
   fs.copyFileSync(path.join(linuxPackaging, "aurral"), command);
+  fs.copyFileSync(path.join(repo, "web", "install.sh"), path.join(server, "install.sh"));
   fs.writeFileSync(path.join(server, "VERSION"), `${version}\n`);
   await bootServer(command, ["serve"]);
   const release = path.join(desktop, "release");
