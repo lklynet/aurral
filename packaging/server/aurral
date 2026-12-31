@@ -351,7 +351,7 @@ up() {
   echo
   show_addresses
   if [ -n "$stays" ]; then
-    echo "It runs in the background and starts $starts. To stop it: aurral down"
+    echo "It runs in the background and starts $starts. To stop it: ${AURRAL_COMMAND:-aurral} down"
   else
     echo "It stops when you log out. To keep it running and start it at boot, run:"
     printf '\n  sudo loginctl enable-linger %s\n' "$(id -un)"

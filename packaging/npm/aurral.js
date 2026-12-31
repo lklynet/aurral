@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `npx aurral`. Installs the server the first time, then hands over to its own `aurral` command.
+// `npx aurral`. Installs the server the first time, or the version in AURRAL_VERSION, then hands over to its own `aurral` command.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,7 +16,7 @@ if (process.platform === "win32") {
   process.exit(1);
 }
 
-if (!fs.existsSync(installed)) {
+if (process.env.AURRAL_VERSION || !fs.existsSync(installed)) {
   const { version } = JSON.parse(fs.readFileSync(new URL("package.json", import.meta.url), "utf8"));
   const install = spawnSync("sh", [fileURLToPath(new URL("install.sh", import.meta.url))], {
     stdio: "inherit",
@@ -30,7 +30,10 @@ if (!fs.existsSync(installed)) {
   if (install.status !== 0) process.exit(install.status ?? 1);
 }
 
-const child = spawn(installed, command, { stdio: "inherit" });
+const child = spawn(installed, command, {
+  stdio: "inherit",
+  env: { ...process.env, AURRAL_COMMAND: "npx aurral" },
+});
 // The terminal sends Ctrl+C to both. Stay until the server has finished stopping.
 process.on("SIGINT", () => {});
 for (const signal of /** @type {const} */ (["SIGTERM", "SIGHUP"])) {

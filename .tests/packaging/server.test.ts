@@ -43,7 +43,7 @@ describe.skipIf(process.platform !== "linux")("server without Docker", () => {
         fs.writeFileSync(`${archive}.sha256`, `${sum}  ${name}\n`);
         if (damaged) fs.appendFileSync(archive, "x");
       };
-      const install = (version: string, bin = "") =>
+      const install = (version: string, bin = "", shell = "") =>
         spawnSync("sh", [path.join(repo, "web/install.sh")], {
           encoding: "utf8",
           env: {
@@ -51,6 +51,7 @@ describe.skipIf(process.platform !== "linux")("server without Docker", () => {
             PATH: `${bin}:/usr/bin:/bin`,
             AURRAL_VERSION: version,
             AURRAL_RELEASES_URL: `file://${dir}/releases`,
+            SHELL: shell,
           },
         });
       const installed = () =>
@@ -190,9 +191,9 @@ exit 1`,
       writeScript(path.join(bin, "uname"), "echo Darwin arm64");
       writeScript(path.join(bin, "mv"), '[ "$1" != -T ] && exec /bin/mv "$@"');
       release("3.6.0");
-      const first = install("3.6.0", bin);
+      const first = install("3.6.0", bin, "/bin/zsh");
       assert.equal(first.status, 0, first.stderr);
-      assert.match(first.stdout, /start it when you log in[^]*\.zprofile/);
+      assert.match(first.stdout, /start it when you log in[^]*\.zshrc/);
 
       const agents = path.join(home, "Library/LaunchAgents");
       fs.mkdirSync(agents, { recursive: true });
@@ -218,12 +219,13 @@ exit 1`,
       fs.mkdirSync(bin);
       execFileSync("sh", ["-c", 'ln -s /usr/bin/* "$1"', "sh", bin]);
       fs.symlinkSync("../aurral/aurral.js", path.join(bin, "aurral"));
-      const npx = (...args: string[]) =>
+      const npx = (args: string[] = [], env = {}) =>
         spawnSync(process.execPath, [path.join(bin, "aurral"), ...args], {
           encoding: "utf8",
           env: {
             HOME: home,
             PATH: bin,
+            ...env,
             AURRAL_RELEASES_URL: `file://${dir}/releases`,
           },
         });
@@ -231,9 +233,26 @@ exit 1`,
       const first = npx();
       assert.equal(first.status, 0, first.stderr);
       assert.match(first.stdout, /Downloading Aurral 3\.6\.0[^]*is installed\.\nran serve\n$/);
-      const second = npx("up", "--port", "4000");
+      const second = npx(["up", "--port", "4000"]);
       assert.equal(second.stdout, "ran up --port 4000\n");
-      assert.equal(npx("fail").status, 7);
+      assert.equal(npx(["fail"]).status, 7);
+
+      release("3.7.0-nightly.20270101.9", { command: 'echo "$AURRAL_COMMAND $*"' });
+      const nightly = npx(["up"], { AURRAL_VERSION: "3.7.0-nightly.20270101.9" });
+      assert.match(nightly.stdout, /Downloading Aurral 3\.7\.0-nightly[^]*\nnpx aurral up\n$/);
+    });
+
+    test.each([
+      ["/bin/bash", ">> ~/.bashrc"],
+      ["/usr/bin/zsh", ">> ~/.zshrc"],
+      ["/usr/bin/fish", "  fish_add_path ~/.local/bin"],
+      ["", "add HOME/.local/bin to your PATH."],
+    ])("says how to make the command work in %s", (shell, fix) => {
+      const { home, release, install } = setup();
+      release("3.6.0");
+      const result = install("3.6.0", "", shell);
+      assert.equal(result.status, 0, result.stderr);
+      assert.ok(result.stdout.includes(fix.replace("HOME", home)), result.stdout);
     });
 
     test("leaves another aurral command alone, such as Aurral Desktop's", () => {
