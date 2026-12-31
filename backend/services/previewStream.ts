@@ -233,9 +233,12 @@ const getWholeSong = (refreshExpired: ResolveExpired, audio: DirectAudio, signal
     WHOLE_SONG_TIMEOUT,
   );
 
-// Safari, every iOS browser and apps that use Apple's player. Chrome also says AppleWebKit.
+// Safari, every iOS browser, AppleCoreMedia apps and iOS apps using URLSession/CFNetwork
+// (including the Aurral iOS app). Chrome also says AppleWebKit.
 const isApplePlayer = (request: Request) =>
-  /AppleCoreMedia|AppleWebKit(?!.*Chrom(?:e|ium)\/)/u.test(request.headers.get("User-Agent") ?? "");
+  /AppleCoreMedia|AppleWebKit(?!.*Chrom(?:e|ium)\/)|CFNetwork/u.test(
+    request.headers.get("User-Agent") ?? "",
+  );
 
 // Apple's player needs all of a fragmented song before it starts, so it gets a plain one.
 const wantsWholeSong = (audio: DirectAudio, request: Request) =>
