@@ -144,6 +144,14 @@
   --aurral-shadow-toggle-thumb: 0 1px 2px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --aurral-shadow-toggle-thumb-checked: 0 1px 3px rgba(0, 0, 0, 0.42);
   --aurral-shadow-toggle-focus-inset: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  --aurral-glass: color-mix(in srgb, var(--aurral-surface-popover) 58%, transparent);
+  --aurral-glass-filter: blur(22px) saturate(1.8);
+  --aurral-glass-edge:
+    inset 0 0 0 0.5px light-dark(#17171726, #ffffff21),
+    inset 0.75px 0.75px 0.5px light-dark(#ffffffd9, #ffffff59),
+    inset -0.75px -0.75px 0.5px light-dark(#ffffff80, #ffffff26),
+    0 8px 28px light-dark(#0000001f, #00000073);
+  --aurral-glass-active: light-dark(#17171714, #ffffff1f);
   --aurral-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
   --aurral-stage-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.94' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='.56' filter='url(%23g)'/%3E%3C/svg%3E");
   --aurral-space-outer: 0.25rem;
@@ -3206,11 +3214,6 @@ textarea:disabled {
   body:has(.app-section-bar) .app-toast-container:has(.status-warning) {
     --toast-top: 7.25rem;
   }
-
-  body:has(.now-playing-backdrop.is-open) .app-toast-container {
-    top: auto;
-    bottom: calc(var(--safe-bottom) + 1rem);
-  }
 }
 
 .global-search__suggestions {
@@ -4724,6 +4727,16 @@ textarea:disabled {
 
 .artist-discover-rail__content::-webkit-scrollbar {
   display: none;
+}
+
+/* Rails run to both screen edges and always show part of the next card. */
+@media (max-width: 767px) {
+  .artist-discover-rail__content {
+    grid-template-columns: min(38vw, 11rem) minmax(0, 1fr);
+    margin-inline-start: calc(-1 * var(--page-gutter));
+    padding-inline-start: var(--rail-end);
+    scroll-padding-inline-start: var(--rail-end);
+  }
 }
 
 .artist-discover-rail__items {
@@ -6255,6 +6268,10 @@ textarea:disabled {
 .native-library-card__meta > * + span::before {
   content: "·";
   margin-inline-end: 0.375rem;
+}
+
+.native-library-card__meta > .native-library-card__artist-row ~ span {
+  flex-shrink: 0;
 }
 
 .native-library-card__meta > .native-library-card__status {
@@ -10084,6 +10101,7 @@ button.playlist-detail__cover {
 
 .player-friends {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   flex: 1;
   align-content: start;
@@ -11538,12 +11556,6 @@ button.playlist-detail__cover {
     inset: 0;
     z-index: var(--aurral-z-modal);
     display: block;
-    background: transparent;
-    transition: background-color var(--aurral-duration-slow) var(--aurral-ease-out);
-  }
-
-  .now-playing-backdrop.is-open {
-    background: var(--aurral-scrim);
   }
 
   .now-playing {
@@ -11552,56 +11564,34 @@ button.playlist-detail__cover {
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    background: linear-gradient(
-      180deg,
-      var(--aurral-app-chrome) var(--safe-top),
-      color-mix(in srgb, var(--now-playing-tint) 45%, var(--aurral-surface))
-        calc(var(--safe-top) + 3rem),
-      var(--aurral-surface) 65%
-    );
-    transform: translateY(100%);
-    transition: transform var(--aurral-duration-slow) var(--aurral-ease-emphasized);
-  }
-
-  .now-playing-backdrop.is-open .now-playing {
-    transform: translateY(var(--now-playing-drag, 0px));
-  }
-
-  .now-playing[data-dragging] {
-    transition: none;
   }
 
   .now-playing__header {
-    position: relative;
-    display: grid;
+    display: flex;
     flex-shrink: 0;
-    grid-template-columns: 1fr auto 1fr;
-    align-items: center;
-    padding: calc(var(--safe-top) + 0.75rem) calc(0.5rem + var(--safe-right)) 0.25rem
-      calc(0.5rem + var(--safe-left));
+    justify-content: center;
+    padding-top: var(--safe-top);
     touch-action: none;
   }
 
   .now-playing__grabber {
-    position: absolute;
-    top: calc(var(--safe-top) + 0.125rem);
-    left: 50%;
+    display: grid;
+    width: 6rem;
+    height: 2.75rem;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: var(--aurral-radius-round);
+    background: transparent;
+  }
+
+  .now-playing__grabber::before {
     width: 2.25rem;
     height: 0.3125rem;
     border-radius: var(--aurral-radius-round);
-    background: var(--aurral-border-strong);
-    translate: -50% 0;
-  }
-
-  .now-playing__eyebrow {
-    color: var(--aurral-text-muted);
-    font-size: var(--aurral-font-xs);
-    font-weight: 700;
-  }
-
-  .now-playing__header-actions {
-    display: flex;
-    justify-self: end;
+    background: var(--aurral-text-muted);
+    content: "";
+    opacity: 0.6;
   }
 
   .now-playing__icon-button {
@@ -11635,13 +11625,10 @@ button.playlist-detail__cover {
   }
 
   .now-playing__art {
-    width: min(100%, 22rem, calc(100dvh - 25rem));
-    min-width: 10rem;
+    width: 100%;
     aspect-ratio: 1;
-    align-self: center;
     border-radius: var(--aurral-radius);
     box-shadow: var(--aurral-shadow-artwork);
-    touch-action: none;
   }
 
   .now-playing__art svg {
@@ -11651,48 +11638,11 @@ button.playlist-detail__cover {
 
   .now-playing__art-button {
     display: flex;
-    width: min(100%, 22rem, calc(100dvh - 25rem));
-    min-width: 10rem;
-    align-self: center;
     padding: 0;
     border: 0;
     border-radius: var(--aurral-radius);
     background: transparent;
     touch-action: none;
-  }
-
-  .now-playing__art-button .now-playing__art {
-    width: 100%;
-    min-width: 0;
-  }
-
-  .now-playing__lyrics-toggle,
-  .now-playing__friends-toggle {
-    color: var(--aurral-text-subtle);
-  }
-
-  .now-playing__lyrics-toggle.is-active,
-  .now-playing__friends-toggle.is-active {
-    color: var(--aurral-text);
-  }
-
-  .player-lyrics--sheet,
-  .player-friends--sheet {
-    width: min(100%, 22rem, calc(100dvh - 25rem));
-    min-width: 10rem;
-    flex: none;
-    align-self: center;
-    aspect-ratio: 1;
-    padding-inline: 0;
-  }
-
-  .player-lyrics--sheet .player-lyrics__line {
-    padding-inline: 0;
-    font-size: var(--aurral-font-xl);
-  }
-
-  .player-lyrics--sheet .player-lyrics__secondary {
-    font-size: var(--aurral-font-base);
   }
 
   .now-playing__meta {
@@ -11748,8 +11698,8 @@ button.playlist-detail__cover {
     color: var(--aurral-text-muted);
   }
 
-  .now-playing__actions .now-playing__lyrics-toggle.is-active,
-  .now-playing__actions .now-playing__friends-toggle.is-active {
+  .now-playing__actions .now-playing__icon-button.is-active {
+    background: var(--aurral-border-strong);
     color: var(--aurral-text);
   }
 
@@ -11764,11 +11714,6 @@ button.playlist-detail__cover {
 
   .now-playing__icon-button:active {
     opacity: 0.6;
-  }
-
-  .now-playing__queue:not(.now-playing__queue--flush) {
-    padding-top: 0.5rem;
-    border-top: 1px solid var(--aurral-border);
   }
 
   .player-queue__upcoming .player-queue__item {
@@ -12153,6 +12098,20 @@ button.section-show-all {
 }
 
 @media (max-width: 767px) {
+  /* Sheets cover most of the screen, so they use the lighter card color. Themes set this inline. */
+  :root {
+    --aurral-surface-popover: var(--aurral-surface-raised) !important;
+  }
+
+  :root :is(.btn, .native-library-state__action),
+  :root :is(.account-methods, .aurral-acct-modal, .onboarding-page) .btn {
+    border-radius: var(--aurral-radius-round);
+  }
+
+  :root .playlist-modal__footer .btn {
+    min-height: 2.75rem;
+  }
+
   body :is(.artist-modal-backdrop.artwork-lightbox) {
     align-items: center;
     padding: calc(1rem + var(--safe-top)) calc(1rem + var(--safe-right))

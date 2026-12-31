@@ -17,6 +17,9 @@ import { CSS } from "@dnd-kit/utilities";
 import { SortableList } from "./SortableList";
 import { GripVertical, ListMusic, Music, Plus, X } from "./icons";
 import { MusicItemMenu, type MusicMenu } from "./MusicItemMenu";
+import { groupMenuItems } from "./LibraryItemMenu";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { useSwipeToRemove } from "../hooks/useSwipeToRemove.ts";
 import { queueEntryToSong, useSongMenu } from "./TrackActions";
 import type { FavoriteControl } from "./FavoriteButton";
 import { useTrackFavorites } from "../hooks/useTrackFavorites";
@@ -169,6 +172,7 @@ const QueueRow = memo(function QueueRow({
       ref={setRefs}
       data-index={itemIndex}
       data-library-menu-target
+      data-entry={track.entryId}
       className={`player-queue__item${isDragging ? " is-dragging" : ""}`}
       style={style}
     >
@@ -290,7 +294,19 @@ const QueueList = memo(function QueueList({ entries, className = "", onReorder }
   const visibleIndexes = windowed ? virtualItems.map((item) => item.index) : undefined;
   const tracks = useMemo(() => entries.map(({ track }) => track), [entries]);
   const favoriteFor = useTrackFavorites(tracks, visibleIndexes);
-  const menuFor = (track: QueueTrack) => songMenu(queueEntryToSong(track), track).menu;
+  const phone = useMediaQuery("(max-width: 767px)");
+  useSwipeToRemove(listNode, { enabled: phone, onRemove: removeFromQueue });
+  const menuFor = (track: QueueTrack) => {
+    const { menu } = songMenu(queueEntryToSong(track), track);
+    if (!phone) return menu;
+    const remove = {
+      id: "remove",
+      label: "Remove from queue",
+      icon: X,
+      onSelect: () => removeFromQueue(track.entryId),
+    };
+    return { ...menu, items: groupMenuItems([remove], menu.items) };
+  };
   const pinned = virtualItems.find(
     (item) =>
       item.index === pickedIndex &&

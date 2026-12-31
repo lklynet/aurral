@@ -23,6 +23,7 @@ import { vibrateDevice } from "../utils/browserCapabilities.ts";
 import { DotLoader } from "./DotLoader";
 import RouteLink from "./RouteLink";
 import { PopupBackdrop } from "./PopupBackdrop";
+import { useSheetDrag } from "../hooks/useSheetDrag.ts";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { moveRovingFocus } from "../utils/rovingFocus.ts";
 import type { PlaylistSaveTrack } from "../utils/queueSaveTrack.ts";
@@ -32,6 +33,7 @@ type MenuIcon = ComponentType<{ className?: string }>;
 const MENU_ITEM_SELECTOR = "button:not(:disabled), a[role=menuitem]";
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_SLOP_PX = 10;
+const RELEASE_TAP_MS = 100;
 
 export type AddTracks = (
   tracks: PlaylistSaveTrack[],
@@ -71,6 +73,22 @@ export type LibraryMenuItem = {
   render?: (props: { closeMenu: (restoreFocus?: boolean) => void }) => ReactNode;
 };
 
+/** The menu can open under the finger, so the tap that ends a long press must not pick from it. */
+function ignoreReleaseTap() {
+  const ignore = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const release = () => {
+    window.removeEventListener("pointerup", release, true);
+    window.removeEventListener("pointercancel", release, true);
+    window.setTimeout(() => window.removeEventListener("click", ignore, true), RELEASE_TAP_MS);
+  };
+  window.addEventListener("click", ignore, true);
+  window.addEventListener("pointerup", release, true);
+  window.addEventListener("pointercancel", release, true);
+}
+
 type MenuGroupInput = readonly (LibraryMenuItem | null | undefined | false)[];
 
 export function groupMenuItems(...groups: MenuGroupInput[]): LibraryMenuItem[] {
@@ -96,7 +114,7 @@ export function groupMenuItems(...groups: MenuGroupInput[]): LibraryMenuItem[] {
 
 type MenuAnchor =
   | { kind: "trigger"; top: number; left: number; right: number; bottom: number }
-  | { kind: "context"; x: number; y: number };
+  | { kind: "context"; x: number; y: number; longPress?: boolean };
 
 let activeMenuCloser: (() => void) | null = null;
 
@@ -116,6 +134,22 @@ function getDirectMenuItems(container: HTMLElement | null, excludeSubmenuPanels:
     if (excludeSubmenuPanels && el.closest(".artist-menu-submenu__panel")) return false;
     return true;
   });
+}
+
+/** Focuses the first item, or the panel after a long press, where a focus ring would look like a choice. */
+function useMenuFocus(
+  menuRef: RefObject<HTMLDivElement | null>,
+  open: boolean,
+  anchor: MenuAnchor | null,
+) {
+  const focusPanel = anchor?.kind === "context" && anchor.longPress;
+  useEffect(() => {
+    if (!open) return;
+    const panel = menuRef.current;
+    if (!panel) return;
+    const firstItem = focusPanel ? null : getDirectMenuItems(panel, true)[0];
+    (firstItem || panel).focus({ preventScroll: true });
+  }, [menuRef, open, focusPanel]);
 }
 
 function useSubmenuPanelPosition(open: boolean) {
@@ -728,6 +762,8 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     [focusTrigger],
   );
 
+  useSheetDrag(menuRef, { enabled: open, onClose: () => closeMenu(false) });
+
   const prepareMenuItems = useEffectEvent(() => {
     for (const item of items) item.onPrepare?.();
   });
@@ -777,7 +813,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
 
   const openForGesture = useEffectEvent((x: number, y: number, longPress: boolean) => {
     if (longPress && onLongPress) onLongPress();
-    else openAt(x, y);
+    else openMenu({ kind: "context", x, y, longPress });
   });
 
   useEffect(() => {
@@ -798,7 +834,10 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
       event.preventDefault();
       if (pressOpened) return;
       pressOpened = Boolean(press);
-      if (pressOpened) event.stopPropagation();
+      if (pressOpened) {
+        event.stopPropagation();
+        ignoreReleaseTap();
+      }
       cancelPress();
       openForGesture(event.clientX, event.clientY, pressOpened);
     };
@@ -813,6 +852,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
       pressTimer = window.setTimeout(() => {
         cancelPress();
         pressOpened = true;
+        ignoreReleaseTap();
         vibrateDevice(10);
         openForGesture(started.x, started.y, true);
       }, LONG_PRESS_MS);
@@ -823,18 +863,11 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
         cancelPress();
       }
     };
-    const handleClick = (event: MouseEvent) => {
-      if (!pressOpened) return;
-      pressOpened = false;
-      event.preventDefault();
-      event.stopPropagation();
-    };
     target.addEventListener("contextmenu", handleContextMenu);
     target.addEventListener("pointerdown", handlePointerDown);
     target.addEventListener("pointermove", handlePointerMove);
     target.addEventListener("pointerup", cancelPress);
     target.addEventListener("pointercancel", cancelPress);
-    target.addEventListener("click", handleClick, true);
     return () => {
       cancelPress();
       target.removeEventListener("contextmenu", handleContextMenu);
@@ -842,7 +875,6 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
       target.removeEventListener("pointermove", handlePointerMove);
       target.removeEventListener("pointerup", cancelPress);
       target.removeEventListener("pointercancel", cancelPress);
-      target.removeEventListener("click", handleClick, true);
     };
   }, [contextMenu]);
 
@@ -906,13 +938,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     };
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    const panel = menuRef.current;
-    if (!panel) return;
-    const firstItem = getDirectMenuItems(panel, true)[0];
-    (firstItem || panel).focus({ preventScroll: true });
-  }, [open]);
+  useMenuFocus(menuRef, open, anchor);
 
   const updatePosition = useCallback(() => {
     const menu = menuRef.current;

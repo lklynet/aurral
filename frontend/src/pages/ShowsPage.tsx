@@ -2,7 +2,7 @@ import { imageSizes } from "../../../lib/imageSizes.ts";
 import { GUEST } from "../utils/server.ts";
 import { Navigate, useParams } from "react-router";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
-import { Music, AlertCircle } from "../components/icons";
+import { Music, AlertCircle, Ticket } from "../components/icons";
 import { SkeletonFeedPage } from "../components/Skeletons";
 import NearbyLocationControl from "../components/NearbyLocationControl";
 import RouteLink from "../components/RouteLink";
@@ -63,7 +63,7 @@ function ShowsPageHeader({
     <header className="feed-page__header">
       <div className="feed-page__title-row">
         <h1 className="page-title">Shows</h1>
-        <NearbyLocationControl {...control} />
+        {control.location ? <NearbyLocationControl {...control} /> : null}
       </div>
       {control.location ? (
         <nav className="artist-tabs shows-page__filters" aria-label="Show filters">
@@ -174,7 +174,13 @@ function ShowsPage() {
     <div className="feed-page shows-page" style={tint ? { "--collection-tint": tint } : undefined}>
       <ShowsPageHeader showFilter={showFilter} control={control} />
       {!showsLoading && !showsError && !control.location ? (
-        <p className="shows-location-description">Find concerts by artists you listen to.</p>
+        <StatePanel
+          icon={<Ticket />}
+          title="Find shows near you"
+          message="See concerts by artists you listen to."
+        >
+          <NearbyLocationControl {...control} />
+        </StatePanel>
       ) : (
         <ShowsPageBody
           showsLoading={showsLoading}
