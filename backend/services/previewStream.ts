@@ -234,8 +234,12 @@ const getWholeSong = (refreshExpired: ResolveExpired, audio: DirectAudio, signal
   );
 
 // Safari, every iOS browser and apps that use Apple's player. Chrome also says AppleWebKit.
+// The iOS app reads a song's index itself, as CFNetwork, before Apple's player asks for the parts
+// it lists, so both have to get the same file.
 const isApplePlayer = (request: Request) =>
-  /AppleCoreMedia|AppleWebKit(?!.*Chrom(?:e|ium)\/)/u.test(request.headers.get("User-Agent") ?? "");
+  /AppleCoreMedia|AppleWebKit(?!.*Chrom(?:e|ium)\/)|CFNetwork/u.test(
+    request.headers.get("User-Agent") ?? "",
+  );
 
 // Apple's player needs all of a fragmented song before it starts, so it gets a plain one.
 const wantsWholeSong = (audio: DirectAudio, request: Request) =>
