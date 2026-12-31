@@ -2910,8 +2910,13 @@ textarea:disabled {
   min-width: 0;
 }
 
-.server-menu-row__item {
+.artist-menu-item.server-menu-row__item {
   justify-content: flex-start;
+  gap: 0.5rem;
+}
+
+.server-menu-row__item > :first-child {
+  flex-shrink: 0;
 }
 
 .server-menu-row__remove {
