@@ -94,6 +94,11 @@ function hasVideoOnlyTitle(title: string) {
   );
 }
 
+// Raw posts list every file of a release on its own. A checksum, repair,
+// picture, or single archive part never completes as music.
+const LONE_HELPER_FILE =
+  /(?:\.(?:sfv|nfo|par2|jpe?g|png|m3u8?|part\d+\.rar)|\.vol\d+\+\d+)(?:["'_\s]|yenc|[([]\d+[/_]\d+[)\]])*$/iu;
+
 function hasConflictingYear(title: string, expectedYear: string | null) {
   const expected = getYear(expectedYear);
   if (!expected) return false;
@@ -376,7 +381,11 @@ function scoreRelease<Release extends UsenetRelease>(
   options: UsenetRankOptions,
 ) {
   const expectedYear = getYear(context.releaseYear);
-  const admissible = hasAudioCategory(release) && !hasVideoOnlyTitle(title) && matched.admissible;
+  const admissible =
+    hasAudioCategory(release) &&
+    !hasVideoOnlyTitle(title) &&
+    !LONE_HELPER_FILE.test(title) &&
+    matched.admissible;
   const scores = {
     artist: matched.hasArtist ? 100 : 0,
     track: matched.hasTrack ? 100 : 0,
