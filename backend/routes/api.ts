@@ -41,6 +41,7 @@ import scrobbling from "./scrobbling.ts";
 import historyServers from "./historyServers.ts";
 import search from "./search.ts";
 import settings from "./settings/index.ts";
+import setup from "./setup.ts";
 import hubLink from "./hubLink.ts";
 import friendLibraries from "./friendLibraries.ts";
 import people from "./people.ts";
@@ -88,6 +89,7 @@ export const api = new Hono<AppEnv>()
   .route("/", auth)
   .route("/", users)
   .route("/", onboarding)
+  .route("/", setup)
   .route("/", health)
   .route("/", scrobbling)
   .route("/", historyServers)

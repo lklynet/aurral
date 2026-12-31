@@ -26,7 +26,7 @@ export function usePreviewHover() {
         pending.current = controller;
         const timer = window.setTimeout(
           () =>
-            preparePreview(
+            void preparePreview(
               typeof target === "function" ? target() : target,
               "resolve",
               controller.signal,

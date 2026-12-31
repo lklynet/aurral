@@ -71,6 +71,13 @@ import { clearStaleGpuCaches } from "./userDataCache.ts";
 import { trackLabel, windowTitle } from "./windowTitle.ts";
 
 const WM_SETTINGCHANGE = 0x001a;
+
+// Electron reads the color of the Windows taskbar only when the theme for apps changes, so
+// this changes it and puts it back.
+const readTaskbarTheme = () => {
+  nativeTheme.themeSource = nativeTheme.shouldUseDarkColors ? "light" : "dark";
+  nativeTheme.themeSource = "system";
+};
 const HUB_ORIGIN = process.env.AURRAL_HUB_ORIGIN ?? "https://aurral.org";
 const RELEASE_HIDDEN_AFTER_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 10_000;
@@ -509,13 +516,7 @@ function start() {
     created.on("page-title-updated", (event) => event.preventDefault());
     // Windows drops the taskbar buttons whenever the window is hidden.
     created.on("show", () => refreshThumbar());
-    // Electron stops tracking the Windows theme while the source is forced to dark. Setting it
-    // again makes Electron read the theme, so the taskbar icons change color with it.
-    if (process.platform === "win32")
-      created.hookWindowMessage(WM_SETTINGCHANGE, () => {
-        nativeTheme.themeSource = "system";
-        nativeTheme.themeSource = "dark";
-      });
+    if (process.platform === "win32") created.hookWindowMessage(WM_SETTINGCHANGE, readTaskbarTheme);
     trayPlayer.attach(webContents, openExternal);
     webContents.on("will-navigate", (event, url) => {
       const recoveryAction = parseRecoveryAction(url);
@@ -1063,7 +1064,7 @@ function start() {
     const currentSettings = settings.get();
     if (currentSettings.runServer) server.start(currentSettings.shareOnNetwork);
     if (currentSettings.openAtLogin && isLinux) applyOpenAtLogin(true);
-    nativeTheme.themeSource = "dark";
+    if (process.platform === "win32") readTaskbarTheme();
     createTray();
     applyDiscordSettings();
     if (!startedHidden()) createWindow(true);

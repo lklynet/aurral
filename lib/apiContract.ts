@@ -77,6 +77,7 @@ export const API_FEATURES = [
   "guestCollectionImport",
   "deezerClipFallback",
   "playlistRadio",
+  "radioNewSongs",
   "scopedDownloadState",
   "connectBackups",
   DESKTOP_API_FEATURE,

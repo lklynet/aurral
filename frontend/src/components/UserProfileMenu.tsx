@@ -1,7 +1,7 @@
-import { lazy, Suspense, useState, useRef } from "react";
-import { Link, useLocation } from "react-router";
-import { SettingsLink } from "../navigation/settingsRoute";
-import { BellRinging, User, Users, Heart, LogOut, ExternalLink, GitHub, Settings } from "./icons";
+import { lazy, Suspense, useState } from "react";
+import { useLocation } from "react-router";
+import { openSettings } from "../navigation/settingsRoute";
+import { BellRinging, GitHub, Heart, LogOut, Settings, User, Users } from "./icons";
 import { useAuth } from "../contexts/AuthContext";
 import { useHasFriendRequests } from "../hooks/useFriends";
 import { useMyProfileLink } from "../hooks/useMyProfileLink.ts";
@@ -9,8 +9,7 @@ import { useWrappedSeason } from "../hooks/useWrapped.ts";
 import { useSupporter } from "../hooks/useSupporter.ts";
 import { useStorageHealth } from "../hooks/useStorageHealth";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
-import TooltipButton from "./TooltipButton";
-import { PopupBackdrop } from "./PopupBackdrop";
+import { groupMenuItems, LibraryItemMenu, type LibraryMenuItem } from "./LibraryItemMenu";
 import { serverMenuItems } from "./serverMenuItems";
 import { HOSTED } from "../utils/server.ts";
 
@@ -18,180 +17,44 @@ const FriendsDialog = lazy(() =>
   import("./PlayerFriends").then((module) => ({ default: module.FriendsDialog })),
 );
 
-function SupporterItem({ onClose }: { onClose: () => void }) {
-  const { user } = useAuth();
-  const { data, isLoading } = useSupporter();
-  if (isLoading)
-    return (
-      <span className="app-profile-menu__item" aria-hidden="true">
-        &nbsp;
-      </span>
-    );
-  if (!data?.supporter)
-    return (
-      <a
-        href="https://docs.aurral.org/sponsorship/"
-        target="_blank"
-        rel="noopener noreferrer"
-        role="menuitem"
-        className="app-profile-menu__item"
-        onClick={onClose}
-      >
-        <Heart className="app-profile-menu__item-icon" />
-        <span>Donate</span>
-        <ExternalLink className="app-profile-menu__item-external" />
-      </a>
-    );
+const SupporterRecord = () => <span aria-hidden="true" className="app-profile-menu__record" />;
 
-  const label = (
-    <>
-      <span aria-hidden="true" className="app-profile-menu__record" />
-      Aurral Supporter
-    </>
-  );
-  const className = "app-profile-menu__item app-profile-menu__item--supporter";
-  return user?.role === "admin" ? (
-    <SettingsLink to="system" group="About" className={className} role="menuitem" onClick={onClose}>
-      {label}
-    </SettingsLink>
-  ) : (
-    <span className={className} role="menuitem" aria-disabled="true">
-      {label}
-    </span>
-  );
+const serversItem: LibraryMenuItem = {
+  id: "servers",
+  label: "Servers",
+  render: ({ closeMenu }) => (
+    <div onClick={() => closeMenu()}>
+      {serverMenuItems("artist-menu-item server-menu-row__item", "artist-icon-sm")}
+    </div>
+  ),
+};
+
+function useSettingsItem() {
+  const location = useLocation();
+  return (path: string, group: string | null = null) => {
+    const { to, state } = openSettings(location, path);
+    return { to, state: { ...state, settingsGroup: group } };
+  };
 }
 
-function UserProfileDropdown({
-  wrappedFrom,
-  wrappedSeason,
-  profileLink,
-  onFriendRequests,
-  hasStorageFailure,
-  showLogout,
-  onClose,
-  onLogout,
-}: {
-  wrappedFrom: string;
-  wrappedSeason: boolean;
-  onFriendRequests?: () => void;
-  profileLink: { path: string; label: string } | null;
-  hasStorageFailure: boolean;
-  showLogout: boolean;
-  onClose: () => void;
-  onLogout: () => void;
-}) {
-  return (
-    <div className="app-profile-menu__dropdown" role="menu">
-      <ul className="app-profile-menu__list">
-        {HOSTED && (
-          <>
-            {serverMenuItems("app-profile-menu__item", "app-profile-menu__item-icon").map(
-              (item) => (
-                <li role="none" key={item.key} onClick={onClose}>
-                  {item}
-                </li>
-              ),
-            )}
-            <li role="separator" className="app-profile-menu__separator" />
-          </>
-        )}
-        {wrappedSeason && (
-          <li role="none">
-            <Link
-              to="/wrapped"
-              state={{ wrappedFrom }}
-              role="menuitem"
-              className="app-profile-menu__item"
-              onClick={onClose}
-            >
-              <BellRinging className="app-profile-menu__item-icon" />
-              <span>Your Wrapped</span>
-            </Link>
-          </li>
-        )}
-        {profileLink ? (
-          <li role="none">
-            <Link
-              to={profileLink.path}
-              role="menuitem"
-              className="app-profile-menu__item"
-              onClick={onClose}
-            >
-              <User className="app-profile-menu__item-icon" />
-              <span>{profileLink.label}</span>
-            </Link>
-          </li>
-        ) : null}
-        {onFriendRequests && (
-          <li role="none">
-            <button
-              type="button"
-              role="menuitem"
-              className="app-profile-menu__item"
-              onClick={onFriendRequests}
-            >
-              <Users className="app-profile-menu__item-icon" />
-              <span>Friend requests</span>
-              <span
-                className="app-profile-menu__alert app-profile-menu__alert--friends"
-                aria-hidden="true"
-              />
-            </button>
-          </li>
-        )}
-        <li role="none">
-          <SettingsLink
-            to={hasStorageFailure ? "system/storage" : ""}
-            role="menuitem"
-            className="app-profile-menu__item"
-            onClick={onClose}
-          >
-            <Settings className="app-profile-menu__item-icon" />
-            <span>Settings</span>
-            {hasStorageFailure ? (
-              <>
-                <span className="app-profile-menu__alert" aria-hidden="true" />
-                <span className="sr-only"> (storage issues)</span>
-              </>
-            ) : null}
-          </SettingsLink>
-        </li>
-        <li role="none">
-          <SupporterItem onClose={onClose} />
-        </li>
-        <li role="none">
-          <a
-            href="https://github.com/lklynet/aurral"
-            target="_blank"
-            rel="noopener noreferrer"
-            role="menuitem"
-            className="app-profile-menu__item"
-            onClick={onClose}
-          >
-            <GitHub className="app-profile-menu__item-icon" />
-            <span>GitHub</span>
-            <ExternalLink className="app-profile-menu__item-external" />
-          </a>
-        </li>
-        {showLogout && (
-          <li role="none">
-            <button
-              type="button"
-              role="menuitem"
-              className="app-profile-menu__item app-profile-menu__item--danger"
-              onClick={() => {
-                onClose();
-                onLogout();
-              }}
-            >
-              <LogOut className="app-profile-menu__item-icon" />
-              <span>Log out</span>
-            </button>
-          </li>
-        )}
-      </ul>
-    </div>
-  );
+function useSupporterItem(enabled: boolean): LibraryMenuItem {
+  const { user } = useAuth();
+  const settingsItem = useSettingsItem();
+  const { data, isLoading } = useSupporter(enabled);
+  if (isLoading) return { id: "supporter", label: "\u00a0", disabled: true };
+  if (!data?.supporter)
+    return {
+      id: "supporter",
+      label: "Donate",
+      icon: Heart,
+      href: "https://docs.aurral.org/sponsorship/",
+    };
+  return {
+    id: "supporter",
+    label: "Aurral Supporter",
+    icon: SupporterRecord,
+    ...(user?.role === "admin" ? settingsItem("system", "About") : { disabled: true }),
+  };
 }
 
 function useProfileAlerts(enabled: boolean) {
@@ -208,60 +71,108 @@ function useProfileAlerts(enabled: boolean) {
   return { hasStorageFailure, hasRequests, label };
 }
 
-function UserProfileMenu() {
-  const location = useLocation();
-  const [open, setOpen] = useState<"menu" | "friends" | null>(null);
-  const menuOpen = open === "menu";
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const { authRequired, canLogOut, logout } = useAuth();
-  const afterPaint = useAfterPaint();
-  const wrappedSeason = useWrappedSeason();
-  const profileLink = useMyProfileLink(menuOpen);
-  const { hasStorageFailure, hasRequests, label } = useProfileAlerts(afterPaint || menuOpen);
+const alertDot = (modifier = "") => (
+  <span className={`app-profile-menu__alert${modifier}`} aria-hidden="true" />
+);
 
-  const closeMenu = () => setOpen(null);
-  const openRequests = () => {
-    triggerRef.current?.focus();
-    setOpen("friends");
-  };
+function useProfileItems({
+  opened,
+  hasStorageFailure,
+  onFriendRequests,
+}: {
+  opened: boolean;
+  hasStorageFailure: boolean;
+  onFriendRequests: (() => void) | null;
+}) {
+  const location = useLocation();
+  const { authRequired, canLogOut, logout } = useAuth();
+  const wrappedSeason = useWrappedSeason();
+  const profileLink = useMyProfileLink(opened);
+  const settingsItem = useSettingsItem();
+  const supporterItem = useSupporterItem(opened);
+
+  return groupMenuItems(
+    [HOSTED && serversItem],
+    [
+      wrappedSeason && {
+        id: "wrapped",
+        label: "Your Wrapped",
+        icon: BellRinging,
+        to: "/wrapped",
+        state: { wrappedFrom: `${location.pathname}${location.search}${location.hash}` },
+      },
+      profileLink && {
+        id: "profile",
+        label: profileLink.label,
+        icon: User,
+        to: profileLink.path,
+      },
+      onFriendRequests && {
+        id: "friends",
+        label: "Friend requests",
+        icon: Users,
+        trailing: alertDot(" app-profile-menu__alert--friends"),
+        closeBeforeSelect: true,
+        onSelect: onFriendRequests,
+      },
+      {
+        id: "settings",
+        label: "Settings",
+        icon: Settings,
+        ...settingsItem(hasStorageFailure ? "system/storage" : ""),
+        trailing: hasStorageFailure ? (
+          <>
+            {alertDot()}
+            <span className="sr-only"> (storage issues)</span>
+          </>
+        ) : null,
+      },
+      supporterItem,
+      { id: "github", label: "GitHub", icon: GitHub, href: "https://github.com/lklynet/aurral" },
+      authRequired &&
+        canLogOut && {
+          id: "logout",
+          label: "Log out",
+          icon: LogOut,
+          closeBeforeSelect: true,
+          onSelect: () => logout(),
+        },
+    ],
+  );
+}
+
+function UserProfileMenu() {
+  const [opened, setOpened] = useState(false);
+  const [showFriends, setShowFriends] = useState(false);
+  const afterPaint = useAfterPaint();
+  const { hasStorageFailure, hasRequests, label } = useProfileAlerts(afterPaint || opened);
+  const items = useProfileItems({
+    opened,
+    hasStorageFailure,
+    onFriendRequests: hasRequests ? () => setShowFriends(true) : null,
+  });
 
   return (
     <div className="app-profile-menu">
-      <TooltipButton
-        ref={triggerRef}
-        label={label}
-        onClick={() => setOpen(menuOpen ? null : "menu")}
-        className={`app-header-link app-profile-menu__trigger${menuOpen ? " is-open" : ""}`}
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-      >
-        <span className="app-profile-menu__icon" aria-hidden="true">
-          <User />
-          {hasStorageFailure && <span className="app-profile-menu__alert" />}
-          {!hasStorageFailure && hasRequests && (
-            <span className="app-profile-menu__alert app-profile-menu__alert--friends" />
-          )}
-        </span>
-      </TooltipButton>
-
-      {menuOpen && (
-        <>
-          <PopupBackdrop onClose={closeMenu} returnFocusTo={triggerRef} />
-          <UserProfileDropdown
-            wrappedFrom={`${location.pathname}${location.search}${location.hash}`}
-            wrappedSeason={Boolean(wrappedSeason)}
-            profileLink={profileLink}
-            onFriendRequests={hasRequests ? openRequests : undefined}
-            hasStorageFailure={hasStorageFailure}
-            showLogout={authRequired && canLogOut}
-            onClose={closeMenu}
-            onLogout={logout}
-          />
-        </>
-      )}
-      {open === "friends" && (
+      <LibraryItemMenu
+        label="User"
+        triggerLabel={label}
+        menuLabel="User menu"
+        triggerClassName="app-header-link app-profile-menu__trigger"
+        triggerIcon={
+          <span className="app-profile-menu__icon" aria-hidden="true">
+            <User />
+            {hasStorageFailure && alertDot()}
+            {!hasStorageFailure && hasRequests && alertDot(" app-profile-menu__alert--friends")}
+          </span>
+        }
+        contextMenu={false}
+        onMenuOpen={() => setOpened(true)}
+        items={items}
+      />
+      {showFriends && (
         <Suspense fallback={null}>
-          <FriendsDialog open onClose={closeMenu} />
+          <FriendsDialog open onClose={() => setShowFriends(false)} />
         </Suspense>
       )}
     </div>

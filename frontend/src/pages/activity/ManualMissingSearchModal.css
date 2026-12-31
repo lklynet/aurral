@@ -320,6 +320,13 @@
 
   .manual-search-modal__action {
     width: 100%;
+    min-height: 2.75rem;
+  }
+
+  .manual-search-modal .playlist-modal__footer .manual-search-modal__action {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
   }
 
   .manual-search-results__header {

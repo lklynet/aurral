@@ -1479,9 +1479,10 @@ function LibraryMainHeader({
               className="native-library-page-play"
               onClick={() => onPlay(true)}
               disabled={!libraryPlayable}
+              aria-label="Shuffle all"
             >
               <Shuffle aria-hidden="true" />
-              Shuffle all
+              <span>Shuffle all</span>
             </button>
           )}
           <LibraryMenu

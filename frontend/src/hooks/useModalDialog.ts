@@ -172,7 +172,10 @@ export function useModalDialog({
       if (!dialog || openDialogStack[openDialogStack.length - 1] !== dialogId) return;
       const preferredFocus =
         initialFocusRef?.current || dialog.querySelector<HTMLElement>("[autofocus]");
-      const nextFocus = preferredFocus || getFocusableElements(dialog)[0] || dialog;
+      // A finger opened it, so a ring around the first button would only look like a mistake.
+      const touch = matchMedia("(pointer: coarse)").matches && dialog.hasAttribute("tabindex");
+      const nextFocus =
+        preferredFocus || (touch ? dialog : getFocusableElements(dialog)[0]) || dialog;
       // The initial focus is programmatic, so a tooltip trigger must not open its tooltip.
       nextFocus.setAttribute(MODAL_INITIAL_FOCUS_ATTRIBUTE, "");
       nextFocus.focus({ preventScroll: true });

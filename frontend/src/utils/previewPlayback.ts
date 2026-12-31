@@ -28,7 +28,9 @@ export function clipUrl(
   );
 }
 
+const FULL_SONG_SEGMENT = "/previews?";
 const DIRECT_PREVIEW_SEGMENTS = [
+  FULL_SONG_SEGMENT,
   "/playlists/staging-stream/",
   "/manual-search/preview",
   "/library-files/",
@@ -42,7 +44,12 @@ function isDirectPreviewSource(src: string | null | undefined) {
   return DIRECT_PREVIEW_SEGMENTS.some((segment) => src.includes(segment));
 }
 
+/** A new song in a radio station, which plays from start to finish or not at all. */
+export const isFullSong = (track: Pick<QueueTrack, "isPreview" | "src">) =>
+  Boolean(track.isPreview && track.src?.includes(FULL_SONG_SEGMENT));
+
 export function fullPreviewUrl(track: QueueTrack, prepare?: "resolve" | "buffer") {
+  if (prepare && isFullSong(track)) return `${track.src}&prepare=${prepare}`;
   if (
     GUEST ||
     !track.isPreview ||
@@ -61,9 +68,15 @@ export function fullPreviewUrl(track: QueueTrack, prepare?: "resolve" | "buffer"
   });
 }
 
-export function preparePreview(track: QueueTrack, mode: "resolve" | "buffer", signal: AbortSignal) {
+/** False when the server says it can't play the whole song. */
+export async function preparePreview(
+  track: QueueTrack,
+  mode: "resolve" | "buffer",
+  signal: AbortSignal,
+) {
   const url = fullPreviewUrl(track, mode);
-  if (url) void fetch(url, { signal, credentials: "same-origin" }).catch(() => undefined);
+  const response = url && (await fetch(url, { signal }).catch(() => null));
+  return !response || response.status !== 404;
 }
 
 export function previewClips(track: QueueTrack, src: string, supportsFallback: boolean) {

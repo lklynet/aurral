@@ -13,10 +13,10 @@ export const ALBUM_SORT_OPTIONS = [
   { value: "titleAsc", label: "Title (A-Z)" },
 ];
 export const ALBUM_RELEASE_TABS = [
-  { value: "all", label: "All" },
-  { value: "albums", label: "Albums" },
-  { value: "singles", label: "EPs & singles" },
-  { value: "compilations", label: "Compilations" },
+  { id: "all", label: "All" },
+  { id: "albums", label: "Albums" },
+  { id: "singles", label: "EPs & singles" },
+  { id: "compilations", label: "Compilations" },
 ];
 export const UNIFIED_FILTER_OPTIONS = [
   { value: "all", label: "All" },

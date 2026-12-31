@@ -857,7 +857,7 @@
 
 @media (max-width: 48rem) {
   .login-page {
-    padding: calc(var(--safe-top) + 2rem) calc(1.25rem + var(--safe-right))
+    padding: calc(var(--safe-top) + 14dvh) calc(1.25rem + var(--safe-right))
       calc(2rem + var(--safe-bottom)) calc(1.25rem + var(--safe-left));
     background-color: var(--aurral-surface);
   }

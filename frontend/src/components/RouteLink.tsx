@@ -6,7 +6,7 @@ import { markSharedArtwork, routeTransitionsEnabled } from "../navigation/viewTr
 
 const HOVER_INTENT_MS = 100;
 
-const isPlainClick = (event: MouseEvent<HTMLAnchorElement>, target: string | undefined) =>
+export const isPlainClick = (event: MouseEvent<HTMLAnchorElement>, target?: string) =>
   event.button === 0 &&
   !event.defaultPrevented &&
   !event.metaKey &&

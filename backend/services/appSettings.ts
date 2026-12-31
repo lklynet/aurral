@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import { dbOps } from "../db/helpers/index.ts";
 import { readIntegrationSettings } from "../db/helpers/integrationSettings.ts";
@@ -18,7 +19,8 @@ import { scheduleLibraryScan } from "./libraryScanWorker.ts";
 import { logger } from "./logger.ts";
 import { normalizeQualityProfile } from "./qualityProfileModel.ts";
 import { asAppError } from "../../lib/errors.ts";
-import { downloadClientRegistry } from "./download/downloadClientSettings.ts";
+import { downloadClientRegistry, getDownloadClient } from "./download/downloadClientSettings.ts";
+import { clearPreviews } from "./previewStream.ts";
 import { enqueueSystemTask } from "./jobs/systemTasks.ts";
 
 const objectValue = v.record(v.string(), v.unknown());
@@ -452,6 +454,12 @@ async function applySavedSettingsSideEffects({
     if (!accountsAfter) await synced;
   }
   downloadClientRegistry.updateConfig(updatedSettings.integrations);
+  getDownloadClient("ytdlp").keepRunning();
+  const ytdlpChanged = !isDeepStrictEqual(
+    currentSettings.integrations.ytdlp,
+    updatedSettings.integrations.ytdlp,
+  );
+  if (ytdlpChanged) clearPreviews();
   const folderChanged = path.resolve(resolveDownloadRoot()) !== libraryFolder;
   if (folderChanged) scheduleLibraryScan();
   if (input.integrations?.slskd !== undefined || folderChanged) {

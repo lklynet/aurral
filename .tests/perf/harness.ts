@@ -245,6 +245,17 @@ async function startFakeMetadata(catalog: ReturnType<typeof catalogResults>) {
     releaseStatuses: ["Official"],
     firstReleaseDate: "2000-01-01",
   }));
+  const relatedPerfTracks = Array.from({ length: 30 }, (_, index) => ({
+    recordingId: `81000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    title: `Perf Related Song ${index}`,
+    artistId: `82000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    artistName: `Perf Related Artist ${index}`,
+    albumId: `83000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    albumTitle: "Perf Related Album",
+    durationMs: 200_000,
+    cover: null,
+    genres: ["Rock"],
+  }));
   const server = await createMockHttpServer((request, response) => {
     calls += 1;
     const { pathname, searchParams } = new URL(request.url ?? "/", "http://metadata");
@@ -254,6 +265,7 @@ async function startFakeMetadata(catalog: ReturnType<typeof catalogResults>) {
       pathname.startsWith("/v1/search") && searchParams.get("q")?.toLowerCase() === "perf";
     const body =
       (search ? catalog : null) ??
+      (pathname.endsWith("/similar") ? { tracks: relatedPerfTracks } : null) ??
       (pathname === `/v1/album/${DISCOVER_ALBUM}` ? album : null) ??
       editorialBody ??
       (pathname === "/v1/playlists"

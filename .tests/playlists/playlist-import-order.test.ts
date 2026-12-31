@@ -247,6 +247,7 @@ beforeEach(async () => {
   downloadTracker.clearAll();
   downloadWorker.stop();
   await fs.rm(downloadRoot, { recursive: true, force: true });
+  vi.spyOn(spotifyClient, "getPlaylistVersion").mockResolvedValue(null);
 });
 
 const libraryJob = (

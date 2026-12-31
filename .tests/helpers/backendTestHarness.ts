@@ -28,6 +28,7 @@ const RESET_TABLES = [
   "slskd_transfer_history",
   "download_jobs",
   "rejected_download_sources",
+  "youtube_matches",
   "download_cancellations",
   "download_provider_work",
   "share_links",
