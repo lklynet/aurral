@@ -81,8 +81,10 @@ echo "::endgroup::"
 echo "::group::Go back from a broken update"
 if "$aurral" update 90.2.0; then exit 1; fi
 runs 90.1.0
+grep -q 'This release is broken' ~/.aurral/aurral.log.old
 password=$("$aurral" reset-password | sed -n 's/^Password: //p')
-test "$(status -d "{\"username\":\"admin\",\"password\":\"$password\"}" $api/auth/login)" = 200
+login=$(printf '{"username":"admin","password":"%s"}' "$password")
+test "$(status -d "$login" $api/auth/login)" = 200
 echo "::endgroup::"
 
 "$aurral" down

@@ -67,7 +67,8 @@ main() {
     "Darwin arm64")
       platform=mac-arm64
       service="$HOME/Library/LaunchAgents/org.aurral.server.plist"
-      read_log="cat $home/aurral.log"
+      # Going back starts a new log and keeps the last one here.
+      read_log="cat $home/aurral.log.old"
       sum=shasum
       starts="when you log in"
       ;;
