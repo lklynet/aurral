@@ -8,10 +8,10 @@ Try it in your terminal, until you press Ctrl+C:
 npx aurral
 ```
 
-Or keep it running in the background:
+To install the `aurral` command and keep Aurral running, you don't need Node:
 
 ```bash
-npx aurral up
+curl -fsSL https://aurral.org/install.sh | sh
 ```
 
 The first run downloads Aurral to `~/.aurral`, with everything it needs. It works on Linux and on Macs with Apple silicon. For Windows, get [Aurral Desktop](https://aurral.org/download).

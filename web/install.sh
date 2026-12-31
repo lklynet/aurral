@@ -156,13 +156,18 @@ main() {
     echo "To run it in the background and start it $starts:"
     printf '\n  %s up\n\nTo run it only in this terminal, use "%s serve".\n' "$command" "$command"
   fi
-  [ "$command" = aurral ] || {
-    printf '\nTo type just "aurral", add %s to your PATH.' "$bin_dir"
-    # shellcheck disable=SC2016
-    [ "$platform" != mac-arm64 ] || printf ' Run this, then open a new terminal window:\n\n  %s' \
-      'echo '\''export PATH="$HOME/.local/bin:$PATH"'\'' >> ~/.zprofile'
-    echo
-  }
+  [ "$command" != aurral ] || exit 0
+  shell="${SHELL:-}"
+  # shellcheck disable=SC2016
+  path='export PATH="$HOME/.local/bin:$PATH"'
+  case "$platform ${shell##*/}" in
+    *" zsh") fix="echo '$path' >> ~/.zshrc" ;;
+    linux*" bash") fix="echo '$path' >> ~/.bashrc" ;;
+    mac*" bash") fix="echo '$path' >> ~/.bash_profile" ;;
+    *" fish") fix="fish_add_path ~/.local/bin" ;;
+    *) printf '\nTo type just "aurral", add %s to your PATH.\n' "$bin_dir"; exit ;;
+  esac
+  printf '\nTo type just "aurral", run this, then open a new terminal:\n\n  %s\n' "$fix"
 }
 
 main
