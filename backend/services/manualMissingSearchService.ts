@@ -38,7 +38,7 @@ const AUDIO_EXTENSIONS = new Set([
   ".wav",
   ".wma",
 ]);
-const ALBUM_ONLY_NATIVE_SOURCES = new Set(["usenet", "tidarr", "qbittorrent"]);
+const ALBUM_ONLY_NATIVE_SOURCES = new Set(["usenet", "qbittorrent"]);
 const URL_CAPABLE_SOURCES = new Set(["ytdlp", "deemix"]);
 const SLSKD_MANUAL_INPUT = { label: "Search text", placeholder: "Artist and track" };
 const DEEZER_NUMERIC_ID = /^\d{1,20}$/u;
@@ -507,7 +507,7 @@ function releaseResultView(
   const seeders = nonNegativeInteger(raw.seeders);
   const trackCount = positiveNumber(raw.trackCount);
   const indexer = text(raw.indexer) || null;
-  const leadSubtitle = source === "tidarr" ? text(raw.artist) : indexer || text(raw.artist);
+  const leadSubtitle = indexer || text(raw.artist);
   return {
     ...emptyResultExtras("album"),
     title,

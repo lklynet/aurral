@@ -16,7 +16,7 @@ const integrationCoverage = {
   ytdlp: { by: "core" },
   metadata: { by: "core" },
   general: { by: "core" },
-  tidarr: { missing: "Tidarr downloads from a paid Tidal account" },
+  tidarr: { missing: "Tidarr is a plugin now, and its old settings only wait to be moved" },
   deemix: { missing: "deemix downloads from a Deezer account" },
   google: { missing: "Google sign-in needs a Google account" },
 } satisfies Record<keyof (typeof integrationSettingsSchema)["entries"], Coverage>;

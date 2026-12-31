@@ -20,6 +20,7 @@ import { logger } from "./logger.ts";
 import { normalizeQualityProfile } from "./qualityProfileModel.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { downloadClientRegistry, getDownloadClient } from "./download/downloadClientSettings.ts";
+import { MOVED_INTEGRATIONS } from "./plugins/integrationMoves.ts";
 import { clearPreviews } from "./previewStream.ts";
 import { enqueueSystemTask } from "./jobs/systemTasks.ts";
 
@@ -40,7 +41,6 @@ const INTEGRATION_KEYS = [
   "prowlarr",
   "nzbget",
   "sabnzbd",
-  "tidarr",
   "qbittorrent",
   "ytdlp",
   "deemix",
@@ -51,6 +51,8 @@ const INTEGRATION_KEYS = [
 
 function mergeIntegrations(existing: StoredIntegrations, input: StoredIntegrations) {
   const { ticketmaster: _retired, ...merged } = { ...existing, ...input };
+  // Older apps still send these. Only the move to a plugin changes what is stored.
+  for (const key of MOVED_INTEGRATIONS) merged[key] = existing[key];
   for (const key of INTEGRATION_KEYS) {
     const patch = asObject(input[key]);
     merged[key] = patch ? { ...asObject(existing[key]), ...patch } : existing[key];
@@ -213,7 +215,7 @@ function normalizeSlskdPatch(
   return null;
 }
 
-function normalizeSabnzbdAndTidarrPatch(
+function normalizeSabnzbdPatch(
   integrations: StoredIntegrations,
   currentSettings: AppSettings,
 ): string | null {
@@ -229,18 +231,6 @@ function normalizeSabnzbdAndTidarrPatch(
     nextSabnzbd.priority = clampedInteger(nextSabnzbd.priority, 1, 1000, 20);
     nextSabnzbd.albumPriority = optionalPriority(nextSabnzbd.albumPriority);
     integrations.sabnzbd = nextSabnzbd;
-  }
-  const tidarr = asObject(integrations.tidarr);
-  if (tidarr) {
-    const nextTidarr = { ...(currentSettings.integrations.tidarr || {}), ...tidarr };
-    const url = normalizeOptionalExternalUrl(nextTidarr.url, "Tidarr URL");
-    if (!url.ok) return url.error;
-    nextTidarr.url = url.url;
-    nextTidarr.apiKey = trimmedStringOrEmpty(nextTidarr.apiKey);
-    nextTidarr.enabled = nextTidarr.enabled === true;
-    nextTidarr.priority = clampedInteger(nextTidarr.priority, 1, 1000, 20);
-    nextTidarr.albumPriority = optionalPriority(nextTidarr.albumPriority);
-    integrations.tidarr = nextTidarr;
   }
   return null;
 }
@@ -324,7 +314,7 @@ function normalizeIntegrationPatch(
     normalizeProwlarrPatch,
     normalizeNzbgetPatch,
     normalizeSlskdPatch,
-    normalizeSabnzbdAndTidarrPatch,
+    normalizeSabnzbdPatch,
     normalizeDeemixPatch,
     normalizeYtdlpPatch,
   ];

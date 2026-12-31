@@ -2791,10 +2791,11 @@ test("album Re-search skips active searches and unknown origins and requires alb
   assert.equal((await unknown.request()).status, 404);
 });
 
-test("album Re-search records torrent, Tidarr, Deezer and video keys, skipping incomplete Soulseek origins", async (t) => {
+test("album Re-search records torrent, Tidarr, plugin, Deezer and video keys, skipping incomplete Soulseek origins", async (t) => {
   for (const [source, guid, expected] of [
     ["qbittorrent", "torrent-guid", "album:torrent-guid"],
     ["tidarr", "album:tidarr-guid", "album:tidarr-guid"],
+    ["plugin:tapes", "album:plugin-guid", "album:plugin-guid"],
     ["deemix", "album:deezer-album-id", "album:deezer-album-id"],
     ["ytdlp", "video-id", "video-id"],
   ]) {

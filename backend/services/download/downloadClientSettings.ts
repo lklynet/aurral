@@ -5,7 +5,6 @@ import { dbOps } from "../../db/helpers/index.ts";
 import { SlskdClient, slskdClient } from "../slskdClient.ts";
 import { NzbgetClient, nzbgetClient } from "../nzbgetClient.ts";
 import { SabnzbdClient, sabnzbdClient } from "../sabnzbdClient.ts";
-import { TidarrClient, tidarrClient } from "../tidarrClient.ts";
 import { YtdlpClient, ytdlpClient } from "../ytdlpClient.ts";
 import { DeemixClient, deemixClient } from "../deemixClient.ts";
 import { QbittorrentClient, qbittorrentClient } from "../qbittorrentClient.ts";
@@ -179,22 +178,6 @@ const definitions = {
     validation: { required: ["url", "apiKey"], url: ["url"] },
     testConnection: true,
   },
-  tidarr: {
-    key: "tidarr",
-    label: "Tidarr",
-    subtitle: "Tidal",
-    enabledDefault: false,
-    testRequiresEnabled: true,
-    fields: [
-      toggleField("Tidarr"),
-      urlField("http://localhost:8484"),
-      apiKeyField({ required: true }),
-      ...priorityFields,
-    ],
-    defaults: { enabled: false, url: "", apiKey: "", priority: 20 },
-    validation: { required: ["url", "apiKey"], url: ["url"] },
-    testConnection: true,
-  },
   deemix: {
     key: "deemix",
     label: "deemix",
@@ -253,7 +236,6 @@ const factories = {
   ytdlp: () => new YtdlpClient(),
   nzbget: () => new NzbgetClient(),
   sabnzbd: () => new SabnzbdClient(),
-  tidarr: () => new TidarrClient(),
   deemix: () => new DeemixClient(),
   qbittorrent: () => new QbittorrentClient(),
 };
@@ -263,7 +245,6 @@ const builtInClients = {
   ytdlp: ytdlpClient,
   nzbget: nzbgetClient,
   sabnzbd: sabnzbdClient,
-  tidarr: tidarrClient,
   deemix: deemixClient,
   qbittorrent: qbittorrentClient,
 };
@@ -319,8 +300,8 @@ export const usenetClientOf = (clients: BuiltInDownloadClients) =>
   USENET_CLIENT_KEYS.map((key) => clients[key]).find((client) => client.isConfigured()) ??
   clients.nzbget;
 
-// A download remembers its client, so Tidarr's own downloads find it by key.
+// A download remembers its client.
 export function getUsenetClient(key: string | null = null) {
-  if (key === "tidarr" || isUsenetClientKey(key)) return getDownloadClient(key);
+  if (isUsenetClientKey(key)) return getDownloadClient(key);
   return usenetClientOf(getDownloadClients());
 }

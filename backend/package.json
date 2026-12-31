@@ -25,7 +25,6 @@
     "better-sqlite3": "^13.2.0",
     "client-zip": "^2.6.0",
     "content-disposition": "^3.1.0",
-    "fast-xml-parser": "^5.12.2",
     "fastest-levenshtein": "^1.0.16",
     "hono": "^5.0.5",
     "html-entities": "^2.6.1",

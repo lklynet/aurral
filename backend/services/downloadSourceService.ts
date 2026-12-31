@@ -62,13 +62,6 @@ function getDownloadSourceStatus() {
       nzbgetConfigured,
       sabnzbdConfigured,
     },
-    tidarr: {
-      id: "tidarr" as const,
-      label: SOURCE_LABELS.tidarr,
-      enabled: integrations.tidarr?.enabled === true,
-      configured: clients.tidarr.isConfigured(),
-      ...ranks(integrations.tidarr, 20),
-    },
     deemix: {
       id: "deemix" as const,
       label: SOURCE_LABELS.deemix,
@@ -108,7 +101,6 @@ export function getEnabledDownloadSources(order: SourceOrder = "track") {
   const sources = [];
   if (status.slskd.configured) sources.push(status.slskd);
   if (status.usenet.configured) sources.push(status.usenet);
-  if (status.tidarr.configured) sources.push(status.tidarr);
   if (status.deemix.configured) sources.push(status.deemix);
   if (status.ytdlp.configured) sources.push(status.ytdlp);
   if (status.qbittorrent.configured) sources.push(status.qbittorrent);
@@ -119,14 +111,13 @@ export function getEnabledDownloadSources(order: SourceOrder = "track") {
   );
 }
 
-const ALBUM_GRAB_SOURCE_IDS = ["slskd", "usenet", "tidarr", "deemix", "qbittorrent"];
+const ALBUM_GRAB_SOURCE_IDS = ["slskd", "usenet", "deemix", "qbittorrent"];
 
 // Sources whose search knows the quality a track already has, so an upgrade
 // asks them only for better copies.
 export const upgradeSourceIds = () => [
   "slskd",
   "usenet",
-  "tidarr",
   "deemix",
   "qbittorrent",
   ...activePluginSources()
@@ -184,7 +175,6 @@ export function getDownloadSourceNotConfiguredMessage() {
   const pieces = [];
   if (!status.slskd.configured) pieces.push("slskd");
   if (!status.usenet.configured) pieces.push("Prowlarr + SABnzbd/NZBGet");
-  if (!status.tidarr.configured) pieces.push("Tidarr");
   if (!status.deemix.configured) pieces.push("deemix");
   if (!status.ytdlp.configured) pieces.push("yt-dlp");
   if (!status.qbittorrent.configured) pieces.push("Prowlarr + qBittorrent");

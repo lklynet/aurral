@@ -16,7 +16,7 @@ import { QUALITY_TIERS } from "../../lib/qualityTiers.ts";
 test("download client registry selects built-in adapters by key", () => {
   assert.equal(downloadClientRegistry.get("slskd")?.key, "slskd");
   assert.equal(downloadClientRegistry.get("unknown"), null);
-  assert.ok(downloadClientRegistry.getAll().length >= 7);
+  assert.ok(downloadClientRegistry.getAll().length >= 6);
 });
 
 test("deemix needs an enabled adapter with a server URL", () => {

@@ -248,7 +248,7 @@ test("an unverified album accepts a featured track whose first artist tag is the
     const result = await assignDownloadedAlbumFiles({
       jobs,
       filePaths: paths,
-      source: "tidarr",
+      source: "plugin:tidarr",
       manifest,
       parseAudio: parseFrom(parsed),
     });
