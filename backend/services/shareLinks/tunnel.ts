@@ -12,6 +12,8 @@ const RESTART_DELAYS_MS = [5000, 15000, 60000, 300000] as const;
 const REGISTER_DELAYS_MS = [2000, 5000, 10000, 20000, 30000, 60000] as const;
 const REGISTER_TIMEOUT_MS = 15000;
 const VERIFY_GRACE_MS = 2 * 60 * 1000;
+// Cloudflare can take over 20 minutes to publish a new quick tunnel's DNS record.
+const QUICK_TUNNEL_VERIFY_GRACE_MS = 30 * 60 * 1000;
 
 type TunnelState = "off" | "starting" | "online" | "unreachable" | "unavailable";
 
@@ -70,6 +72,7 @@ async function callLookup(method: "PUT" | "DELETE", body: { url?: string }) {
 
 async function register(current: ShareTunnel, url: string) {
   const foundAt = Date.now();
+  const graceMs = current.child ? QUICK_TUNNEL_VERIFY_GRACE_MS : VERIFY_GRACE_MS;
   for (let attempt = 0; tunnel === current; attempt += 1) {
     try {
       await callLookup("PUT", { url });
@@ -81,7 +84,7 @@ async function register(current: ShareTunnel, url: string) {
     } catch (error) {
       if (tunnel !== current) return;
       const failure = asAppError(error);
-      const stillPropagating = failure?.status === 422 && Date.now() - foundAt < VERIFY_GRACE_MS;
+      const stillPropagating = failure?.status === 422 && Date.now() - foundAt < graceMs;
       setState(stillPropagating ? "starting" : "unreachable");
       if (!stillPropagating) {
         logger.warn("share", "Could not register the share tunnel with aurral.org:", {
@@ -219,6 +222,10 @@ export function hasCloudflared() {
     return found;
   });
   return cloudflaredCheck;
+}
+
+export async function canOpenShareTunnel() {
+  return activeConnectOrigin() !== null || (await hasCloudflared());
 }
 
 export function getShareTunnelState() {
