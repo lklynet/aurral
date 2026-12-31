@@ -31,7 +31,7 @@
     "ipaddr.js": "^2.5.0",
     "meyda": "^5.6.3",
     "mpg123-decoder": "^1.0.3",
-    "music-metadata": "^13.7.0",
+    "music-metadata": "^13.12.0",
     "openid-client": "^6.9.1",
     "opus-decoder": "^0.7.12",
     "p-map": "^7.1.2",

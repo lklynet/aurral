@@ -98,7 +98,7 @@ export async function stageAndCommitRemoteAudio({
     await fs.mkdir(directory, { recursive: true });
     await streamBodyToStaging(response, expectedBytes, stagingPath, payload, messages);
     const metadata = await parseFile(stagingPath);
-    if (!metadata.format.codec || !metadata.format.duration) {
+    if (!metadata.format.audioCodec || !metadata.format.duration) {
       throw new Error(messages.unreadable);
     }
     const result = await withPipelineCommitLock(payload, async () => {

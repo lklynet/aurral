@@ -57,6 +57,7 @@ export function audioMetadata({
     native: {},
     nativeTyped: {},
     quality: { warnings: [] },
+    tracks: [],
   };
 }
 
