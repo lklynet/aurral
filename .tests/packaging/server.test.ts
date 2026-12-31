@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 const makeTemp = () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aurral-linux-server-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aurral-server-"));
   scratch.push(dir);
   return dir;
 };
@@ -24,9 +24,9 @@ const writeScript = (file: string, body: string) => {
   fs.writeFileSync(file, `#!/bin/sh\n${body}`, { mode: 0o755 });
 };
 
-describe.skipIf(process.platform !== "linux")("Linux server", () => {
+describe.skipIf(process.platform !== "linux")("server without Docker", () => {
   describe("install.sh", () => {
-    const setup = () => {
+    const setup = (platform = `linux-${process.arch}`) => {
       const dir = makeTemp();
       const home = path.join(dir, "home");
       fs.mkdirSync(home);
@@ -36,7 +36,7 @@ describe.skipIf(process.platform !== "linux")("Linux server", () => {
         writeScript(path.join(app, "aurral"), command);
         fs.writeFileSync(path.join(app, "VERSION"), version);
         fs.mkdirSync(folder, { recursive: true });
-        const name = `aurral-server-linux-${process.arch}.tar.gz`;
+        const name = `aurral-server-${platform}.tar.gz`;
         const archive = path.join(folder, name);
         execFileSync("tar", ["-czf", archive, "-C", path.dirname(app), "aurral"]);
         const sum = createHash("sha256").update(fs.readFileSync(archive)).digest("hex");
@@ -184,6 +184,26 @@ exit 1`,
       });
     });
 
+    test("on a Mac, gets the Mac server and restarts the one launchd runs", () => {
+      const { home, release, install, installed } = setup("mac-arm64");
+      const bin = makeTemp();
+      writeScript(path.join(bin, "uname"), "echo Darwin arm64");
+      writeScript(path.join(bin, "mv"), '[ "$1" != -T ] && exec /bin/mv "$@"');
+      release("3.6.0");
+      const first = install("3.6.0", bin);
+      assert.equal(first.status, 0, first.stderr);
+      assert.match(first.stdout, /start it when you log in[^]*\.zprofile/);
+
+      const agents = path.join(home, "Library/LaunchAgents");
+      fs.mkdirSync(agents, { recursive: true });
+      fs.writeFileSync(path.join(agents, "org.aurral.server.plist"), "");
+      release("3.7.0", { command: `[ "$1" != up ] || touch "${home}/up"` });
+      assert.equal(install("3.7.0", bin).status, 0);
+      assert.equal(installed(), "3.7.0");
+      assert.ok(fs.existsSync(path.join(home, "up")));
+      assert.equal(fs.existsSync(path.join(home, ".aurral/.current")), false);
+    });
+
     test("leaves another aurral command alone, such as Aurral Desktop's", () => {
       const { dir, home, release, install } = setup();
       release("3.6.0");
@@ -200,7 +220,7 @@ exit 1`,
     // Stands in for Node. `server` runs in place of the server, with $n as the number of this start.
     const setup = (server: string) => {
       const root = makeTemp();
-      fs.copyFileSync(path.join(repo, "packaging/linux/aurral"), path.join(root, "aurral"));
+      fs.copyFileSync(path.join(repo, "packaging/server/aurral"), path.join(root, "aurral"));
       fs.writeFileSync(path.join(root, "VERSION"), "3.6.0\n");
       writeScript(
         path.join(root, "bin/node"),
@@ -301,7 +321,7 @@ while :; do sleep 0.05; done`,
       const home = path.join(root, "home");
       const bin = path.join(root, "stand-ins");
       fs.mkdirSync(home);
-      fs.copyFileSync(path.join(repo, "packaging/linux/aurral"), path.join(root, "aurral"));
+      fs.copyFileSync(path.join(repo, "packaging/server/aurral"), path.join(root, "aurral"));
       fs.writeFileSync(path.join(root, "VERSION"), "3.6.0\n");
       writeScript(
         path.join(root, "bin/node"),
@@ -400,9 +420,83 @@ case "$*" in *is-active*) [ -f "${root}/active" ] ;; esac`,
     });
   });
 
+  describe("aurral up on a Mac", () => {
+    const setup = ({ answers = true, loggedIn = true } = {}) => {
+      const root = makeTemp();
+      const home = path.join(root, "A&B");
+      const bin = path.join(root, "stand-ins");
+      fs.mkdirSync(home);
+      fs.copyFileSync(path.join(repo, "packaging/server/aurral"), path.join(root, "aurral"));
+      fs.writeFileSync(path.join(root, "VERSION"), "3.6.0\n");
+      writeScript(
+        path.join(root, "bin/node"),
+        `case "$2" in *fetch*) ${answers ? "exit 0" : "exit 1"} ;; esac`,
+      );
+      writeScript(path.join(bin, "uname"), '[ "$1" = -s ] && echo Darwin || echo Darwin arm64');
+      for (const tool of ["systemctl", "loginctl", "journalctl", "systemd-run"]) {
+        writeScript(path.join(bin, tool), "exit 99");
+      }
+      writeScript(
+        path.join(bin, "launchctl"),
+        `echo "$*" >> "${root}/calls"
+case "$1 $2" in
+  "print gui/"*/org.aurral.server)
+    [ -f "${root}/loaded" ] || exit 113
+    ${answers ? 'echo "	pid = 7"; echo "	last exit code = (never exited)"' : 'echo "	last exit code = 1"'} ;;
+  "print "*) ${loggedIn ? "exit 0" : "exit 113"} ;;
+  bootout*) rm "${root}/loaded" ;;
+  bootstrap*) touch "${root}/loaded"; echo "the reason" > "${home}/.aurral/aurral.log" ;;
+esac`,
+      );
+      const aurral = (...args: string[]) =>
+        spawnSync(path.join(root, "aurral"), args, {
+          encoding: "utf8",
+          cwd: root,
+          env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+        });
+      const service = path.join(home, "Library/LaunchAgents/org.aurral.server.plist");
+      const loaded = () => fs.existsSync(path.join(root, "loaded"));
+      return { home, aurral, service, loaded };
+    };
+
+    test("starts at login, restarts, and stops", () => {
+      const { home, aurral, service, loaded } = setup();
+      const first = aurral("up");
+      assert.equal(first.status, 0, first.stderr);
+      assert.match(first.stdout, /starts when you log in/);
+      assert.match(fs.readFileSync(service, "utf8"), /A&amp;B\/\.aurral\/current\/aurral</);
+      assert.equal(aurral("up").status, 0);
+      assert.ok(fs.existsSync(path.join(home, ".aurral/aurral.log.old")));
+      assert.ok(loaded());
+
+      assert.match(aurral("down").stdout, /won't start when you log in/);
+      assert.equal(loaded(), false);
+      assert.equal(fs.existsSync(service), false);
+    });
+
+    test("shows why the server stopped, and doesn't leave it restarting forever", () => {
+      const { aurral, loaded } = setup({ answers: false });
+      const result = aurral("up");
+      assert.equal(result.status, 1);
+      assert.match(
+        result.stderr,
+        /the reason\naurral: Aurral 3\.6\.0 stopped while it was starting/,
+      );
+      assert.equal(loaded(), false);
+    });
+
+    test("changes nothing when nobody is logged in", () => {
+      const { aurral, service } = setup({ loggedIn: false });
+      const result = aurral("up");
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /has to be logged in on this Mac's own screen/);
+      assert.equal(fs.existsSync(service), false);
+    });
+  });
+
   test("aurral reset-password only runs on a server that is set up", () => {
     const root = makeTemp();
-    fs.copyFileSync(path.join(repo, "packaging/linux/aurral"), path.join(root, "aurral"));
+    fs.copyFileSync(path.join(repo, "packaging/server/aurral"), path.join(root, "aurral"));
     fs.writeFileSync(path.join(root, "VERSION"), "3.6.0\n");
     writeScript(path.join(root, "bin/node"), `touch "${root}/ran"`);
     const reset = (folder: string) =>

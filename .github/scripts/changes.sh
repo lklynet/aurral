@@ -22,7 +22,7 @@ case "$2" in
       .github/workflows/perf{,-report}.yml .github/actions/install-ffmpeg Dockerfile "${workspace[@]}")"
     ;;
   nightly)
-    echo "changed=$(changed "${image[@]}" desktop hosted packaging/linux web/install.sh .github/scripts/{check-desktop,smoke-linux-server}.sh scripts/deploy-hosted.ts scripts/resolve-nightly-version.ts .github/workflows/{nightly,desktop,desktop-publish,hosted}.yml)"
+    echo "changed=$(changed "${image[@]}" desktop hosted packaging/server web/install.sh .github/scripts/{check-desktop,smoke-linux-server,smoke-mac-server}.sh scripts/deploy-hosted.ts scripts/resolve-nightly-version.ts .github/workflows/{nightly,desktop,desktop-publish,hosted}.yml)"
     ;;
   image) echo "image=$(changed "${image[@]}" .github/workflows/nightly.yml)" ;;
   *) exit 1 ;;

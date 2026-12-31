@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the Aurral server on Linux without Docker:
+# Installs the Aurral server on Linux or a Mac without Docker:
 #
 #   curl -fsSL https://aurral.org/install.sh | sh
 #
@@ -12,10 +12,14 @@ fail() {
   exit 1
 }
 
-# Renaming a link over another one is atomic, so `aurral` always points at a whole install.
+# Renaming a link over another one is atomic, so `aurral` always points at a whole install. Macs
+# can't do it, and leave a very short gap instead.
 use_version() {
   ln -sfn "$1" "$home/.current"
-  mv -T "$home/.current" "$home/current"
+  mv -T "$home/.current" "$home/current" 2>/dev/null || {
+    rm -f "$home/.current"
+    ln -sfn "$1" "$home/current"
+  }
 }
 
 setting() {
@@ -43,7 +47,7 @@ go_back() {
   use_version "$previous"
   rm -rf "$target"
   "$home/current/aurral" up || exit 1
-  fail "Aurral $version didn't start, so Aurral ${previous#versions/} is running again with your data as it was. Please report what \"journalctl --user -u aurral\" says: https://github.com/lklynet/aurral/issues"
+  fail "Aurral $version didn't start, so Aurral ${previous#versions/} is running again with your data as it was. Please report what \"$read_log\" says: https://github.com/lklynet/aurral/issues"
 }
 
 # Everything runs from here, so a download of this script that is cut off does nothing.
@@ -52,13 +56,26 @@ main() {
   home="$HOME/.aurral"
   bin_dir="$HOME/.local/bin"
 
-  [ "$(uname -s)" = Linux ] || fail "This installs the Linux server. For macOS and Windows, get Aurral Desktop from https://aurral.org/download"
-  case "$(uname -m)" in
-    x86_64 | amd64) arch=x64 ;;
-    aarch64 | arm64) arch=arm64 ;;
-    *) fail "Aurral needs a 64-bit Intel, AMD, or ARM computer. This one is $(uname -m)." ;;
+  # `aurral up` writes the service file, and `aurral down` removes it.
+  service="$HOME/.config/systemd/user/aurral.service"
+  read_log="journalctl --user -u aurral"
+  sum=sha256sum
+  starts="at boot"
+  case "$(uname -sm)" in
+    "Linux x86_64" | "Linux amd64") platform=linux-x64 ;;
+    "Linux aarch64" | "Linux arm64") platform=linux-arm64 ;;
+    "Darwin arm64")
+      platform=mac-arm64
+      service="$HOME/Library/LaunchAgents/org.aurral.server.plist"
+      read_log="cat $home/aurral.log"
+      sum=shasum
+      starts="when you log in"
+      ;;
+    "Darwin x86_64") fail "Aurral needs a Mac with Apple silicon. On an Intel Mac, use Docker: https://docs.aurral.org/getting-started/docker/" ;;
+    Linux*) fail "Aurral needs a 64-bit Intel, AMD, or ARM computer. This one is $(uname -m)." ;;
+    *) fail "This installs the server on Linux or a Mac. For Windows, get Aurral Desktop from https://aurral.org/download" ;;
   esac
-  for tool in curl tar gzip sha256sum; do
+  for tool in curl tar gzip "$sum"; do
     command -v "$tool" >/dev/null || fail "Install $tool, then run this again."
   done
   for existing in "$(command -v aurral || true)" "$bin_dir/aurral"; do
@@ -89,13 +106,13 @@ main() {
     staging=$(mktemp -d "$home/versions/.install.XXXXXX")
     trap 'rm -rf "$staging"' EXIT
     trap 'exit 1' INT TERM HUP
-    archive="aurral-server-linux-$arch.tar.gz"
+    archive="aurral-server-$platform.tar.gz"
     url="$releases/download/v$version/$archive"
     echo "Downloading Aurral $version"
     curl -fL --progress-bar -o "$staging/$archive" "$url" ||
-      fail "Couldn't download Aurral $version for Linux. Check your connection, and that this version has a Linux server at $releases/tag/v$version"
+      fail "Couldn't download Aurral $version. Check your connection, and that this version has $archive at $releases/tag/v$version"
     curl -fsSL -o "$staging/$archive.sha256" "$url.sha256" || fail "Couldn't download the checksum. Try again."
-    (cd "$staging" && sha256sum -c "$archive.sha256" >/dev/null 2>&1) ||
+    (cd "$staging" && "$sum" -c "$archive.sha256" >/dev/null 2>&1) ||
       fail "The download is damaged. Nothing was installed. Try again."
     tar -xzf "$staging/$archive" -C "$staging" --no-same-owner
     "$staging/aurral/aurral" --version >/dev/null ||
@@ -107,9 +124,8 @@ main() {
   use_version "versions/$version"
   ln -sfn "$home/current/aurral" "$bin_dir/aurral"
 
-  # `aurral up` writes this file, and `aurral down` removes it.
   background=
-  [ ! -f "$HOME/.config/systemd/user/aurral.service" ] || background=1
+  [ ! -f "$service" ] || background=1
   if [ -n "$background" ] && [ "$previous" != "versions/$version" ]; then
     started=$(mktemp "$home/.update.XXXXXX")
     trap 'rm -rf "${staging:-}" "$started"' EXIT
@@ -133,10 +149,16 @@ main() {
   if [ -n "$previous" ]; then
     echo "If it was running, stop it and start it again."
   else
-    echo "To run it in the background and start it at boot:"
+    echo "To run it in the background and start it $starts:"
     printf '\n  %s up\n\nTo run it only in this terminal, use "%s serve".\n' "$command" "$command"
   fi
-  [ "$command" = aurral ] || printf '\nTo type just "aurral", add %s to your PATH.\n' "$bin_dir"
+  [ "$command" = aurral ] || {
+    printf '\nTo type just "aurral", add %s to your PATH.' "$bin_dir"
+    # shellcheck disable=SC2016
+    [ "$platform" != mac-arm64 ] || printf ' Run this, then open a new terminal window:\n\n  %s' \
+      'echo '\''export PATH="$HOME/.local/bin:$PATH"'\'' >> ~/.zprofile'
+    echo
+  }
 }
 
 main

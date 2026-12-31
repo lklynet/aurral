@@ -58,6 +58,8 @@ const YTDLP: Record<string, { asset: string; onedir?: string }> = {
 const NODE_ARCHIVES: Record<string, string> = {
   "linux-x64": "linux-x64.tar.xz",
   "linux-arm64": "linux-arm64.tar.xz",
+  "darwin-arm64": "darwin-arm64.tar.xz",
+  "darwin-x64": "darwin-x64.tar.xz",
 };
 
 const LIPO_ARCHS: Record<string, string> = { "darwin-arm64": "arm64", "darwin-x64": "x86_64" };
@@ -95,7 +97,7 @@ const repo = path.resolve(import.meta.dirname, "..", "..");
 const desktop = path.join(repo, "desktop");
 const server = path.join(desktop, "build", "server");
 const bin = path.join(server, "bin");
-const linuxPackaging = path.join(repo, "packaging", "linux");
+const packaging = path.join(repo, "packaging", "server");
 const cache = path.join(desktop, "build", "downloads");
 const target = `${process.platform}-${process.arch}`;
 const isWindows = process.platform === "win32";
@@ -380,6 +382,8 @@ const bootServer = async (command: string, args: string[]) => {
       AURRAL_DATA_DIR: dataDir,
       APP_VERSION: version,
       ELECTRON_RUN_AS_NODE: "1",
+      // Keeps it away from the settings of an Aurral server on this computer.
+      HOME: dataDir,
     },
   });
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
@@ -426,22 +430,21 @@ const verifyServer = async () => {
   ]);
 };
 
-// Desktop gets these from the system packages it depends on. A bare server has neither.
-const addServerLibraries = async () => {
+// Desktop gets this from the system packages it depends on. A bare server has neither it nor fonts.
+const addLibatomic = () => {
   const lib = path.join(server, "lib");
   fs.mkdirSync(lib);
   const linked = execFileSync("ldd", [path.join(bin, "node")], { encoding: "utf8" });
   const libatomic = /libatomic\.so\.1 => (\/\S+)/.exec(linked)?.[1];
   if (!libatomic) throw new Error("Install libatomic1 to pack the Linux server");
   fs.copyFileSync(libatomic, path.join(lib, "libatomic.so.1"));
-  fs.copyFileSync(
-    path.join(linuxPackaging, "libatomic.LICENSE"),
-    path.join(lib, "libatomic.LICENSE"),
-  );
+  fs.copyFileSync(path.join(packaging, "libatomic.LICENSE"), path.join(lib, "libatomic.LICENSE"));
+};
 
+const addFonts = async () => {
   const fonts = path.join(server, "fonts");
   fs.mkdirSync(fonts);
-  fs.copyFileSync(path.join(linuxPackaging, "fonts.conf"), path.join(fonts, "fonts.conf"));
+  fs.copyFileSync(path.join(packaging, "fonts.conf"), path.join(fonts, "fonts.conf"));
   for (const { url, sha256, files } of FONTS) {
     const file = await download(url, sha256);
     if (files.length) extract(file, files, fonts);
@@ -449,25 +452,23 @@ const addServerLibraries = async () => {
   }
 };
 
-const packLinuxServer = async () => {
-  await addServerLibraries();
+const TAR_FLAGS: Record<string, string[]> = {
+  linux: ["--owner=0", "--group=0", "--transform=s,^server,aurral,"],
+  darwin: ["--uid=0", "--gid=0", "--no-xattrs", "--no-mac-metadata", "-s,^server,aurral,"],
+};
+
+const packServer = async (tarFlags: string[]) => {
+  if (process.platform === "linux") addLibatomic();
+  if (!bundlesNode) await stageNode();
+  await addFonts();
   const command = path.join(server, "aurral");
-  fs.copyFileSync(path.join(linuxPackaging, "aurral"), command);
+  fs.copyFileSync(path.join(packaging, "aurral"), command);
   fs.copyFileSync(path.join(repo, "web", "install.sh"), path.join(server, "install.sh"));
   fs.writeFileSync(path.join(server, "VERSION"), `${version}\n`);
   await bootServer(command, ["serve"]);
   const release = path.join(desktop, "release");
-  const name = `aurral-server-${target}.tar.gz`;
-  run("tar", [
-    "-czf",
-    path.join(release, name),
-    "-C",
-    path.dirname(server),
-    "--owner=0",
-    "--group=0",
-    "--transform=s,^server,aurral,",
-    "server",
-  ]);
+  const name = `aurral-server-${target.replace("darwin", "mac")}.tar.gz`;
+  run("tar", ["-czf", path.join(release, name), ...tarFlags, "-C", path.dirname(server), "server"]);
   fs.writeFileSync(
     path.join(release, `${name}.sha256`),
     `${sha256Of(path.join(release, name))}  ${name}\n`,
@@ -524,4 +525,5 @@ await withRetries("Packaging", () =>
     signingEnv,
   ),
 );
-if (process.platform === "linux") await packLinuxServer();
+const tarFlags = TAR_FLAGS[process.platform];
+if (tarFlags) await packServer(tarFlags);

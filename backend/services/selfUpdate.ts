@@ -14,7 +14,7 @@ type SelfUpdate =
   | { state: "updating" }
   | { state: "failed"; message: string };
 
-// packaging/linux/aurral sets both when it runs Aurral in the background.
+// packaging/server/aurral sets both when it runs Aurral in the background.
 const { AURRAL_UPDATER: updater, AURRAL_UPDATE_LOG: log } = process.env;
 
 function readLastUpdate(file: string) {
