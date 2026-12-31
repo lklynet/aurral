@@ -55,13 +55,15 @@ The [environment variables](/admin/environment/) work here too. Add them to `~/.
 
 ## Update
 
+When a new version is out, admins see an update icon at the top of Aurral on a computer. Select it, then **Update and restart**. You can also update in the terminal:
+
 ```bash
 aurral update
 ```
 
-This installs the newest stable version and restarts Aurral. If the new version doesn't start, the last one comes back with your data as it was before the update.
+Both install the new version and restart Aurral. If the new version doesn't start, the last one comes back with your data as it was before the update.
 
-If you use `aurral serve`, stop it and start it again yourself.
+The button only appears with `aurral up`. If you use `aurral serve`, run `aurral update`, then stop it and start it again yourself.
 
 To install a specific version, such as an older one or a nightly from the [release list](https://github.com/lklynet/aurral/releases), name it:
 

@@ -1429,6 +1429,13 @@ textarea:disabled {
   line-height: 1.45;
 }
 
+.app-update-indicator__failed {
+  color: var(--aurral-danger);
+  font-size: var(--aurral-font-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .app-update-indicator__actions {
   display: flex;
   flex-wrap: wrap;

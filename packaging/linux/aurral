@@ -6,6 +6,7 @@ root=$(dirname "$(readlink -f "$0")")
 home="$HOME/.aurral"
 settings="$home/aurral.env"
 service="$HOME/.config/systemd/user/aurral.service"
+update_log="$home/update.log"
 # Node needs libatomic, which many servers don't have.
 export LD_LIBRARY_PATH="$root/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
@@ -39,10 +40,23 @@ fail() {
   exit "${2:-2}"
 }
 
+services() {
+  # `su` leaves this out.
+  XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" systemctl --user "$@"
+}
+
 command="${1:-}"
 case "$command" in
   serve | up | down | reset-password) shift ;;
   update)
+    # The update button uses this. It runs outside the service, which stops during the update.
+    if [ "${2:-}" = --detach ] && [ $# -eq 3 ]; then
+      ! services is-active --quiet aurral-update || fail "an update is already running" 1
+      echo "Updating to $3" >"$update_log"
+      # shellcheck disable=SC2016
+      exec systemd-run --user --quiet --collect --unit=aurral-update sh -c \
+        '"$1" update "$2" >>"$3" 2>&1; echo "exit $?" >>"$3"' sh "$root/aurral" "$3" "$update_log"
+    fi
     [ $# -le 2 ] || fail "update takes one version, such as 3.6.0"
     case "${2:-}" in -h | --help) usage; exit ;; esac
     AURRAL_VERSION="${2:-}" exec sh "$root/install.sh"
@@ -155,11 +169,6 @@ answers() {
   '
 }
 
-services() {
-  # `su` leaves this out.
-  XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" systemctl --user "$@"
-}
-
 reach_systemd() {
   tries=0
   until services daemon-reload 2>/dev/null; do
@@ -199,6 +208,7 @@ Description=Aurral
 Documentation=https://docs.aurral.org/getting-started/linux/
 
 [Service]
+Environment=AURRAL_BACKGROUND=1
 ExecStart=%h/.aurral/current/aurral serve
 Restart=on-failure
 RestartSec=5
@@ -258,6 +268,8 @@ case "$command" in
     ;;
 esac
 
+# Lets the web app update a server that can restart itself.
+if [ -n "${AURRAL_BACKGROUND:-}" ]; then export AURRAL_UPDATER="$root/aurral" AURRAL_UPDATE_LOG="$update_log"; fi
 make_setup_link
 show_addresses
 
