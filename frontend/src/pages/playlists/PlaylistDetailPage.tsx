@@ -76,7 +76,7 @@ import {
 } from "../../utils/api/core.ts";
 import { getApiErrorText } from "../../utils/api/errors.ts";
 import { routeStateOf } from "../../navigation/routeState.ts";
-import { isNativeImportProvider } from "../../../../lib/importProviders.ts";
+import { isNativeImportProvider, minSyncIntervalHours } from "../../../../lib/importProviders.ts";
 
 interface PlaylistDetailProps {
   playlistTracks: ReturnType<typeof usePlaylistTracks>;
@@ -245,7 +245,8 @@ function buildManageMenuItems(params: {
   onOpenDetach: () => void;
   onOpenDelete: () => void;
 }) {
-  const scheduleOptions = SYNC_INTERVAL_OPTIONS.filter((option) => option.value > 0);
+  const minSyncInterval = minSyncIntervalHours(params.playlist.importSource?.provider);
+  const scheduleOptions = SYNC_INTERVAL_OPTIONS.filter((option) => option.value >= minSyncInterval);
   const autoSyncItem = params.canSync
     ? {
         id: "auto-sync",

@@ -15,6 +15,7 @@ import {
 import { getDownloadClient, getUsenetClient } from "./download/downloadClientSettings.ts";
 import { enqueueSystemTask } from "./jobs/systemTasks.ts";
 import { createSearchResultCache } from "./downloadJobs/searchResultCache.ts";
+import type { ReleaseManifest } from "./releaseManifest.ts";
 import {
   buildUsenetSearchQueries,
   isAudioFile,
@@ -199,6 +200,8 @@ async function cleanHandedOverDownload(
   );
 }
 
+const releaseTypes = (manifest: ReleaseManifest | null) => manifest?.secondaryTypes;
+
 function nzbSource(id: NzbSourceId) {
   const tidarr = id === "tidarr";
   const label = tidarr ? "Tidarr" : "Usenet";
@@ -211,14 +214,24 @@ function nzbSource(id: NzbSourceId) {
       upgrade,
       track,
       denied,
-    }: { upgrade: Upgrade; track: ResolvedTrack | null; denied: ReadonlySet<string> },
+      release: manifest,
+    }: {
+      upgrade: Upgrade;
+      track: ResolvedTrack | null;
+      denied: ReadonlySet<string>;
+      release: ReleaseManifest | null;
+    },
   ) {
     const albumGrab = !track;
-    const context: UsenetSearchContext = track ?? {
-      artistName: album.artist,
-      albumName: album.title,
-      albumTrackCount: album.tracks.length || null,
-      releaseTracks: album.tracks,
+    // A live album's releases say "(Live)"; only the release record says the album is live.
+    const context: UsenetSearchContext = {
+      ...(track ?? {
+        artistName: album.artist,
+        albumName: album.title,
+        albumTrackCount: album.tracks.length || null,
+        releaseTracks: album.tracks,
+      }),
+      secondaryTypes: releaseTypes(manifest),
     };
     const indexers = tidarr
       ? []
@@ -262,13 +275,8 @@ function nzbSource(id: NzbSourceId) {
       });
     };
     const fetchQueryReleases = async (query: string) => {
-      const key = `${id}\0${query}`;
-      const cached = searchResults.get(key);
-      if (cached) return cached;
       try {
-        const fetched = await run(query);
-        searchResults.set(key, fetched);
-        return fetched;
+        return await searchResults.load(`${id}\0${query}`, () => run(query));
       } catch (error) {
         lastError = failure(error);
         logger.warn("usenet", `${searchLabel} search failed`, { query, error: lastError });

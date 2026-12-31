@@ -53,6 +53,7 @@ const ActivityPage = eagerLazy(routeModules.activity);
 const Login = lazy(() => import("./pages/Login"));
 const SsoComplete = lazy(() => import("./pages/SsoComplete"));
 const Onboarding = lazy(() => import("./pages/Onboarding"));
+const SetupLocked = lazy(() => import("./pages/SetupLocked"));
 const Welcome = lazy(() => import("./pages/Welcome"));
 const SearchResultsPage = eagerLazy(routeModules.search);
 const DiscoverPage = eagerLazy(routeModules.discover);
@@ -119,7 +120,7 @@ const ScreenLoader = () => (
 );
 
 const ProtectedRoute = ({ children }: { children: ReactNode }) => {
-  const { isAuthenticated, isLoading, authRequired, onboardingRequired } = useAuth();
+  const { isAuthenticated, isLoading, authRequired, onboardingRequired, bootstrap } = useAuth();
 
   if (isLoading) {
     return <ScreenLoader />;
@@ -128,7 +129,7 @@ const ProtectedRoute = ({ children }: { children: ReactNode }) => {
   if (onboardingRequired) {
     return (
       <Suspense fallback={<ScreenLoader />}>
-        <Onboarding />
+        {bootstrap?.setupLocked ? <SetupLocked /> : <Onboarding />}
       </Suspense>
     );
   }

@@ -1165,6 +1165,50 @@ test("Tidarr tries each album once, at its best allowed quality", async () => {
   }
 });
 
+test("Tidarr takes a copy labelled live for an album the catalogue lists as live", async (t) => {
+  const server = await fakeTidarr([
+    { id: "123", artist: "Live Strings", title: "Mountain Sets (Live)", tracks: 1 },
+  ]);
+  try {
+    useTidarr(server.url);
+    const jobId = createTrackedJob(
+      downloadTracker,
+      {
+        artistName: "Live Strings",
+        trackName: "First",
+        trackNumber: 1,
+        albumName: "Mountain Sets",
+        albumMbid: "tidarr-live-album",
+        releaseMbid: "tidarr-live-release",
+        requestGroupId: "tidarr-live-album",
+        durationMs: 180000,
+      },
+      "library",
+    );
+    assert.ok(jobId != null);
+    await serveGroups(t, [
+      brainzmashGroup({
+        id: "tidarr-live-album",
+        title: "Mountain Sets",
+        artist: "Live Strings",
+        secondaryTypes: ["Live"],
+        releases: [{ id: "tidarr-live-release", tracks: [{ title: "First", durationMs: 180000 }] }],
+      }),
+    ]);
+    for (const albumGrab of [false, true]) {
+      const result = await searchUntilDone({
+        phase: "search",
+        source: "tidarr",
+        jobId,
+        ...(albumGrab && { albumGrab, releaseMbid: "tidarr-live-release" }),
+      });
+      assert.deepEqual(guids(result), ["123-hires_lossless"], `album grab: ${albumGrab}`);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
 test("a Tidarr album grab skips albums whose track count differs from the release", async (t) => {
   const server = await fakeTidarr([
     { id: "123", artist: "Tidal Duo", title: "Album", tracks: 3 },
