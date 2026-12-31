@@ -453,6 +453,7 @@ const pages: HttpScenario[] = [
     ],
   },
   { name: "friend library settings", requests: () => ["/api/friend-libraries"] },
+  { name: "own share address", requests: () => ["/api/share-links/origin"] },
   { name: "nightly backup status", requests: () => ["/api/backup/connect"] },
   { name: "playlist file settings", requests: () => ["/api/settings/playlist-files"] },
   {

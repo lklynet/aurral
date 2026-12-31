@@ -1,7 +1,7 @@
 import nodeHttp from "node:http";
 import nodeHttps from "node:https";
 import type { LookupFunction } from "node:net";
-import type { Readable, Transform } from "node:stream";
+import { Readable, type Transform } from "node:stream";
 import zlib from "node:zlib";
 import { headersForHost } from "./deezer.ts";
 import { resolvePublicUrl } from "./publicUrl.ts";
@@ -200,6 +200,10 @@ interface TransportResponse {
   cancel: () => void;
 }
 
+interface StreamingResponse extends TransportResponse {
+  stream: () => Readable;
+}
+
 function createDecompressor(encoding: string): Transform | null {
   if (encoding === "gzip" || encoding === "x-gzip") return zlib.createGunzip();
   if (encoding === "deflate") return zlib.createInflate();
@@ -326,7 +330,7 @@ async function sendViaNodeHttp(
     useEnvProxy?: boolean;
     lookup?: LookupFunction;
   },
-): Promise<TransportResponse> {
+): Promise<StreamingResponse> {
   const parsed = new URL(url);
   const isHttps = parsed.protocol === "https:";
   const transport = isHttps ? nodeHttps : nodeHttp;
@@ -350,7 +354,7 @@ async function sendViaNodeHttp(
 
   return new Promise((resolve, reject) => {
     let settled = false;
-    const settleResolve = (value: TransportResponse) => {
+    const settleResolve = (value: StreamingResponse) => {
       if (settled) return;
       settled = true;
       resolve(value);
@@ -379,6 +383,7 @@ async function sendViaNodeHttp(
           status: res.statusCode ?? 0,
           statusText: res.statusMessage ?? "",
           headers: responseHeaders,
+          stream: () => decodeBodyStream(res, method),
           arrayBuffer: async () => Uint8Array.from(await readAll()).buffer,
           text: async () => (await readAll()).toString("utf8"),
           json: async (): Promise<unknown> => {
@@ -464,6 +469,27 @@ async function createPublicLookup(url: string): Promise<LookupFunction> {
       }
     });
   };
+}
+
+// Like fetch, but connects only to the public addresses it checked. Redirects are not followed.
+export async function fetchPublic(
+  url: string,
+  init: { method?: string; headers?: Record<string, string>; signal: AbortSignal },
+): Promise<Response> {
+  if (!usesNativeFetch()) {
+    await resolvePublicUrl(url);
+    return globalThis.fetch(url, { ...init, redirect: "manual" });
+  }
+  const { method = "GET", headers = {}, signal } = init;
+  const lookup = await createPublicLookup(url);
+  const response = await sendViaNodeHttp(url, { method, headers, signal, lookup });
+  // Node and the DOM type the same stream class differently.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const body = Readable.toWeb(response.stream()) as ReadableStream;
+  const { status, statusText } = response;
+  const bodyless = method === "HEAD" || isBodylessStatus(status);
+  if (bodyless) await body.cancel();
+  return new Response(bodyless ? null : body, { status, statusText, headers: response.headers });
 }
 
 const causeCode = (error: unknown) => {

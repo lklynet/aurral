@@ -20,6 +20,7 @@ import { AddressRow } from "../components/AddressRow";
 import { useMyIdentities } from "../components/ConnectedAccountsSection";
 import { HubLinkStartRow } from "../components/HubLinkGroup";
 import { SettingsCommitInput, SettingsInput } from "../components/SettingsField";
+import { OwnShareOriginGroup } from "./OwnShareOriginGroup";
 import {
   SettingsActions,
   SettingsGroup,
@@ -1148,6 +1149,7 @@ export function ConnectSection() {
         userId={user?.id}
         onSetStatus={setStatus}
       />
+      <OwnShareOriginGroup />
     </SettingsPage>
   );
 }
