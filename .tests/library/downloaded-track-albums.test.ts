@@ -91,9 +91,15 @@ async function scanFile(
     downloadedByAurral,
     albumTitle = "Playlist Album",
     releaseGroupMbid = albumMbid,
-  }: { downloadedByAurral: boolean; albumTitle?: string; releaseGroupMbid?: string },
+    fileName = `0${index + 1}.flac`,
+  }: {
+    downloadedByAurral: boolean;
+    albumTitle?: string;
+    releaseGroupMbid?: string;
+    fileName?: string;
+  },
 ) {
-  const filePath = path.join(musicRoot, "Playlist Artist", albumTitle, `0${index + 1}.flac`);
+  const filePath = path.join(musicRoot, "Playlist Artist", albumTitle, fileName);
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   await fs.writeFile(filePath, "audio");
   await scanMusicRoot({
@@ -229,4 +235,15 @@ test("downloading a missing track of an unmonitored Aurral album monitors and qu
   assert.deepEqual(queuedTrackMbids(), [trackMbids[2]]);
   assert.deepEqual(albumState().monitored, [false, false, true]);
   assert.equal(albumState().album?.monitored, false);
+});
+
+test("a playlist song is watched when its first file arrives, and a replaced file keeps the person's choice", async () => {
+  await libraryManager.setAlbumMonitoring(albumState().albumId, { monitored: false });
+  assert.deepEqual(albumState().monitored, [false, false, false]);
+
+  await scanFile(2, { downloadedByAurral: true });
+  assert.deepEqual(albumState().monitored, [false, false, true]);
+
+  await scanFile(0, { downloadedByAurral: true, fileName: "01.mp3" });
+  assert.deepEqual(albumState().monitored, [false, false, true]);
 });
