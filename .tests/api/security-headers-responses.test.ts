@@ -105,8 +105,7 @@ test("security/CORS middleware preserves all headers on a raw Response with desk
 test("full app preserves security, CORS, and noCache headers across raw Response previews (200/206/416/HEAD/204) and RESPONSE_ALREADY_SENT", async () => {
   const audio = Buffer.alloc(64, 0x42);
   const client = getDownloadClient("ytdlp");
-  vi.spyOn(client, "isEnabled").mockReturnValue(true);
-  vi.spyOn(client, "isConfigured").mockReturnValue(true);
+  vi.spyOn(client, "canStream").mockReturnValue(true);
   vi.spyOn(client, "previewAudio").mockResolvedValue({
     info: { id: "secTest1234", ext: "mp3" },
     filesize: audio.length,

@@ -20,7 +20,7 @@ const recordingId = db.prepare<[string, string], { mbid: string | null }>(
   "SELECT mbid FROM library_tracks WHERE id = ? OR identity_key = ?",
 );
 
-const canPlayNewSongs = () => getDownloadClient("ytdlp").isConfigured() && !youtubeLimited();
+const canPlayNewSongs = () => getDownloadClient("ytdlp").canStream() && !youtubeLimited();
 
 function seedRecordings(refs: string[]) {
   const ids = new Set<string>();

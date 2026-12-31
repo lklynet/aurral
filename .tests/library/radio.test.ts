@@ -795,7 +795,7 @@ test("every fifth radio song is new, more fill a small Library, and nothing bloc
   const metadata = await import("../../backend/services/providers/metadataProvider.ts");
   const { getDownloadClient } =
     await import("../../backend/services/download/downloadClientSettings.ts");
-  const ytdlp = vi.spyOn(getDownloadClient("ytdlp"), "isConfigured").mockReturnValue(true);
+  const ytdlp = vi.spyOn(getDownloadClient("ytdlp"), "canStream").mockReturnValue(true);
   const uuid = (kind: number, n: number) =>
     `${String(kind).padStart(8, "0")}-0000-4000-8000-${String(n).padStart(12, "0")}`;
   const { tracks } = addArtist("Slowdive", 3, ["shoegaze"]);
