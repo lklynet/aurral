@@ -89,6 +89,8 @@ export const SPOTIFY_RENEW_UNAVAILABLE_CODE = "SPOTIFY_RENEW_UNAVAILABLE";
 export const SPOTIFY_RATE_LIMITED_CODE = "SPOTIFY_RATE_LIMITED";
 const SPOTIFY_LIKED_SONGS_ID = "liked";
 const INVALID_GRANT = "invalid_grant";
+// Spotify answers this for a login that another Spotify app created.
+const INVALID_CLIENT = "invalid_client";
 const playlistTrackCache = createCache<SpotifyPlaylistItem[]>(2 * 60, 200);
 const playlistTrackInflight = new Map<string, Promise<SpotifyPlaylistItem[]>>();
 const playlistTrackGeneration = new Map<string, number>();
@@ -169,7 +171,9 @@ const refreshFailure = (
 ) => {
   const failure = asAppError(error);
   if (failure?.code === INVALID_GRANT) return disconnect(userId, connection, error);
-  if (failure?.statusCode === 401) return requireReconnect(userId, connection, error);
+  if (failure?.statusCode === 401 || failure?.code === INVALID_CLIENT) {
+    return requireReconnect(userId, connection, error);
+  }
   return error;
 };
 
@@ -200,7 +204,9 @@ async function renewFailure(response: Response) {
     `Spotify token refresh failed (${response.status}${reason ? `: ${reason}` : ""})`,
   );
   error.statusCode = response.status;
-  if (response.status === 400 && reason === INVALID_GRANT) error.code = INVALID_GRANT;
+  if (response.status === 400 && (reason === INVALID_GRANT || reason === INVALID_CLIENT)) {
+    error.code = reason;
+  }
   return error;
 }
 

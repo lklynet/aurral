@@ -125,8 +125,27 @@ test("a rejected renewal reports the reason without the page it came from", asyn
   await assert.rejects(spotifyClient.listPlaylists(7), {
     message: "Spotify token refresh failed (403)",
   });
-  rejection = () => Response.json({ error: "invalid_client", from: TOKENS }, { status: 400 });
+  rejection = () =>
+    Response.json({ error: "unsupported_grant_type", from: TOKENS }, { status: 400 });
   await assert.rejects(spotifyClient.listPlaylists(7), {
-    message: "Spotify token refresh failed (400: invalid_client)",
+    message: "Spotify token refresh failed (400: unsupported_grant_type)",
   });
+});
+
+test("a login from the previous Spotify app asks for a reconnect and is kept", async () => {
+  globalThis.fetch = async (input) =>
+    String(input) === LOOKUP
+      ? Response.json(APP)
+      : Response.json({ error: "invalid_client" }, { status: 400 });
+  spotifyConnectionStore.saveConnection(7, {
+    accessToken: "expired",
+    refreshToken: "previous-app",
+    expiresAt: Date.now() - 1000,
+  });
+  await assert.rejects(spotifyClient.listPlaylists(7), {
+    code: "SPOTIFY_AUTH_REQUIRED",
+    statusCode: 401,
+  });
+  assert.equal(spotifyConnectionStore.getPublicStatus(7).connected, false);
+  assert.equal(spotifyConnectionStore.getConnection(7)?.refreshToken, "previous-app");
 });
