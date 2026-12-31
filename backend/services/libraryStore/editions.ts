@@ -414,7 +414,7 @@ function trackReleaseTrackMbidFromMetadata(metadataJson: string | null | undefin
   return null;
 }
 
-const releaseTrackTitles = (track: Pick<ReleaseTrack, "title" | "nativeTitle">) => [
+export const releaseTrackTitles = (track: Pick<ReleaseTrack, "title" | "nativeTitle">) => [
   ...new Set([normalizeText(track.title), normalizeText(track.nativeTitle)].filter(Boolean)),
 ];
 
