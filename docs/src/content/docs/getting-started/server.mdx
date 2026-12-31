@@ -1,11 +1,11 @@
 ---
-title: Linux server without Docker
-description: Install Aurral on a Linux server with one command.
+title: Server without Docker
+description: Install the Aurral server on Linux or a Mac with one command.
 sidebar:
-  label: Linux server
+  label: Without Docker
 ---
 
-One command installs everything Aurral needs, including ffmpeg and yt-dlp. You don't need Docker, Node, or root.
+One command installs the server on Linux or a Mac, with everything Aurral needs, including ffmpeg and yt-dlp. You don't need Docker, Node, or root.
 
 ```bash
 curl -fsSL https://aurral.org/install.sh | sh
@@ -19,9 +19,11 @@ aurral up
 
 Aurral prints a private setup link. Open it to create the admin account, then continue with [First run](/getting-started/first-run/).
 
-It keeps running in the background and starts again when the computer does. If your account isn't allowed to set that up, Aurral prints the one `sudo` command to run.
+It keeps running in the background. On Linux, it starts again when the computer does. If your account isn't allowed to set that up, Aurral prints the one `sudo` command to run. On a Mac, it starts [when you log in](#on-a-mac).
 
-It works on 64-bit Intel, AMD, and ARM computers with a glibc distribution, such as Debian, Ubuntu, Fedora, and Arch. On Alpine, use [Docker](/getting-started/docker/). For macOS, Windows, or a Linux computer with a screen, get [Aurral Desktop](/using/desktop/).
+- **Linux:** 64-bit Intel, AMD, and ARM computers with a glibc distribution, such as Debian, Ubuntu, Fedora, and Arch. On Alpine, use [Docker](/getting-started/docker/).
+- **Mac:** Apple silicon. On an Intel Mac, use [Docker](/getting-started/docker/).
+- **Windows, or a computer you listen on:** Get [Aurral Desktop](/using/desktop/).
 
 :::note
 Until the admin account exists, only someone with the setup link can use the server. Run `aurral up` to see the link again. It stops working once the account is made.
@@ -34,12 +36,23 @@ On a server with a public address, passwords and the setup link travel unencrypt
 | Command                 | What it does                                                                 |
 | ----------------------- | ---------------------------------------------------------------------------- |
 | `aurral up`             | Runs Aurral in the background. Run it again to restart or to change options. |
-| `aurral down`           | Stops it, and stops it from starting at boot.                                |
+| `aurral down`           | Stops it, and stops it from starting by itself.                              |
 | `aurral serve`          | Runs it in this terminal until you press **Ctrl+C**.                         |
 | `aurral update`         | [Updates it](#update).                                                       |
 | `aurral reset-password` | [Resets the admin password](/admin/users/#reset-the-admin-password).         |
 
-`aurral up` runs a systemd service in your own account. To follow its messages, run `journalctl --user -u aurral -f`. If your system doesn't use systemd, start `aurral serve` from the service manager it has.
+On Linux, `aurral up` runs a systemd service in your own account. To follow its messages, run `journalctl --user -u aurral -f`. If your system doesn't use systemd, start `aurral serve` from the service manager it has.
+
+## On a Mac
+
+`aurral up` starts Aurral when you log in to the Mac, not when it turns on. For a Mac nobody sits at:
+
+- Turn on automatic login in **System Settings > Users & Groups**, so Aurral comes back after a restart.
+- Keep the Mac from sleeping in **System Settings > Energy**. Aurral can't answer while it sleeps.
+
+macOS may ask to let Aurral find devices on your network or open a folder. Allow both, or Aurral can't reach your other servers or your music.
+
+To follow its messages, run `tail -f ~/.aurral/aurral.log`.
 
 ## Options
 
