@@ -25,6 +25,7 @@ import { queryClient, queryKeys } from "../../../queryClient.ts";
 import { pluginImportListsQueryOptions } from "../../../queryOptions.ts";
 import { apiFetchWithin, type ApiError } from "../../../utils/api/core.ts";
 import { getApiErrorBody, getApiErrorMessage } from "../../../utils/api/errors.ts";
+import { minSyncIntervalHours } from "../../../../../lib/importProviders.ts";
 import { isRecord } from "../../../../../lib/isRecord.ts";
 import { reserveUniqueName, normalizeNameKey } from "../../../utils/staticPlaylists.ts";
 import { continueOnServer, HOSTED } from "../../../utils/server.ts";
@@ -668,6 +669,7 @@ function SelectedExternalImportView({
   onChangeSyncInterval: (hours: number) => void;
   onChangeKeepRemoved: (keep: boolean) => void;
 }) {
+  const minSyncInterval = minSyncIntervalHours(source === "spotify" ? "spotify-playlist" : source);
   return (
     <>
       <SettingsGroup>
@@ -677,10 +679,12 @@ function SelectedExternalImportView({
             <SettingsRow label="Sync" htmlFor="playlist-import-interval">
               <Select
                 id="playlist-import-interval"
-                value={syncIntervalHours}
+                value={syncIntervalHours && Math.max(syncIntervalHours, minSyncInterval)}
                 onChange={onChangeSyncInterval}
                 disabled={importing}
-                options={SYNC_INTERVAL_OPTIONS}
+                options={SYNC_INTERVAL_OPTIONS.filter(
+                  ({ value }) => !value || value >= minSyncInterval,
+                )}
               />
             </SettingsRow>
             {syncIntervalHours > 0 ? (
