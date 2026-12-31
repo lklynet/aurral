@@ -11,8 +11,8 @@ interface TouchDragHandlers {
   onTouch?: (touch: Touch) => boolean;
   onStart: () => void;
   onMove: (distance: number, touch: Touch) => void;
-  /** Velocity is in px per ms. */
-  onEnd: (distance: number, velocity: number) => void;
+  /** Velocity is in px per ms. Both are 0 when the system took the touch away. */
+  onEnd: (distance: number, velocity: number, cancelled: boolean) => void;
   /** Return true if a touch that never moved was handled, so that no click follows it. */
   onTap?: (touch: Touch) => boolean;
   /** Every touch ends here, whether or not it became a drag. */
@@ -80,7 +80,11 @@ export function attachTouchDrag(node: HTMLElement, handlers: TouchDragHandlers) 
     }
     if (intent !== "drag") return null;
     handlers.onStart();
-    return { id: from.id, x: touch.clientX, y: touch.clientY, locked: true };
+    // Leaves out the few px it took to be sure, so that the page does not jump under the finger.
+    const slack = (moved: number) => Math.sign(moved) * Math.min(Math.abs(moved), LOCK_PX);
+    const x = from.x + slack(touch.clientX - from.x);
+    const y = from.y + slack(touch.clientY - from.y);
+    return { id: from.id, x, y, locked: true };
   };
 
   const move = (event: TouchEvent) => {
@@ -107,7 +111,7 @@ export function attachTouchDrag(node: HTMLElement, handlers: TouchDragHandlers) 
     drag = null;
     if (locked) {
       const fresh = done && event.timeStamp - last.time <= VELOCITY_MAX_AGE_MS;
-      handlers.onEnd(done ? last.distance : 0, fresh ? last.velocity : 0);
+      handlers.onEnd(done ? last.distance : 0, fresh ? last.velocity : 0, !done);
     } else if (done && handlers.onTap?.(touch)) {
       event.preventDefault();
     }

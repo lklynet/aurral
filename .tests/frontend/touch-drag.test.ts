@@ -45,6 +45,33 @@ test("a touch that stays put is one tap, with no click after it", () => {
   assert.deepEqual(follow([100, 98]), { calls: ["tap", "release"], clickFollows: false });
 });
 
+test("a quick swipe counts even when the browser reports it as one move", () => {
+  const ends: [number, number, boolean][] = [];
+  const swipe = (lift: "touchend" | "touchcancel") => {
+    const node = new FakeElement();
+    attachTouchDrag(node as unknown as HTMLElement, {
+      axis: "y",
+      direction: -1,
+      onStart: () => {},
+      onMove: () => {},
+      onEnd: (distance, velocity, cancelled) => ends.push([distance, velocity, cancelled]),
+    });
+    const at = (type: string, y: number, timeStamp: number) =>
+      node.dispatchEvent(
+        Object.defineProperty(touchEvent(node, type, y), "timeStamp", { value: timeStamp }),
+      );
+    at("touchstart", 100, 0);
+    at("touchmove", 34, 20);
+    at(lift, 34, 25);
+  };
+  swipe("touchend");
+  swipe("touchcancel");
+  assert.deepEqual(ends, [
+    [-60, -3, false],
+    [0, 0, true],
+  ]);
+});
+
 test("a drag, a scroll the other way and a cancelled touch are not taps", () => {
   assert.deepEqual(follow([100, 80, 40]).calls, ["start", "move", "move", "end", "release"]);
   assert.deepEqual(follow([100, 140]).calls, ["release"]);

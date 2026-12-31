@@ -17,7 +17,7 @@ import { activitySearch, activityViews, activityPath } from "../navigation/activ
 import { playlistStatusQueryOptions } from "../utils/playlistOrderQuery";
 import { hasReviewActivity } from "../utils/playlistStats";
 import { isPlaylistsPath } from "../navigation/playlistPaths";
-import RouteLink from "./RouteLink";
+import RouteLink, { isPlainClick } from "./RouteLink";
 import { Navigate, useLocation, useNavigate, useNavigationType } from "react-router";
 import { useCollapsingTitle } from "../hooks/useCollapsingTitle.ts";
 import { useDockFold } from "../hooks/useDockFold.ts";
@@ -465,6 +465,7 @@ function LayoutMobileNav({
               aria-current={active ? "page" : undefined}
               aria-label={folded ? `Show tabs, ${item.label}` : undefined}
               onClick={(event) => {
+                if (!isPlainClick(event)) return;
                 if (folded) onUnfold();
                 if (folded || onSelectTab(item.path)) event.preventDefault();
               }}

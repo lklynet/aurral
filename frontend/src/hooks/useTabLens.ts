@@ -57,8 +57,8 @@ export function useTabLens(
         light(over);
         vibrateDevice(5);
       },
-      onEnd: () => {
-        if (over === selected) grid.style.removeProperty("--lens-at");
+      onEnd: (_distance, _velocity, cancelled) => {
+        if (cancelled || over === selected) grid.style.removeProperty("--lens-at");
         else tabs[over]?.click();
       },
       onRelease: release,

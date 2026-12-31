@@ -55,15 +55,17 @@ function resolveShowsTitle(showFilter: ShowsFilterId) {
 function ShowsPageHeader({
   showFilter,
   control,
+  failed,
 }: {
   showFilter: ShowsFilterId;
   control: ReturnType<typeof useNearbyShows>["control"];
+  failed: boolean;
 }) {
   return (
     <header className="feed-page__header">
       <div className="feed-page__title-row">
         <h1 className="page-title">Shows</h1>
-        {control.location ? <NearbyLocationControl {...control} /> : null}
+        {control.location || failed ? <NearbyLocationControl {...control} /> : null}
       </div>
       {control.location ? (
         <nav className="artist-tabs shows-page__filters" aria-label="Show filters">
@@ -172,7 +174,7 @@ function ShowsPage() {
 
   return (
     <div className="feed-page shows-page" style={tint ? { "--collection-tint": tint } : undefined}>
-      <ShowsPageHeader showFilter={showFilter} control={control} />
+      <ShowsPageHeader showFilter={showFilter} control={control} failed={Boolean(showsError)} />
       {!showsLoading && !showsError && !control.location ? (
         <StatePanel
           icon={<Ticket />}
