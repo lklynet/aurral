@@ -548,3 +548,76 @@ test("a Spotify sync records when tracks were added, fills missing dates and kee
   await sync();
   assert.partialDeepStrictEqual(dates(), synced);
 });
+
+test("a scheduled sync reads a Spotify playlist again only when it changed or is missing songs", async () => {
+  vi.spyOn(logger, "info").mockImplementation(() => {});
+  connectSpotify(7, "access-token");
+  spotifyConnectionStore.saveConnection(7, {
+    accessToken: "access-token",
+    refreshToken: "refresh",
+    expiresAt: Date.now() + 365 * DAY_MS,
+    scope: "user-library-read",
+  });
+  let snapshot = "one";
+  let liked = ["Liked A", "Liked B"];
+  const requests = stubSpotify(({ url }) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === "/v1/me/tracks") {
+      return jsonResponse({
+        items: liked.map((name) => ({
+          added_at: "2026-01-01T00:00:00Z",
+          track: { type: "track", name, artists: [{ name: "Artist" }] },
+        })),
+        next: null,
+        total: liked.length,
+        offset: 0,
+      });
+    }
+    if (searchParams.get("fields") === "snapshot_id")
+      return jsonResponse({ snapshot_id: snapshot });
+    if (searchParams.get("fields") === "images") return jsonResponse({ images: [] });
+    return jsonResponse(playlistPage(playlistItemsId(url)));
+  });
+  const playlist = createSyncedPlaylist("Mix", 7, "spotify-playlist", "mix");
+  const likedSongs = createSyncedPlaylist("Liked Songs", 7, "spotify-playlist", "liked");
+  const stored = (id: string) => requireFixture(flowPlaylistConfig.getStaticPlaylist(id));
+  let now = Date.now();
+  const nextDay = async () => {
+    now += DAY_MS;
+    vi.setSystemTime(now);
+    requests.length = 0;
+    await runScheduledSync();
+    return {
+      mix: requests.filter(({ url }) => url.includes("/playlists/mix")).length,
+      liked: requests.filter(({ url }) => url.includes("/me/tracks")).length,
+    };
+  };
+
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    assert.deepEqual(await nextDay(), { mix: 3, liked: 2 });
+    assert.equal(stored(playlist.id).importSource?.sourceVersion, "one");
+
+    assert.deepEqual(await nextDay(), { mix: 1, liked: 1 });
+    assert.equal(stored(playlist.id).importSource?.lastSyncAt, now);
+    assert.equal(stored(playlist.id).tracks[0]?.trackName, "Song from mix");
+
+    snapshot = "two";
+    liked = ["Liked C", "Liked A"];
+    assert.deepEqual(await nextDay(), { mix: 3, liked: 2 });
+    assert.deepEqual(
+      stored(likedSongs.id).tracks.map((track) => track.trackName),
+      ["Liked C", "Liked A"],
+    );
+
+    flowPlaylistConfig.updateStaticPlaylist(playlist.id, { tracks: [] });
+    assert.deepEqual(await nextDay(), { mix: 3, liked: 1 });
+    assert.equal(stored(playlist.id).tracks.length, 1);
+
+    requests.length = 0;
+    await syncStaticPlaylistImport({ playlistId: playlist.id, user: { id: 7 }, force: true });
+    assert.equal(requests.length, 3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
