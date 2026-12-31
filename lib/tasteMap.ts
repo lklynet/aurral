@@ -15,6 +15,7 @@ const TRIED_SHARE = 0.65;
 
 const tasteMapSchema = v.object({
   version: v.literal(1),
+  recentShare: v.optional(v.boolean(), false),
   dims: v.pipe(v.number(), v.integer(), v.minValue(1)),
   ids: v.string(),
   names: v.array(v.string()),
@@ -50,6 +51,7 @@ type SongMap = {
 };
 
 export type TasteMap = {
+  recentShare: boolean;
   dims: number;
   ids: string[];
   names: string[];
@@ -105,6 +107,7 @@ export function parseTasteMap(value: unknown): TasteMap {
   const ids = decodeIds(file.ids);
   const genres = file.genres.map((genre) => genre.trim().toLowerCase().replaceAll("-", " "));
   const map = {
+    recentShare: file.recentShare,
     dims: file.dims,
     ids,
     names: file.names,
@@ -135,6 +138,22 @@ export function parseTasteMap(value: unknown): TasteMap {
 /** Recent plays count for more, so picks follow what someone is into now. */
 export const tasteWeight = (plays: number, recentPlays = 0) =>
   Math.log1p(Math.max(0, plays)) + 6 * Math.log1p(Math.max(0, recentPlays));
+
+/** Let new interests compete with a long listening history, including artists outside the map. */
+export function discoveryWeights(artists: readonly { plays: number; recent: number }[]) {
+  let history = 0;
+  let interest = 0;
+  const signals = artists.map(({ plays, recent }) => {
+    const total = Math.log1p(Math.max(0, plays, recent));
+    const month = Math.log1p(Math.max(0, recent));
+    const share = total ? (month * month) / total : 0;
+    history += total;
+    interest += share;
+    return { total, share };
+  });
+  const boost = interest ? Math.min(96, Math.max(6, history / interest)) : 6;
+  return signals.map(({ total, share }) => total + boost * share);
+}
 
 const findRow = (map: TasteMap, artist: ArtistMatchFields) => {
   for (const key of artistProbeKeys(artist)) {
