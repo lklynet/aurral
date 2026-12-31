@@ -51,6 +51,7 @@ const [
   { retryTrackDownload },
   { playlistManager },
   { SourceBusyError },
+  { flowPlaylistConfig },
 ] = await setupIsolatedBackend(
   "release-first-sources",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -73,6 +74,7 @@ const [
   () => import("../../backend/services/albumJobs.ts"),
   () => import("../../backend/services/playlists/playlistManager.ts"),
   () => import("../../backend/services/download/downloadSource.ts"),
+  () => import("../../backend/services/playlists/flowPlaylistConfig.ts"),
 );
 const downloadWorker = localDownloadWorker(workerInstance);
 
@@ -151,7 +153,7 @@ function useSources(integrations: StoredIntegrations) {
 function album(
   name: string,
   artist: string,
-  releases: { id: string; tracks: (string | { title: string; durationMs: number })[] }[],
+  releases: Parameters<typeof brainzmashGroup>[0]["releases"],
 ) {
   return brainzmashGroup({ id: `${name}-group`, title: `${name} Album`, artist, releases });
 }
@@ -2424,4 +2426,81 @@ test("after an album attempt falls back, a sibling's own track search puts the c
     soulseekReleaseCandidates(step).map((candidate) => candidate.raw.user),
     ["exact", "live"],
   );
+});
+
+test("a playlist song picked for a single downloads into the one Library album that lists it", async (t) => {
+  useQuickSources();
+  const recordingId = "33333333-3333-4333-8333-333333333333";
+  const single = {
+    ...album("wind-single", "Wind Band", [
+      { id: "wind-single-release", tracks: [{ title: "Wind", recordingId }] },
+    ]),
+    type: "Single",
+  };
+  const bestOf = {
+    ...album("wind-best", "Wind Band", [
+      { id: "wind-best-release", tracks: ["Opener", { title: "Wind", recordingId }] },
+    ]),
+    type: "Album",
+  };
+  const soundtrack = album("wind-film", "Wind Band", [
+    { id: "wind-film-release", tracks: ["Overture", "River", { title: "Wind", recordingId }] },
+  ]);
+  await serveGroups(t, [single, bestOf, soundtrack]);
+  const own = (group: typeof soundtrack) => {
+    const artist = libraryStore.upsertLibraryArtist({
+      identityKey: `mbid:${group.artistId}`,
+      name: "Wind Band",
+    });
+    const owned = libraryStore.upsertLibraryAlbum({
+      identityKey: `release-group:${group.id}`,
+      releaseGroupMbid: group.id,
+      artistId: artist.id,
+      title: group.title,
+    });
+    const link = (title: string, mbid: string, trackNumber: number) => {
+      const track = libraryStore.upsertLibraryTrack({ identityKey: `mbid:${mbid}`, mbid, title });
+      libraryStore.linkLibraryAlbumTrack({ albumId: owned.id, trackId: track.id, trackNumber });
+      return track.id;
+    };
+    link("Wind", recordingId, 3);
+    libraryStore.upsertLibraryMediaFile({
+      trackId: link("Overture", `${group.id}-overture`, 1),
+      albumId: owned.id,
+      source: "aurral",
+      path: `/library/${group.id}/overture.flac`,
+      available: true,
+    });
+  };
+  const settle = async (group: typeof soundtrack, owner?: string) => {
+    const track = {
+      artistName: "Wind Band",
+      artistMbid: group.artistId,
+      trackName: "Wind",
+      albumName: group.title,
+      albumMbid: group.id,
+      trackMbid: recordingId,
+      durationMs: 200000,
+    };
+    const playlistId =
+      owner ??
+      flowPlaylistConfig.createStaticPlaylist({ name: `From ${group.id}`, tracks: [track] }).id;
+    const jobId = createTrackedJob(downloadTracker, track, playlistId);
+    await downloadWorker.processJob(trackedJob(downloadTracker, jobId));
+    const { albumMbid, albumName, trackNumber } = trackedJob(downloadTracker, jobId);
+    return { albumMbid, albumName, trackNumber };
+  };
+  const on = (group: typeof soundtrack, trackNumber: number) => ({
+    albumMbid: group.id,
+    albumName: group.title,
+    trackNumber,
+  });
+
+  assert.deepEqual(await settle(single), on(single, 1), "nothing owned lists it");
+  own(soundtrack);
+  assert.deepEqual(await settle(single), on(soundtrack, 3));
+  assert.deepEqual(await settle(bestOf), on(bestOf, 2), "a full album keeps the song");
+  assert.deepEqual(await settle(single, "library"), on(single, 1), "a request keeps its album");
+  own(bestOf);
+  assert.deepEqual(await settle(single), on(single, 1), "two owned albums list it");
 });
