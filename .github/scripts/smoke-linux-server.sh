@@ -64,16 +64,22 @@ wait_for() { for _ in {1..90}; do "$@" && return; sleep 1; done; echo "Gave up o
 wait_for booted
 as_lee <<'CHECKS'
 sh /install.sh
-~/.local/bin/aurral up --port 4000 | tee /tmp/up
-grep -q 'starts at boot' /tmp/up
+~/.local/bin/aurral up --port 4000 | tee ~/up
+grep -q 'starts at boot' ~/up
 CHECKS
 docker restart aurral-smoke >/dev/null
 alive() { docker exec aurral-smoke curl -fsS http://127.0.0.1:4000/api/health/live >/dev/null 2>&1; }
 wait_for alive
 as_lee <<'CHECKS'
+api=http://localhost:4000/api
+status() { curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' "$@"; }
+account='{"authUser":"admin","authPassword":"smoke-password"}'
+[[ "$(status -d "$account" $api/onboarding/complete)" == 401 ]]
+curl -fsS -c ~/cookies -o /dev/null "$(grep -o 'http://localhost.*' ~/up)"
+[[ "$(status -b ~/cookies -d "$account" $api/onboarding/complete)" == 200 ]]
+[[ "$(status $api/health/live)" == 200 && ! -e ~/.aurral/data/setup-token ]]
 password=$(~/.local/bin/aurral reset-password | sed -n 's/^Password: //p')
-curl -fsS -H 'content-type: application/json' -d "{\"username\":\"admin\",\"password\":\"$password\"}" \
-  http://127.0.0.1:4000/api/auth/login >/dev/null
+[[ "$(status -d "{\"username\":\"admin\",\"password\":\"$password\"}" $api/auth/login)" == 200 ]]
 ~/.local/bin/aurral down
 if curl -fsS http://127.0.0.1:4000/api/health/live 2>/dev/null; then exit 1; fi
 CHECKS

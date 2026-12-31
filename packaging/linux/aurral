@@ -98,16 +98,32 @@ case "$(uname -m)" in
 esac
 export AURRAL_YTDLP_ASSET="${AURRAL_YTDLP_ASSET:-$ytdlp}"
 
+db="${AURRAL_DB_PATH:-$AURRAL_DATA_DIR/aurral.db}"
+
+# Until the admin account exists, a new server only lets in whoever opens this link. The server
+# deletes the file when setup is done.
+make_setup_link() {
+  if [ ! -f "$db" ] && [ ! -s "$AURRAL_DATA_DIR/setup-token" ]; then
+    mkdir -p "$AURRAL_DATA_DIR"
+    (umask 077 && "$root/bin/node" -p 'crypto.randomBytes(12).toString("base64url")' >"$AURRAL_DATA_DIR/setup-token")
+  fi
+}
+
 show_addresses() {
   "$root/bin/node" -e '
     const { AURRAL_HOST: host, PORT: port, AURRAL_DATA_DIR: data, APP_VERSION: version } = process.env;
     const everywhere = ["", "0.0.0.0", "::"].includes(host);
     const lan = Object.values(os.networkInterfaces()).flat()
       .find((address) => address.family === "IPv4" && !address.internal)?.address;
+    let link = "";
+    try {
+      link = `/api/setup/${fs.readFileSync(`${data}/setup-token`, "utf8").trim()}`;
+    } catch {}
     console.log(`Aurral ${version}\n`);
-    console.log(`  On this computer  http://${everywhere ? "localhost" : host}:${port}`);
-    if (everywhere && lan) console.log(`  On your network   http://${lan}:${port}`);
+    console.log(`  On this computer  http://${everywhere ? "localhost" : host}:${port}${link}`);
+    if (everywhere && lan) console.log(`  On your network   http://${lan}:${port}${link}`);
     console.log(`  Data              ${data}\n`);
+    if (link) console.log("Open one of these links to create your admin account. Keep them private.\n");
   '
 }
 
@@ -192,6 +208,7 @@ KillMode=mixed
 WantedBy=default.target
 EOF
 
+  make_setup_link
   echo "Starting Aurral $APP_VERSION"
   since=$(date +%s)
   services daemon-reload
@@ -234,12 +251,14 @@ case "$command" in
     ;;
   reset-password)
     # The script creates a missing database, which would hide a wrong folder.
-    db="${AURRAL_DB_PATH:-$AURRAL_DATA_DIR/aurral.db}"
     [ -f "$db" ] || fail "there is no Aurral database at $db. Name its folder with --data-dir." 1
+    [ ! -f "$AURRAL_DATA_DIR/setup-token" ] ||
+      fail "there is no admin account yet. Run \"aurral up\" and open the link it shows." 1
     exec "$root/bin/node" "$root/backend/dist/resetAdminPassword.mjs" --generate --username "$username"
     ;;
 esac
 
+make_setup_link
 show_addresses
 
 child=
