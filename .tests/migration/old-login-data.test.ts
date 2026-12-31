@@ -19,6 +19,7 @@ test("starting drops the SSO adoption columns and keeps the users", async () => 
   try {
     const { db } = await bootDb();
     db.exec(`
+      DROP TABLE applied_migrations;
       PRAGMA user_version = 0;
       ALTER TABLE users ADD COLUMN needs_identity_migration INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE users ADD COLUMN allow_identity_adoption INTEGER NOT NULL DEFAULT 0;
@@ -52,7 +53,7 @@ test("starting removes the login stored in integration settings once", async () 
       }),
     );
     db.prepare("DELETE FROM settings WHERE key = 'migration:settings-login-v1'").run();
-    db.pragma("user_version = 0");
+    db.exec("DROP TABLE applied_migrations; PRAGMA user_version = 0");
     migrate(db);
 
     const stored = db
