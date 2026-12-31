@@ -3,9 +3,11 @@ import { asAppError } from "../../lib/errors.ts";
 import { test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 
-import { createMockHttpServer } from "../helpers/backendTestHarness.ts";
+import { createMockHttpServer, resetDatabase } from "../helpers/backendTestHarness.ts";
 import { testUser } from "../helpers/userFixtures.ts";
+import { db } from "../../backend/config/db-sqlite.ts";
 import { dbOps } from "../../backend/db/helpers/index.ts";
+import * as libraryStore from "../../backend/services/libraryMediaStore.ts";
 import { clearMetadataProviderCaches } from "../../backend/services/providers/metadataProvider.ts";
 import { searchUnified } from "../../backend/services/unifiedSearchService.ts";
 import {
@@ -400,4 +402,73 @@ test("searchAlbums merges MusicBrainz release groups when includeMusicbrainz is 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("a song the catalogue puts on a single shows the one Library album that lists it", async (t) => {
+  const recordingId = "44444444-4444-4444-8444-444444444441";
+  const soundtrackMbid = "44444444-4444-4444-8444-444444444442";
+  const albumMbid = "44444444-4444-4444-8444-444444444443";
+  let albumTitle = "Colors of the Wind";
+  t.onTestFinished(() => resetDatabase(db));
+  const artist = libraryStore.upsertLibraryArtist({ identityKey: "name:judy", name: "Judy Kuhn" });
+  const soundtrack = libraryStore.upsertLibraryAlbum({
+    identityKey: `release-group:${soundtrackMbid}`,
+    releaseGroupMbid: soundtrackMbid,
+    artistId: artist.id,
+    title: "Pocahontas",
+    releaseDate: "1995-05-30",
+  });
+  const list = (title: string, mbid: string, trackNumber: number) => {
+    const track = libraryStore.upsertLibraryTrack({ identityKey: `mbid:${mbid}`, mbid, title });
+    libraryStore.linkLibraryAlbumTrack({ albumId: soundtrack.id, trackId: track.id, trackNumber });
+    return track.id;
+  };
+  list("Colors of the Wind", recordingId, 11);
+  const opener = list("The Virginia Company", "44444444-4444-4444-8444-444444444444", 1);
+
+  await withMetadataServer(
+    (_request, response) => {
+      response.setHeader("content-type", "application/json");
+      response.end(
+        JSON.stringify({
+          tracks: [
+            {
+              recordingId,
+              title: "Colors of the Wind (original cast version)",
+              artistId: "44444444-4444-4444-8444-444444444445",
+              artistName: "Judy Kuhn",
+              albumId: albumMbid,
+              albumTitle,
+            },
+          ],
+        }),
+      );
+    },
+    async () => {
+      const found = async (query: string) => {
+        const { tracks } = await searchUnified(query);
+        const { albumMbid, albumTitle, libraryAlbumId, inLibrary } = tracks[0]!;
+        return { albumMbid, albumTitle, libraryAlbumId, inLibrary };
+      };
+      const picked = { albumMbid, albumTitle, libraryAlbumId: null, inLibrary: false };
+      assert.deepEqual(await found("colors wind"), picked, "an album without music isn't owned");
+
+      libraryStore.upsertLibraryMediaFile({
+        trackId: opener,
+        albumId: soundtrack.id,
+        source: "aurral",
+        path: "/library/pocahontas/01.flac",
+        available: true,
+      });
+      assert.deepEqual(await found("colors wind"), {
+        albumMbid: soundtrackMbid,
+        albumTitle: "Pocahontas",
+        libraryAlbumId: String(soundtrack.id),
+        inLibrary: false,
+      });
+
+      albumTitle = "Disney Songs";
+      assert.deepEqual(await found("colors of wind"), { ...picked, albumTitle });
+    },
+  );
 });

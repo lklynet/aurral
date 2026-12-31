@@ -20,6 +20,7 @@ import {
   RELEASE_WAIT_SECONDS,
 } from "../releaseResolver.ts";
 import { indexUnmonitoredJobs } from "../unmonitoredJobs.ts";
+import { ownedAlbumsForSongs } from "../ownedAlbum.ts";
 import {
   noPlaylistDownloadedFile,
   repairOrphanedPlaylistTrackPaths,
@@ -639,6 +640,31 @@ export class DownloadWorker {
     );
   }
 
+  // A playlist song goes on the album the Library already has instead of a
+  // separate single. A Library request keeps the album the person asked for.
+  async _resolveTrack(job: DownloadJob) {
+    const resolved = await resolveTrackSearchContext(job);
+    if (!resolved.trackMbid || !flowPlaylistConfig.getStaticPlaylist(job.playlistType)) {
+      return resolved;
+    }
+    const [owned] = ownedAlbumsForSongs([resolved]);
+    if (!owned) return resolved;
+    const onOwned = await resolveTrackSearchContext({
+      ...job,
+      artistMbid: resolved.artistMbid,
+      trackMbid: resolved.trackMbid,
+      albumMbid: owned.releaseGroupMbid,
+      albumName: owned.title,
+      releaseMbid: owned.releaseMbid,
+      releaseYear: owned.release_date,
+      trackNumber: null,
+      discNumber: null,
+      albumTrackCount: null,
+      albumTrackTitles: [],
+    });
+    return onOwned.albumMbid === owned.releaseGroupMbid ? onOwned : resolved;
+  }
+
   async processJob(job: DownloadJob, runGeneration = this.runGeneration) {
     console.log(
       `[DownloadWorker] Processing job ${job.id}: ${job.artistName} - ${job.trackName} (${job.playlistType})`,
@@ -651,7 +677,7 @@ export class DownloadWorker {
     try {
       if (await this._tryHandleShortcutJob(job, runGeneration)) return;
       this._prefetchForFastYtdlp(job);
-      const { metadataUnreachable, ...resolvedTrack } = await resolveTrackSearchContext(job);
+      const { metadataUnreachable, ...resolvedTrack } = await this._resolveTrack(job);
       this._assertJobCanContinue(job, runGeneration);
       // A quick search needs no release, so a track that starts with one
       // never waits for metadata.
