@@ -1319,51 +1319,45 @@ test("manual-search/sources returns track context and manual-search/preview enfo
   assert.equal(missingPreview.status, 404);
 
   clearManualMissingSearchSessions();
+  const result = {
+    id: "aaaaaaaaaaa",
+    title: "Context Track",
+    artist: "Link Artist",
+    url: "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+  };
   const stored = storeManualMissingSearch({
     jobId,
     actorId: "1",
     mode: "missing",
-    sourceOption: { id: "deemix", label: "Deemix", source: "deemix", input: null },
+    sourceOption: { id: "ytdlp", label: "yt-dlp", source: "ytdlp", input: null },
     query: "Link Artist Context Track",
     found: [
       {
-        raw: { id: "123456789", title: "Context Track", artist: "Link Artist", durationSec: 215 },
-        selection: {
-          source: "deemix",
-          candidate: {
-            raw: { id: "123456789", title: "Context Track", artist: "Link Artist" },
-          },
-        },
+        raw: result,
+        selection: { source: "ytdlp", candidate: { raw: result } },
       },
     ],
   });
   const resultId = stored.results[0]?.id;
   assert.ok(resultId);
 
-  const { clearDeezerCaches } = await import("../../backend/services/apiClients/deezer.ts");
-  clearDeezerCaches();
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (url.startsWith("https://api.deezer.com/track/123456789")) {
-      return new Response(
-        JSON.stringify({
-          id: 123456789,
-          title: "Context Track",
-          preview: "https://cdns-preview.dzcdn.net/test.mp3",
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }
-    return originalFetch(input, init);
-  };
+  const { getDownloadClient } =
+    await import("../../backend/services/download/downloadClientSettings.ts");
+  const ytdlp = getDownloadClient("ytdlp");
+  vi.spyOn(ytdlp, "canStream").mockReturnValue(true);
+  vi.spyOn(ytdlp, "previewAudio").mockImplementation(async () => ({
+    info: { id: result.id, ext: "m4a" },
+    filesize: 1000,
+    httpHeaders: {},
+    url: "https://audio.googlevideo.com/audio",
+  }));
   try {
-    const previewRes = await originalFetch(
+    const previewRes = await fetch(
       `${baseUrl}/api/playlists/jobs/${jobId}/manual-search/preview?sessionId=${stored.sessionId}&resultId=${resultId}`,
-      { redirect: "manual" },
+      { method: "HEAD" },
     );
-    assert.equal(previewRes.status, 302);
-    assert.equal(previewRes.headers.get("location"), "https://cdns-preview.dzcdn.net/test.mp3");
+    assert.equal(previewRes.status, 200);
+    assert.equal(previewRes.headers.get("content-type"), "audio/mp4");
     // Session must still exist after previewing so the user can select it.
     assert.ok(
       getManualMissingSelection({
@@ -1374,8 +1368,7 @@ test("manual-search/sources returns track context and manual-search/preview enfo
       }),
     );
   } finally {
-    globalThis.fetch = originalFetch;
-    clearDeezerCaches();
+    vi.restoreAllMocks();
     clearManualMissingSearchSessions();
   }
 });

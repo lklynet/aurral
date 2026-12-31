@@ -7,10 +7,6 @@ import {
   selectSoulseekAlbumFolder,
 } from "../../backend/services/albumReleaseSearch.ts";
 import {
-  buildDeemixAlbumSearchQueries,
-  buildDeemixSearchQueries,
-} from "../../backend/services/downloadJobs/deemixSearch.ts";
-import {
   buildAlbumSearchTiers,
   buildTrackSearchTiers,
 } from "../../backend/services/downloadJobs/trackSearchQueries.ts";
@@ -164,8 +160,6 @@ async function decisionsFor(item: Fixture) {
       buildAlbumSearchTiers(request),
       buildUsenetSearchQueries(request, { musicSearch: true }),
       buildUsenetSearchQueries(request, { albumGrab: true }),
-      buildDeemixSearchQueries(request),
-      buildDeemixAlbumSearchQueries(request),
     ],
     songs: await ranked("ytdlp", songs, request),
     files: await ranked("soulseek", files, request),

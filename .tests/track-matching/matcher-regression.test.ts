@@ -13,7 +13,7 @@ const request = {
 
 test("structured results select the recording and reject wrong variants and artists", async () => {
   const evaluation = await evaluateTrackCandidates({
-    source: "deemix",
+    source: "plugin:tapes",
     context: request,
     candidates: [
       { id: "exact", title: "Get Lucky", artist: "Daft Punk", durationSec: 248 },

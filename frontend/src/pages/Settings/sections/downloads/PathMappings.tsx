@@ -17,7 +17,6 @@ const PATH_MAPPING_SOURCE_OPTIONS = [
   { value: "nzbget", label: "NZBGet" },
   { value: "sabnzbd", label: "SABnzbd" },
   { value: "qbittorrent", label: "qBittorrent" },
-  { value: "deemix", label: "deemix" },
 ];
 
 function coercePathMappings(value: ServerSettings["settings"]["pathMappings"]) {

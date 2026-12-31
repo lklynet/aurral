@@ -31,7 +31,7 @@ test("buildTrackRequest keeps established Aurral field names", () => {
 });
 
 test("normalizeCandidate preserves only evidence a source provides", () => {
-  const candidate = normalizeCandidate("deemix", {
+  const candidate = normalizeCandidate("plugin", {
     id: "3135553",
     title: "Get Lucky (feat. Pharrell Williams)",
     artist: "Daft Punk",
@@ -40,7 +40,7 @@ test("normalizeCandidate preserves only evidence a source provides", () => {
     url: "https://deezer.com/track/3135553",
   });
   assert.ok(candidate != null);
-  assert.equal(candidate.source, "deemix");
+  assert.equal(candidate.source, "plugin");
   assert.equal(candidate.title, "Get Lucky (feat. Pharrell Williams)");
   assert.deepEqual(candidate.artists, ["Daft Punk"]);
   assert.equal(candidate.album, "Random Access Memories");

@@ -10,7 +10,7 @@ import { finalizeQualityUpgradeFailure } from "./qualityUpgradeOutcome.ts";
 import { recordTrackJobQueued } from "./aurralHistoryService.ts";
 import { pluginIdFromSource } from "./plugins/pluginStore.ts";
 
-// Albums from the built-in Tidarr, which is a plugin now, can still be replaced.
+// Albums from the built-in Tidarr and deemix, which are plugins now, can still be replaced.
 const RELEASE_SOURCES = new Set(["usenet", "qbittorrent", "tidarr"]);
 
 function slskdSource(job: DownloadJob) {

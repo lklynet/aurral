@@ -63,9 +63,9 @@ test("manual search exposes opaque result ids and binds the selection to its use
   const response = searchService.storeManualMissingSearch({
     jobId: "job-1",
     actorId: "user-1",
-    sourceOption: { id: "deemix", label: "deemix", source: "deemix", input: null },
+    sourceOption: { id: "ytdlp", label: "ytdlp", source: "ytdlp", input: null },
     query: "An Artist A Song",
-    found: [{ raw, selection: { source: "deemix", candidate: { raw } } }],
+    found: [{ raw, selection: { source: "ytdlp", candidate: { raw } } }],
   });
 
   assert.equal(response.results.length, 1);
@@ -88,7 +88,7 @@ test("manual search exposes opaque result ids and binds the selection to its use
     jobId: "job-1",
     actorId: "user-1",
   });
-  assert.equal(selection.source, "deemix");
+  assert.equal(selection.source, "ytdlp");
   assert.equal(selection.mode, "missing");
   assert.equal(selection.playlistId, null);
   assert.deepEqual(selection.candidate, { raw });
@@ -132,14 +132,14 @@ test("manual selection queues only the exact selected candidate", async () => {
     },
   };
 
-  assert.equal(await tracker.enqueueManualSelection(jobId, { source: "deemix", candidate }), true);
+  assert.equal(await tracker.enqueueManualSelection(jobId, { source: "ytdlp", candidate }), true);
   const { downloadPipelineQueue } = await import("../../backend/services/jobs/queues.ts");
   const queued = downloadPipelineQueue.list().find((entry) => entry.payload?.jobId === jobId);
   assert.ok(queued?.payload != null);
   assert.equal(queued.payload.phase, "download");
-  assert.equal(queued.payload.source, "deemix");
+  assert.equal(queued.payload.source, "ytdlp");
   assert.equal(queued.payload.manualSelection, true);
-  assert.deepEqual(queued.payload.allowedSources, ["deemix"]);
+  assert.deepEqual(queued.payload.allowedSources, ["ytdlp"]);
   assert.deepEqual(queued.payload.candidates, [candidate]);
 });
 
@@ -158,7 +158,7 @@ test("failed manual queue handoff keeps the job failed and available to retry", 
   tracker.setFailed(jobId, "Automatic search found nothing");
 
   const queued = await tracker.enqueueManualSelection(jobId, {
-    source: "deemix" as const,
+    source: "ytdlp" as const,
     candidate: { raw: { id: "chosen", title: "A Song", artist: "An Artist" } },
   });
 
@@ -186,7 +186,7 @@ test("manual replacement queues the exact candidate without changing the current
 
   assert.equal(
     tracker.enqueueManualReplacementSelection(sourceJobId, {
-      source: "deemix" as const,
+      source: "ytdlp" as const,
       candidate,
     }),
     true,
@@ -203,7 +203,7 @@ test("manual replacement queues the exact candidate without changing the current
     .find((entry) => entry.payload?.jobId === replacement.id);
   assert.ok(queued?.payload != null);
   assert.equal(queued.payload.manualSelection, true);
-  assert.deepEqual(queued.payload.allowedSources, ["deemix"]);
+  assert.deepEqual(queued.payload.allowedSources, ["ytdlp"]);
   assert.deepEqual(queued.payload.candidates, [candidate]);
 });
 
@@ -226,7 +226,7 @@ test("failed manual replacement handoff leaves the current track intact", () => 
 
   assert.equal(
     tracker.enqueueManualReplacementSelection(sourceJobId, {
-      source: "deemix" as const,
+      source: "ytdlp" as const,
       candidate: { raw: { id: "chosen-replacement", title: "Current Song", artist: "An Artist" } },
     }),
     false,
@@ -244,10 +244,10 @@ test("manual pipeline failures cannot fall back to another source", () => {
       jobId: "job-1",
       phase: "download",
       manualSelection: true,
-      source: "deemix" as const,
-      allowedSources: ["deemix"],
+      source: "ytdlp" as const,
+      allowedSources: ["ytdlp"],
     },
-    "deemix",
+    "ytdlp",
     "download failed",
   );
   assert.equal(next, null);
@@ -347,7 +347,7 @@ test("manual selection trusts the chosen track identity after technical audio ch
     request: { artistName: "Expected Artist", trackName: "Expected Song", durationMs: 240000 },
     candidate: { raw: { id: "manually-selected" } },
     filePath: "selected.mp3",
-    source: "deemix" as const,
+    source: "ytdlp" as const,
     options: { manualSelection: true, parseFile: async () => parsed },
   });
   assert.equal(validation.valid, true);
@@ -357,7 +357,7 @@ test("manual selection trusts the chosen track identity after technical audio ch
   const unreadable = await postDownloadValidator.validateDownloadedTrackFile({
     request: { artistName: "Expected Artist", trackName: "Expected Song" },
     filePath: "broken.mp3",
-    source: "deemix" as const,
+    source: "ytdlp" as const,
     options: {
       manualSelection: true,
       parseFile: async () => {
@@ -523,80 +523,6 @@ test("manual Soulseek search retains ownership after an uncertain creation respo
     dbOps.updateSettings(settings);
     await mock.close();
   }
-});
-
-test("manual deemix search falls back to artist aliases and title-only queries when mixed-script search is empty (#2426)", async (t) => {
-  const { deemixSource } = await import("../../backend/services/deemixSource.ts");
-  const { getDownloadClient } =
-    await import("../../backend/services/download/downloadClientSettings.ts");
-  const deemix = getDownloadClient("deemix");
-  const queries: string[] = [];
-  vi.spyOn(deemix, "search").mockImplementation(async (query: string) => {
-    queries.push(query);
-    if (query === "Grazhdanskaya Oborona Дембельская Лунный переворот") {
-      return [
-        {
-          id: "dz-cover",
-          title: "Дембельская (Acoustic Cover)",
-          artist: "Random Cover Band",
-          album: "Tribute Covers",
-          albumId: "dz-alb-cover",
-          albumUrl: "https://www.deezer.com/album/cover",
-          durationSec: 220,
-          url: "https://www.deezer.com/track/cover",
-          readable: true,
-        },
-      ];
-    }
-    if (query === 'artist:"Grazhdanskaya Oborona" track:"Дембельская"') {
-      throw new Error("deemix search timeout");
-    }
-    if (query === 'artist:"Гражданская Оборона" track:"Дембельская"') {
-      return [
-        {
-          id: "dz-1",
-          title: "Дембельская",
-          artist: "Гражданская Оборона",
-          album: "Лунный переворот",
-          albumId: "dz-alb-1",
-          albumUrl: "https://www.deezer.com/album/1",
-          durationSec: 185,
-          url: "https://www.deezer.com/track/1",
-          readable: true,
-        },
-      ];
-    }
-    return [];
-  });
-  t.onTestFinished(() => {
-    vi.restoreAllMocks();
-  });
-
-  const results = await deemixSource.tracks.manualSearch({
-    artistName: "Grazhdanskaya Oborona",
-    artistAliases: ["Гражданская Оборона"],
-    trackName: "Дембельская",
-    albumName: "Лунный переворот",
-    artistMbid: null,
-    albumMbid: null,
-    releaseMbid: null,
-    trackMbid: null,
-    recordingMbidAliases: [],
-    releaseYear: "2005",
-    durationMs: 185000,
-    trackNumber: null,
-    discNumber: null,
-    albumTrackCount: null,
-    albumTrackTitles: [],
-    manualReplacementSearch: false,
-    upgradeForJobId: null,
-  });
-
-  assert.deepEqual(
-    results.map((entry) => entry.id),
-    ["dz-cover", "dz-1"],
-  );
-  assert.ok(queries.includes('artist:"Гражданская Оборона" track:"Дембельская"'));
 });
 
 test("manual search supports custom queries and ranks Soulseek results before capping", async (t) => {
@@ -819,83 +745,6 @@ test("manual yt-dlp search accepts single YouTube links, rejects playlists/hosts
   assert.equal(stored.results[0]?.externalUrl, "https://music.youtube.com/watch?v=QU8QLHraFk4");
   assert.equal(stored.results[1]?.badge, "YouTube");
   assert.equal(stored.results[1]?.externalUrl, "https://www.youtube.com/watch?v=AbCdEfGhIjK");
-});
-
-test("manual deemix search supports custom queries and direct Deezer track links", async (t) => {
-  const { deemixSource, parseDeezerTrackUrl } =
-    await import("../../backend/services/deemixSource.ts");
-  const { getDownloadClient } =
-    await import("../../backend/services/download/downloadClientSettings.ts");
-  const deemix = getDownloadClient("deemix");
-
-  assert.deepEqual(parseDeezerTrackUrl("https://www.deezer.com/en/track/3135556"), {
-    id: "3135556",
-    url: "https://www.deezer.com/track/3135556",
-  });
-  assert.equal(parseDeezerTrackUrl("https://www.deezer.com/album/302127"), null);
-  assert.equal(parseDeezerTrackUrl("https://evil.example/track/3135556"), null);
-
-  const searchSpy = vi.spyOn(deemix, "search").mockResolvedValue([
-    {
-      id: "3135556",
-      title: "Harder, Better, Faster, Stronger",
-      artist: "Daft Punk",
-      album: "Discovery",
-      albumId: "302127",
-      albumUrl: "https://www.deezer.com/album/302127",
-      durationSec: 224,
-      url: "https://www.deezer.com/track/3135556",
-      readable: true,
-    },
-  ]);
-  t.onTestFinished(() => {
-    vi.restoreAllMocks();
-  });
-
-  const track = {
-    artistName: "Daft Punk",
-    artistAliases: [],
-    trackName: "Harder Better Faster Stronger",
-    albumName: "Discovery",
-    artistMbid: null,
-    albumMbid: null,
-    releaseMbid: null,
-    trackMbid: null,
-    recordingMbidAliases: [],
-    releaseYear: null,
-    durationMs: 224_000,
-    trackNumber: null,
-    discNumber: null,
-    albumTrackCount: null,
-    albumTrackTitles: [],
-    manualReplacementSearch: false,
-    upgradeForJobId: null,
-  };
-
-  const results = await deemixSource.tracks.manualSearch(track, "Discovery Stronger");
-  assert.equal(searchSpy.mock.calls.length, 1);
-  assert.equal(searchSpy.mock.calls[0]?.[0], "Discovery Stronger");
-  assert.equal(results[0]?.id, "3135556");
-
-  await assert.rejects(
-    deemixSource.tracks.manualSearch(track, "https://www.deezer.com/album/302127"),
-    /single Deezer track link/i,
-  );
-
-  const stored = searchService.storeManualMissingSearch({
-    jobId: "dz-job",
-    actorId: "user-1",
-    sourceOption: {
-      id: "deemix",
-      label: "deemix",
-      source: "deemix",
-      input: deemixSource.manualInput,
-    },
-    query: "Discovery Stronger",
-    found: results.map((raw) => ({ raw, selection: { source: "deemix", candidate: { raw } } })),
-  });
-  assert.equal(stored.results[0]?.previewable, true);
-  assert.equal(stored.results[0]?.externalUrl, "https://www.deezer.com/track/3135556");
 });
 
 test("manual qBittorrent search takes free text, skips auto filters, and returns release metadata", async (t) => {

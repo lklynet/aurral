@@ -762,7 +762,7 @@ const movingSections = () =>
     buildSection(id, getSourceLabel(id), [
       healthStep("move", "warn", `Moved ${getSourceLabel(id)} to its plugin`, {
         detail: "Aurral keeps trying every 15 minutes.",
-        fix: `Check that Aurral can reach github.com, or install ${getSourceLabel(id)} in Settings → Plugins.`,
+        fix: `Check that ${getSourceLabel(id)} is running and that Aurral can reach github.com, or install ${getSourceLabel(id)} in Settings → Plugins.`,
       }),
     ]),
   );

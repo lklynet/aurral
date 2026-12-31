@@ -6,7 +6,6 @@ import { SlskdClient, slskdClient } from "../slskdClient.ts";
 import { NzbgetClient, nzbgetClient } from "../nzbgetClient.ts";
 import { SabnzbdClient, sabnzbdClient } from "../sabnzbdClient.ts";
 import { YtdlpClient, ytdlpClient } from "../ytdlpClient.ts";
-import { DeemixClient, deemixClient } from "../deemixClient.ts";
 import { QbittorrentClient, qbittorrentClient } from "../qbittorrentClient.ts";
 
 type SettingField = {
@@ -178,33 +177,6 @@ const definitions = {
     validation: { required: ["url", "apiKey"], url: ["url"] },
     testConnection: true,
   },
-  deemix: {
-    key: "deemix",
-    label: "deemix",
-    subtitle: "Deezer",
-    enabledDefault: false,
-    healthKey: "deemixConfigured",
-    testRequiresEnabled: true,
-    fields: [
-      toggleField("deemix"),
-      urlField("http://localhost:6595", "Sign in to deemix with your ARL first."),
-      {
-        key: "bitrate",
-        label: "Bitrate",
-        type: "select",
-        section: "Downloads",
-        options: [
-          { value: "9", label: "FLAC" },
-          { value: "3", label: "MP3 320" },
-          { value: "1", label: "MP3 128" },
-        ],
-      },
-      ...priorityFields,
-    ],
-    defaults: { enabled: false, url: "", bitrate: 9, priority: 15 },
-    validation: { required: ["url"], url: ["url"] },
-    testConnection: true,
-  },
   qbittorrent: {
     key: "qbittorrent",
     label: "qBittorrent",
@@ -236,7 +208,6 @@ const factories = {
   ytdlp: () => new YtdlpClient(),
   nzbget: () => new NzbgetClient(),
   sabnzbd: () => new SabnzbdClient(),
-  deemix: () => new DeemixClient(),
   qbittorrent: () => new QbittorrentClient(),
 };
 
@@ -245,7 +216,6 @@ const builtInClients = {
   ytdlp: ytdlpClient,
   nzbget: nzbgetClient,
   sabnzbd: sabnzbdClient,
-  deemix: deemixClient,
   qbittorrent: qbittorrentClient,
 };
 

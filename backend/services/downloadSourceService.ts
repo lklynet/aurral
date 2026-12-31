@@ -62,13 +62,6 @@ function getDownloadSourceStatus() {
       nzbgetConfigured,
       sabnzbdConfigured,
     },
-    deemix: {
-      id: "deemix" as const,
-      label: SOURCE_LABELS.deemix,
-      enabled: clients.deemix.isEnabled(),
-      configured: clients.deemix.isConfigured(),
-      ...ranks(integrations.deemix, 15),
-    },
     ytdlp: {
       id: "ytdlp" as const,
       label: SOURCE_LABELS.ytdlp,
@@ -101,7 +94,6 @@ export function getEnabledDownloadSources(order: SourceOrder = "track") {
   const sources = [];
   if (status.slskd.configured) sources.push(status.slskd);
   if (status.usenet.configured) sources.push(status.usenet);
-  if (status.deemix.configured) sources.push(status.deemix);
   if (status.ytdlp.configured) sources.push(status.ytdlp);
   if (status.qbittorrent.configured) sources.push(status.qbittorrent);
   sources.push(...activePluginSources());
@@ -111,14 +103,13 @@ export function getEnabledDownloadSources(order: SourceOrder = "track") {
   );
 }
 
-const ALBUM_GRAB_SOURCE_IDS = ["slskd", "usenet", "deemix", "qbittorrent"];
+const ALBUM_GRAB_SOURCE_IDS = ["slskd", "usenet", "qbittorrent"];
 
 // Sources whose search knows the quality a track already has, so an upgrade
 // asks them only for better copies.
 export const upgradeSourceIds = () => [
   "slskd",
   "usenet",
-  "deemix",
   "qbittorrent",
   ...activePluginSources()
     .filter((source) => source.upgrades)
@@ -175,7 +166,6 @@ export function getDownloadSourceNotConfiguredMessage() {
   const pieces = [];
   if (!status.slskd.configured) pieces.push("slskd");
   if (!status.usenet.configured) pieces.push("Prowlarr + SABnzbd/NZBGet");
-  if (!status.deemix.configured) pieces.push("deemix");
   if (!status.ytdlp.configured) pieces.push("yt-dlp");
   if (!status.qbittorrent.configured) pieces.push("Prowlarr + qBittorrent");
   return `No download source is configured. Configure ${pieces.join(" or ")} in Settings → Downloads, or turn on a download source plugin, to enable downloads for flows and playlists.`;

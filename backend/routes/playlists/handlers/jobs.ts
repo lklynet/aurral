@@ -114,7 +114,6 @@ import {
   validateDiskFilePath,
 } from "../../../services/downloadJobs/importDiskFile.ts";
 import { AUDIO_EXTENSIONS } from "../../../services/libraryFileScanner.ts";
-import { getDeezerPreviewLink } from "../../../services/apiClients/deezer.ts";
 import { previewYoutubeUrlStream } from "../../../services/previewStream.ts";
 import { streamLibraryAudioPath } from "../../../services/friendLibraries/peerClient.ts";
 import { streamQuery } from "../../../services/subsonicTranscodeService.ts";
@@ -180,7 +179,6 @@ function canPickReviewDownload(user: RequestUser, job: DownloadJob) {
 }
 
 const MAX_MANUAL_UPLOAD_BYTES = 250 * 1024 * 1024;
-const DEEZER_NUMERIC_ID = /^\d{1,20}$/u;
 
 class UploadSizeLimitError extends Error {}
 
@@ -812,12 +810,6 @@ export default new Hono<AppEnv>()
         const videoUrl = "url" in raw ? String(raw.url ?? "").trim() : "";
         const stream = await previewYoutubeUrlStream(videoUrl, c.req.raw).catch(() => null);
         return stream || c.body(null, 404);
-      }
-      if (selection.source === "deemix") {
-        const trackId = String(selection.candidate.raw.id).trim();
-        if (!DEEZER_NUMERIC_ID.test(trackId)) return c.json({ error: "Preview not found" }, 404);
-        const link = await getDeezerPreviewLink(trackId).catch(() => null);
-        return link ? c.redirect(link, 302) : c.json({ error: "Preview not found" }, 404);
       }
       return c.json({ error: "Preview is not available for this source" }, 404);
     },

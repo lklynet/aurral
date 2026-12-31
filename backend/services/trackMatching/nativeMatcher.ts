@@ -134,6 +134,14 @@ export const albumLabelText = (label: string | null | undefined) =>
 export const albumMatchText = (title: string | null | undefined) =>
   albumLabelText(coreAlbumTitle(title));
 
+const albumKey = (title: string | null | undefined) =>
+  albumMatchText(title) || titleMatchText(coreAlbumTitle(title));
+
+export function isSameCoreAlbum(left: string | null | undefined, right: string | null | undefined) {
+  const key = albumKey(left);
+  return Boolean(key) && key === albumKey(right);
+}
+
 // Titles such as "/" and "..." have only punctuation to compare. File names
 // replace it, so a caller that reads those treats such a title as unknown.
 export function exactTitleText(title: string | null | undefined) {
