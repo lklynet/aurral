@@ -15,7 +15,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Check, ChevronLeft, ChevronRight, MoreVertical } from "./icons";
+import { Check, ChevronLeft, ChevronRight, ExternalLink, MoreVertical } from "./icons";
 import type { To } from "react-router";
 import TooltipButton from "./TooltipButton";
 import { dismissTooltips } from "./tooltip-interaction";
@@ -24,6 +24,7 @@ import { DotLoader } from "./DotLoader";
 import RouteLink from "./RouteLink";
 import { PopupBackdrop } from "./PopupBackdrop";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
+import { moveRovingFocus } from "../utils/rovingFocus.ts";
 import type { PlaylistSaveTrack } from "../utils/queueSaveTrack.ts";
 
 type MenuIcon = ComponentType<{ className?: string }>;
@@ -65,6 +66,9 @@ export type LibraryMenuItem = {
   submenuContent?: (props: { closeMenu: (restoreFocus?: boolean) => void }) => ReactNode;
   to?: To;
   state?: unknown;
+  href?: string;
+  trailing?: ReactNode;
+  render?: (props: { closeMenu: (restoreFocus?: boolean) => void }) => ReactNode;
 };
 
 type MenuGroupInput = readonly (LibraryMenuItem | null | undefined | false)[];
@@ -214,6 +218,7 @@ function LibraryMenuActionButton({
           item.label
         )}
       </span>
+      {item.trailing}
       {showCheck ? <Check className="artist-icon-sm" aria-hidden="true" /> : null}
     </button>
   );
@@ -242,6 +247,40 @@ function LibraryMenuLeafRow({
     </div>
   ) : null;
 
+  if (item.render) {
+    return (
+      <div>
+        {separator}
+        {heading}
+        {item.render({ closeMenu })}
+      </div>
+    );
+  }
+
+  if (item.href) {
+    return (
+      <div>
+        {separator}
+        {heading}
+        <a
+          href={item.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          role="menuitem"
+          className="artist-menu-item"
+          onPointerEnter={onPointerEnter}
+          onClick={() => closeMenu()}
+        >
+          <span className="artist-menu-item__main">
+            {Icon ? <Icon className="artist-icon-sm" /> : null}
+            {item.label}
+          </span>
+          <ExternalLink className="artist-icon-sm" aria-hidden="true" />
+        </a>
+      </div>
+    );
+  }
+
   if (item.to && !item.disabled) {
     return (
       <div>
@@ -262,6 +301,7 @@ function LibraryMenuLeafRow({
             {Icon ? <Icon className="artist-icon-sm" /> : null}
             {item.label}
           </span>
+          {item.trailing}
         </RouteLink>
       </div>
     );
@@ -955,22 +995,10 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
       return;
     }
 
-    const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
-    if (!keys.includes(event.key)) return;
     const buttons = submenuPanel
       ? getDirectMenuItems(submenuPanel, false)
       : getDirectMenuItems(menuRef.current, true);
-    if (!buttons.length) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const current = active ? buttons.indexOf(active) : -1;
-    const next = {
-      ArrowDown: (current + 1) % buttons.length,
-      ArrowUp: (current - 1 + buttons.length) % buttons.length,
-      Home: 0,
-      End: buttons.length - 1,
-    }[event.key];
-    if (next !== undefined) buttons[next]?.focus({ preventScroll: true });
+    moveRovingFocus(event, buttons, active ?? undefined, "vertical");
   };
 
   return (

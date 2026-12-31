@@ -9,7 +9,7 @@ import {
   type AlbumActionTarget,
 } from "../hooks/useSearchAlbumLibraryStatus";
 import { DotLoader } from "../components/DotLoader";
-import { PopupBackdrop } from "../components/PopupBackdrop";
+import { Tabs } from "../components/Tabs";
 import { SkeletonSearchResults, SkeletonStatus } from "../components/Skeletons";
 import {
   labelSearchQuery,
@@ -63,7 +63,7 @@ import {
   SlidersHorizontal,
   AlertCircle,
 } from "../components/icons";
-import { LibraryItemMenu } from "../components/LibraryItemMenu";
+import { groupMenuItems, LibraryItemMenu } from "../components/LibraryItemMenu";
 import TooltipButton from "../components/TooltipButton";
 import Tooltip from "../components/Tooltip";
 import StatePanel from "../components/StatePanel";
@@ -434,47 +434,34 @@ function SearchGenreMenu({
   pendingGenre: string | null;
   onToggleBlock: (genre: string, nextBlocked: boolean) => Promise<boolean>;
 }) {
-  const [genreMenuOpen, setGenreMenuOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
   if (!tagName) return null;
+  const pending = pendingGenre === tagName;
   return (
-    <div className="artist-relative search-page__genre-menu">
-      <TooltipButton
-        ref={triggerRef}
-        type="button"
-        onClick={() => setGenreMenuOpen((open) => !open)}
-        className="btn btn-surface btn-icon-square"
-        aria-label="More genre actions"
-        title="More genre actions"
-        aria-expanded={genreMenuOpen}
-      >
-        {pendingGenre === tagName ? (
-          <DotLoader size="sm" label={null} />
-        ) : (
-          <MoreVertical className="artist-icon-md" />
-        )}
-      </TooltipButton>
-      {genreMenuOpen ? (
-        <>
-          <PopupBackdrop onClose={() => setGenreMenuOpen(false)} returnFocusTo={triggerRef} />
-          <div className="artist-dropdown artist-dropdown--right">
-            <button
-              type="button"
-              onClick={() => {
-                setGenreMenuOpen(false);
-                void onToggleBlock(tagName, !tagBlocked);
-              }}
-              disabled={pendingGenre === tagName}
-              className="artist-menu-item artist-menu-item--danger"
-            >
-              <span className="artist-menu-item__main">
-                <Ban className="artist-icon-sm" />
-                {tagBlocked ? "Unblock genre" : "Block genre"}
-              </span>
-            </button>
-          </div>
-        </>
-      ) : null}
+    <div className="search-page__genre-menu">
+      <LibraryItemMenu
+        label="Genre"
+        triggerLabel="More genre actions"
+        triggerClassName="btn btn-surface btn-icon-square"
+        triggerIcon={
+          pending ? (
+            <DotLoader size="sm" label={null} />
+          ) : (
+            <MoreVertical className="artist-icon-md" />
+          )
+        }
+        contextMenu={false}
+        items={[
+          {
+            id: "block",
+            label: tagBlocked ? "Unblock genre" : "Block genre",
+            icon: Ban,
+            danger: true,
+            disabled: pending,
+            closeBeforeSelect: true,
+            onSelect: () => onToggleBlock(tagName, !tagBlocked),
+          },
+        ]}
+      />
     </div>
   );
 }
@@ -552,6 +539,11 @@ function SearchTagToolbar({
   );
 }
 
+const ALBUM_VIEWS = [
+  { id: "grid", label: "Grid view", icon: Grid3X3 },
+  { id: "list", label: "List view", icon: List },
+] as const;
+
 function SearchAlbumControls({
   albumReleaseTab,
   albumSort,
@@ -569,92 +561,42 @@ function SearchAlbumControls({
   onAlbumSortChange: (sort: string) => void;
   onAlbumViewModeChange: (mode: "grid" | "list") => void;
 }) {
-  const [albumOptionsOpen, setAlbumOptionsOpen] = useState(false);
-  const optionsTriggerRef = useRef<HTMLButtonElement>(null);
-
   return (
     <>
       <div className="artist-heading-row">
         <div className="artist-min-0">
-          <div className="artist-tabs">
-            {ALBUM_RELEASE_TABS.map((tab) => (
-              <button
-                key={tab.value}
-                type="button"
-                onClick={() => onReleaseTabChange(tab.value)}
-                className={`artist-tab${albumReleaseTab === tab.value ? " is-active" : ""}`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+          <Tabs
+            label="Release type"
+            tabs={ALBUM_RELEASE_TABS}
+            value={albumReleaseTab}
+            onChange={onReleaseTabChange}
+          />
         </div>
 
-        <div className="artist-options">
-          <TooltipButton
-            ref={optionsTriggerRef}
-            type="button"
-            onClick={() => setAlbumOptionsOpen((current) => !current)}
-            className="btn btn-surface btn-icon-square"
-            aria-label="Album search options"
-            title="Album search options"
-            aria-expanded={albumOptionsOpen}
-          >
-            <SlidersHorizontal className="artist-icon-sm" />
-          </TooltipButton>
-          {albumOptionsOpen && (
-            <>
-              <PopupBackdrop
-                onClose={() => setAlbumOptionsOpen(false)}
-                returnFocusTo={optionsTriggerRef}
-              />
-              <div className="artist-options-menu">
-                {ALBUM_SORT_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => {
-                      onAlbumSortChange(option.value);
-                      setAlbumOptionsOpen(false);
-                    }}
-                    className={`artist-menu-item${albumSort === option.value ? " is-active" : ""}`}
-                  >
-                    <span>{option.label}</span>
-                  </button>
-                ))}
-                <div className="native-library-item-menu__separator" role="separator" />
-                <div className="artist-options-view-grid">
-                  <TooltipButton
-                    type="button"
-                    onClick={() => {
-                      onAlbumViewModeChange("grid");
-                      writeReleaseListViewMode("grid");
-                    }}
-                    className={`btn btn-icon-square btn-surface${albumViewMode === "grid" ? " is-active" : ""}`}
-                    aria-label="Grid view"
-                    title="Grid view"
-                    aria-pressed={albumViewMode === "grid"}
-                  >
-                    <Grid3X3 className="artist-icon-sm" />
-                  </TooltipButton>
-                  <TooltipButton
-                    type="button"
-                    onClick={() => {
-                      onAlbumViewModeChange("list");
-                      writeReleaseListViewMode("list");
-                    }}
-                    className={`btn btn-icon-square btn-surface${albumViewMode === "list" ? " is-active" : ""}`}
-                    aria-label="List view"
-                    title="List view"
-                    aria-pressed={albumViewMode === "list"}
-                  >
-                    <List className="artist-icon-sm" />
-                  </TooltipButton>
-                </div>
-              </div>
-            </>
+        <LibraryItemMenu
+          label="Album search"
+          triggerClassName="btn btn-surface btn-icon-square"
+          triggerIcon={<SlidersHorizontal className="artist-icon-sm" />}
+          contextMenu={false}
+          items={groupMenuItems(
+            ALBUM_SORT_OPTIONS.map((option) => ({
+              id: option.value,
+              label: option.label,
+              radio: true,
+              selected: albumSort === option.value,
+              onSelect: () => onAlbumSortChange(option.value),
+            })),
+            ALBUM_VIEWS.map((view) => ({
+              ...view,
+              radio: true,
+              selected: albumViewMode === view.id,
+              onSelect: () => {
+                onAlbumViewModeChange(view.id);
+                writeReleaseListViewMode(view.id);
+              },
+            })),
           )}
-        </div>
+        />
       </div>
 
       <div className="artist-count">
