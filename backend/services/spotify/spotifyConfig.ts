@@ -12,9 +12,9 @@ const ownApp =
       }
     : null;
 
-export function buildSpotifyOAuthUrl(callbackUrl: string) {
+export function buildSpotifyOAuthUrl(callbackUrl: string, challenge: string) {
   if (!ownApp) {
-    return `${AURRAL_SPOTIFY_URL}/connect?${new URLSearchParams({ callback: callbackUrl })}`;
+    return `${AURRAL_SPOTIFY_URL}/connect?${new URLSearchParams({ callback: callbackUrl, challenge })}`;
   }
   const params = new URLSearchParams({
     client_id: ownApp.clientId,
@@ -28,4 +28,4 @@ export function buildSpotifyOAuthUrl(callbackUrl: string) {
 }
 
 export const OWN_RENEW_URL = ownApp?.renewUri;
-export const RENEW_LOOKUP_URL = `${AURRAL_SPOTIFY_URL}/renew`;
+export const SPOTIFY_LOGIN_URL = `${AURRAL_SPOTIFY_URL}/renew`;

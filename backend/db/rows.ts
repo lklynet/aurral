@@ -835,6 +835,14 @@ export interface SpotifyImportArtistsRow {
   imported_at: number;
 }
 
+export interface SpotifyRequestPaceRow {
+  user_id: number;
+  last_at: number;
+  last_background_at: number;
+  paid_until: number;
+  held_until: number;
+}
+
 export interface SubsonicPlayQueuesRow {
   user_id: number;
   song_ids: string;

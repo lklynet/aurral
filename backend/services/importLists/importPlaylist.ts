@@ -65,6 +65,7 @@ type ImportReference = {
   externalId: string;
   externalUsername?: string | null;
   forceRefresh?: boolean;
+  background?: boolean;
 };
 
 // A source Aurral imports playlists from, natively or through a plugin.
@@ -98,10 +99,13 @@ const youtubePlaylistId = (reference: string) =>
 const nativeImportLists = {
   "spotify-playlist": {
     isConnected: (userId) => Boolean(spotifyConnectionStore.getConnection(userId)),
-    fetch: async ({ userId, externalId, forceRefresh = false }) => {
-      const items = await spotifyClient.listPlaylistTracks(userId, externalId, { forceRefresh });
+    fetch: async ({ userId, externalId, forceRefresh = false, background }) => {
+      const items = await spotifyClient.listPlaylistTracks(userId, externalId, {
+        forceRefresh,
+        background,
+      });
       const artworkUrl = await spotifyClient
-        .getPlaylistArtworkUrl(userId, externalId)
+        .getPlaylistArtworkUrl(userId, externalId, { background })
         .catch(() => null);
       const ids = await loadCatalogueIds(spotifyIdKeys(items));
       return { ...parseSpotifyPlaylistItems(items, ids), id: externalId, artworkUrl };

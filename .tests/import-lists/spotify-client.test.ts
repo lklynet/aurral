@@ -39,7 +39,21 @@ const isAuthRequired = (error: unknown) =>
 beforeEach(() => {
   resetDatabase(db);
   spotifyClient.clearPlaylistTrackCache();
+  db.exec("DELETE FROM spotify_request_pace");
 });
+
+async function withFastTimers<T>(work: () => Promise<T>) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+  try {
+    let done = false;
+    const running = work().finally(() => (done = true));
+    running.catch(() => {});
+    while (!done) await vi.advanceTimersByTimeAsync(500);
+    return await running;
+  } finally {
+    vi.useRealTimers();
+  }
+}
 
 afterAll(async () => {
   globalThis.fetch = originalFetch;
@@ -162,7 +176,9 @@ test("playlist fetch follows every current Spotify page without a client-side si
     );
   };
 
-  const items = await spotifyClient.listPlaylistTracks(7, "playlist", { forceRefresh: true });
+  const items = await withFastTimers(() =>
+    spotifyClient.listPlaylistTracks(7, "playlist", { forceRefresh: true }),
+  );
   assert.equal(items.length, 10_001);
   assert.equal(requireFixture(items.at(-1)!.item).name, "Song 10000");
   assert.equal(urls.length, 201);
@@ -356,15 +372,12 @@ test("Spotify asking for a short pause is waited out once, and a long one fails 
     requests += 1;
     return requireFixture(responses.shift());
   };
-  vi.useFakeTimers({ toFake: ["setTimeout"] });
-  try {
-    const artwork = spotifyClient.getPlaylistArtworkUrl(7, "paused");
-    await vi.advanceTimersByTimeAsync(2000);
-    assert.equal(await artwork, "https://images.example.test/a.jpg");
-  } finally {
-    vi.useRealTimers();
-  }
+  assert.equal(
+    await withFastTimers(() => spotifyClient.getPlaylistArtworkUrl(7, "paused")),
+    "https://images.example.test/a.jpg",
+  );
   assert.equal(requests, 2);
+  db.exec("DELETE FROM spotify_request_pace");
 
   requests = 0;
   globalThis.fetch = async () => {
@@ -375,6 +388,7 @@ test("Spotify asking for a short pause is waited out once, and a long one fails 
     spotifyClient.getPlaylistArtworkUrl(7, "banned"),
     (error) => asAppError(error)?.statusCode === 429,
   );
+  await assert.rejects(spotifyClient.listPlaylists(7), { code: "SPOTIFY_RATE_LIMITED" });
   assert.equal(requests, 1);
 });
 

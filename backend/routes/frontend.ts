@@ -168,7 +168,10 @@ export function serveFrontend(dist: string, options: { isProxyAuthEnabled?: () =
     return c.body(new Uint8Array(entry.raw), 200);
   };
 
-  return new Hono<AppEnv>().get("*", async (c, next) => {
+  const app = new Hono<AppEnv>();
+  // Relative, so it also works when Aurral is served under a path.
+  app.get("/callback/spotify", (c) => c.redirect(`../oauth.html${new URL(c.req.url).search}`));
+  return app.get("*", async (c, next) => {
     const { pathname } = new URL(c.req.url);
     if (pathname.startsWith("/api")) return next();
     if (!built) return c.text(notBuilt, 503);
