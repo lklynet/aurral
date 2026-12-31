@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import path from "path";
 import Database from "better-sqlite3";
 import * as v from "valibot";
@@ -478,11 +479,55 @@ async function findPlacedFile(sourcePath: string, targetPath: string, job: Impor
   }
 }
 
-async function publishReadyFile(readyPath: string, targetPath: string) {
+// A shared mount can briefly hide an entry written moments ago. Recheck a few
+// times before treating a missing path as a real failure.
+const SHARE_WAITS_MS = [25, 100, 250, 500, 1000];
+
+function errorCode(error: unknown): string | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
+    const code = asAppError(current)?.code;
+    if (typeof code === "string") return code;
+    current = current.cause;
+  }
+  return undefined;
+}
+
+async function retryMissing<T>(operation: () => Promise<T>): Promise<T> {
+  for (const waitMs of SHARE_WAITS_MS) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw error;
+      await delay(waitMs);
+    }
+  }
+  return operation();
+}
+
+async function statNewCopy(file: string, expectedSize: number) {
+  for (const waitMs of SHARE_WAITS_MS) {
+    try {
+      const current = await fs.stat(file);
+      if (current.size >= expectedSize) return current;
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw error;
+    }
+    await delay(waitMs);
+  }
+  return fs.stat(file);
+}
+
+async function publishReadyFile(
+  readyPath: string,
+  targetPath: string,
+  { waitForReady = false }: { waitForReady?: boolean } = {},
+) {
   for (const candidate of candidateTargetPaths(targetPath)) {
     const placed = await withExclusivePublish(async () => {
       try {
-        await fs.link(readyPath, candidate);
+        const link = () => fs.link(readyPath, candidate);
+        await (waitForReady ? retryMissing(link) : link());
       } catch (error) {
         const code = asAppError(error)?.code;
         if (code === "EEXIST") return null;
@@ -515,11 +560,12 @@ async function copyAndPublish(sourcePath: string, targetPath: string) {
   const tempTarget = buildImportTempPath(targetPath);
   try {
     await copyDownloadedFile(sourcePath, tempTarget);
-    const [sourceStat, tempStat] = await Promise.all([fs.stat(sourcePath), fs.stat(tempTarget)]);
+    const sourceStat = await fs.stat(sourcePath);
+    const tempStat = await statNewCopy(tempTarget, sourceStat.size);
     if (sourceStat.size !== tempStat.size) {
       throw new Error("Imported file copy did not match source size");
     }
-    return await publishReadyFile(tempTarget, targetPath);
+    return await publishReadyFile(tempTarget, targetPath, { waitForReady: true });
   } finally {
     await fs.rm(tempTarget, { force: true }).catch(() => {});
   }
@@ -594,7 +640,7 @@ export async function writeImportedFileMetadata(
   }: { source?: string; jobId?: string | number | null; keepSourceAlbum?: boolean } = {},
 ) {
   try {
-    await writeAudioMetadata(filePath, metadata, { keepSourceAlbum });
+    await retryMissing(() => writeAudioMetadata(filePath, metadata, { keepSourceAlbum }));
   } catch (error) {
     logger.warn(source, "Failed to write audio metadata after import", {
       jobId,
