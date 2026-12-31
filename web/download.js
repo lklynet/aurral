@@ -5,7 +5,8 @@ const send = document.getElementById("send");
 const build = document.getElementById("build");
 const releaseLink = document.getElementById("release");
 const compose = document.querySelector("[data-compose]");
-const copy = document.getElementById("copy");
+const install = document.querySelector("[data-install]");
+const copies = document.querySelectorAll(".copy");
 const systems = document.querySelectorAll(".systems button");
 const channels = document.querySelectorAll("[data-channel]");
 const options = document.querySelector(".options");
@@ -130,6 +131,19 @@ function showRelease(release) {
   }
 }
 
+function showServer(release) {
+  const nightly = channel === "nightly";
+  // Releases before 3.6.0 have no server.
+  document.querySelector('[aria-controls="server"]').hidden =
+    release && !release.assets.some((file) => file.name.startsWith("aurral-server-"));
+  install.textContent = install.textContent.replace(
+    /\| .*/,
+    nightly && release ? `| AURRAL_VERSION=${release.tag_name.slice(1)} sh` : "| sh",
+  );
+  // npm only has stable versions.
+  document.getElementById("npx").hidden = nightly;
+}
+
 function selectChannel(value) {
   channel = value;
   const nightly = value === "nightly";
@@ -139,7 +153,7 @@ function selectChannel(value) {
     /aurral:(latest|nightly)/,
     "aurral:" + (nightly ? "nightly" : "latest"),
   );
-  copy.textContent = "Copy";
+  for (const copy of copies) copy.textContent = "Copy";
   if (primary.dataset.asset) {
     build.textContent = [
       primary.dataset.cpu,
@@ -154,7 +168,10 @@ function selectChannel(value) {
       loadRelease(value).catch(() => null),
     );
   cache.get(value).then((release) => {
-    if (channel === value) showRelease(release);
+    if (channel === value) {
+      showRelease(release);
+      showServer(release);
+    }
     if (!release) cache.delete(value);
   });
 }
@@ -170,17 +187,20 @@ selectChannel(
   new URLSearchParams(location.search).get("channel") === "nightly" ? "nightly" : "stable",
 );
 
-let reset;
-copy.hidden = !navigator.clipboard;
-copy.addEventListener("click", async () => {
-  clearTimeout(reset);
-  try {
-    await navigator.clipboard.writeText(compose.textContent);
-    copy.textContent = "Copied";
-  } catch {
-    copy.textContent = "Select and copy manually";
-  }
-  reset = setTimeout(() => {
-    copy.textContent = "Copy";
-  }, 2000);
-});
+for (const copy of copies) {
+  let reset;
+  copy.hidden = !navigator.clipboard;
+  copy.addEventListener("click", async () => {
+    clearTimeout(reset);
+    try {
+      const code = copy.closest("section").querySelector("code");
+      await navigator.clipboard.writeText(code.textContent);
+      copy.textContent = "Copied";
+    } catch {
+      copy.textContent = "Select and copy manually";
+    }
+    reset = setTimeout(() => {
+      copy.textContent = "Copy";
+    }, 2000);
+  });
+}

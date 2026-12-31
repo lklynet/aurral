@@ -79,8 +79,9 @@ main() {
   for tool in curl tar gzip "$sum"; do
     command -v "$tool" >/dev/null || fail "Install $tool, then run this again."
   done
+  # Once this one is installed, others don't matter, such as the `npm install -g aurral` one.
   for existing in "$(command -v aurral || true)" "$bin_dir/aurral"; do
-    if [ -e "$existing" ] && [ "$(readlink "$existing" || true)" != "$home/current/aurral" ]; then
+    if [ -e "$existing" ] && [ "$(readlink "$bin_dir/aurral" || true)" != "$home/current/aurral" ]; then
       fail "Another aurral command is already at $existing. Aurral Desktop can run a server itself, so you may not need this."
     fi
   done
@@ -140,7 +141,8 @@ main() {
     done
   fi
 
-  if [ -n "$background" ]; then
+  # `npx aurral` starts it next.
+  if [ -n "$background" ] || [ -n "${AURRAL_FROM_NPM:-}" ]; then
     printf '\nAurral %s is installed.\n' "$version"
     exit
   fi
