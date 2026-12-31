@@ -17,6 +17,18 @@ Set an expiry time for file access, click **Create link**, and share it. Track, 
 Sharing files uses your [Aurral Connect](/using/connect/) address if it's online, or automatically opens a temporary Cloudflare tunnel (`cloudflared`, bundled in Docker) so your server's real address stays hidden. A new tunnel can take a few minutes to start working.
 :::
 
+## Share from your own domain
+
+If Aurral already has its own public `https://` address, shared files, Lounge invites, and friend libraries can use it instead of a Cloudflare tunnel or Aurral Connect. It's free and there's no tunnel to wait for.
+
+Open Aurral at that address, then turn on **Settings > Connect > Share from your own domain**. aurral.org checks that it can reach your server before the switch stays on. Links still open on aurral.org, and the music goes straight from your server to the listener.
+
+- **It has to work from the internet.** Addresses that only work at home or over a VPN can't be used, and neither can addresses with a port, such as `https://music.example.com:8443`.
+- **Let `/share` through your proxy.** If your reverse proxy asks people to sign in (Authelia, Authentik, Cloudflare Access), add an exception for `/share`. Aurral only answers there for links and Lounges you started.
+- **People can see your domain.** Anyone with a file link or Lounge invite can find the address it plays from.
+
+If aurral.org can't reach your address when sharing starts, Aurral uses Connect or a Cloudflare tunnel and checks your address again every 15 minutes. To import files from one of these links, the other person's Aurral must be up to date.
+
 ## Import a share into your Aurral
 
 On any aurral.org share page, open the **My Aurral** menu (enter your server address once and your browser remembers it without sending it to aurral.org):

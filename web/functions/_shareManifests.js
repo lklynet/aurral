@@ -1,9 +1,5 @@
-import {
-  getInstance,
-  INSTANCE_ID_PATTERN,
-  SHARE_TOKEN_PATTERN,
-  TUNNEL_URL_PATTERN,
-} from "./_shareInstances.js";
+import { getInstance, INSTANCE_ID_PATTERN, SHARE_TOKEN_PATTERN } from "./_shareInstances.js";
+import { isShareOrigin } from "../../lib/shareOrigin.ts";
 import {
   MAX_SHARE_TRACKS,
   SHARE_CODE_PATTERN,
@@ -102,7 +98,7 @@ export async function deleteShareManifest(db, id, token) {
 export async function loadSharedFiles(db, id, token) {
   try {
     const instance = await getInstance(db, id);
-    if (!TUNNEL_URL_PATTERN.test(instance?.tunnel_url || "")) return null;
+    if (!isShareOrigin(instance?.tunnel_url || "")) return null;
     const base = `${instance.tunnel_url}/share/${token}`;
     const response = await fetch(base, { redirect: "manual", signal: AbortSignal.timeout(5000) });
     if (!response.ok) return null;

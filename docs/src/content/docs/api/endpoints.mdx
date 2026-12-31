@@ -357,6 +357,8 @@ These routes require a signed-in user. The [app API contract](/api/app-contract/
 | `GET`    | `/api/share-links/availability` | Count the Library tracks a track, album, or artist would share          |
 | `POST`   | `/api/share-links`              | Create a listen link with an expiry and an optional download permission |
 | `DELETE` | `/api/share-links/:id`          | Stop file access, or stop a playlist link                               |
+| `GET`    | `/api/share-links/origin`       | Read the server's own sharing address. Admin only                       |
+| `PUT`    | `/api/share-links/origin`       | Set or clear the server's own sharing address. Admin only               |
 
 ## Playlists and flows
 

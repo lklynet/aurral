@@ -161,6 +161,10 @@ function readGuestToken(c: Context<AppEnv>) {
   return c.req.query("guest")?.trim() || null;
 }
 
+// The main server passes the client IP it worked out, since forwarded headers there can be forged.
+const passedClientIp = (envValue: unknown) =>
+  isRecord(envValue) && typeof envValue.clientIp === "string" ? envValue.clientIp : null;
+
 function readSocketAddress(envValue: unknown) {
   if (!isRecord(envValue) || !isRecord(envValue.incoming) || !isRecord(envValue.incoming.socket)) {
     return null;
@@ -171,7 +175,7 @@ function readSocketAddress(envValue: unknown) {
 }
 
 function shareClientIp(c: Context<AppEnv>) {
-  const fromVar = c.get("clientIp");
+  const fromVar = c.get("clientIp") || passedClientIp(c.env);
   if (fromVar) return fromVar;
   const forwarded = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for") || "";
   const first = forwarded.split(",")[0]?.trim();

@@ -1292,12 +1292,12 @@ test("every Library writer path (scan, import, friend sync, merge, edit, delete,
         grantId: "grant-rollup-test",
         instanceId: "inst-rollup",
         handle: "friend-rollup",
-        tunnelUrl: "https://friend-rollup.test",
+        tunnelUrl: "https://friend-rollup.trycloudflare.com",
         token: "peer-token",
         expiresAt: Date.now() + 600_000,
       });
     }
-    if (url.startsWith("https://friend-rollup.test/share/library/manifest")) {
+    if (url.startsWith("https://friend-rollup.trycloudflare.com/share/library/manifest")) {
       return Response.json({
         revision: friendRev,
         artists: [{ id: 1, mbid: uuid(1, 601), name: "Friend Artist", sortName: "Friend Artist" }],
