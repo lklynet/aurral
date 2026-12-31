@@ -352,6 +352,12 @@
     min-height: 2.75rem;
   }
 
+  .lounge-friends-row .btn {
+    flex-shrink: 0;
+    padding-inline: 1.125rem;
+    font-size: var(--aurral-font-sm);
+  }
+
   .lounge-code-button {
     padding-inline: 0.625rem;
   }

@@ -141,6 +141,7 @@ export default defineConfig({
           "aurral/no-undefined-style-token": ["error", { tokenNames }],
           "aurral/no-backdrop-blur-style": "error",
           "aurral/shared-control-patterns": "error",
+          "aurral/shared-widgets": "error",
           "aurral/no-native-tooltip": "error",
         },
       },
@@ -164,6 +165,10 @@ export default defineConfig({
             },
           ],
         },
+      },
+      {
+        files: ["frontend/src/components/Tabs.tsx", "frontend/src/components/LibraryItemMenu.tsx"],
+        rules: { "aurral/shared-widgets": "off" },
       },
       {
         files: ["frontend/src/**/*.tsx"],

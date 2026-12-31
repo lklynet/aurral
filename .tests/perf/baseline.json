@@ -110,6 +110,28 @@
       "library_rollup_dirty"
     ]
   },
+  "discover jump back in": {
+    "queries": {
+      "cold": 13,
+      "warm": 12
+    },
+    "rows": {
+      "cold": 42,
+      "warm": 41
+    },
+    "sorts": {
+      "cold": 11,
+      "warm": 10
+    },
+    "fullScans": {
+      "cold": 1,
+      "warm": 1
+    },
+    "bytes": 10052,
+    "scans": [
+      "library_rollup_dirty"
+    ]
+  },
   "library artists": {
     "queries": {
       "cold": 10,
@@ -1216,7 +1238,7 @@
       "cold": 1,
       "warm": 1
     },
-    "bytes": 141,
+    "bytes": 107,
     "scans": []
   },
   "friends": {

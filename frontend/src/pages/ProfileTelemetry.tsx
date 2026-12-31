@@ -20,6 +20,7 @@ import {
   type PoolStats,
   type ProfileRange,
 } from "../../../lib/profileTelemetry.ts";
+import { Tabs } from "../components/Tabs";
 
 type Person = InferResponseType<(typeof peopleClient)[":username"]["$get"], 200>;
 type TopPlays = Person["topPlays"];
@@ -69,23 +70,7 @@ export function ProfileRangeTabs({
   value: ProfileRange;
   onChange: (next: ProfileRange) => void;
 }) {
-  return (
-    <div className="profile-range-tabs" role="tablist" aria-label="Time range">
-      {RANGES.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          role="tab"
-          aria-selected={value === item.id}
-          className="profile-range-tabs__tab"
-          data-active={value === item.id ? "" : undefined}
-          onClick={() => onChange(item.id)}
-        >
-          {item.label}
-        </button>
-      ))}
-    </div>
-  );
+  return <Tabs label="Time range" tabs={RANGES} value={value} onChange={onChange} />;
 }
 
 function buildSharedSummary(overlap: NonNullable<ReturnType<typeof computeTasteOverlap>>) {

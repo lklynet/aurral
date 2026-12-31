@@ -358,3 +358,33 @@ button.music-card__name {
     font-size: var(--aurral-font-sm);
   }
 }
+
+/* A long press opens the menu, so the caption gets the full width. The button stays for screen readers and keyboards. */
+@media (max-width: 767px) and (pointer: coarse) {
+  :is(.music-card:not(.music-card--row, .music-card--featured), .jump-back-in .music-card)
+    > .native-library-item-menu:not(:has(:focus-visible)) {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .music-card:not(.music-card--row, .music-card--featured) {
+    grid-template-areas: "cover cover" "body body";
+    grid-template-rows: auto auto;
+  }
+
+  .music-card--artist:not(.music-card--row, .music-card--featured) .music-card__body {
+    display: block;
+  }
+
+  .music-card__cover {
+    transition: scale var(--aurral-duration-slow) var(--aurral-ease-spring);
+  }
+
+  .music-card:not(.music-card--row):active .music-card__cover {
+    scale: 0.96;
+    transition-delay: var(--aurral-duration-instant);
+  }
+}

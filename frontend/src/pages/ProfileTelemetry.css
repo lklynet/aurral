@@ -1,32 +1,3 @@
-.profile-range-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 1rem;
-}
-
-.profile-range-tabs__tab {
-  padding: 0.125rem 0 0.25rem;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--aurral-text-muted);
-  font-size: var(--aurral-font-sm);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .profile-range-tabs__tab:hover {
-    color: var(--aurral-text);
-  }
-}
-
-.profile-range-tabs__tab[data-active] {
-  border-bottom-color: var(--aurral-text);
-  color: var(--aurral-text);
-  font-weight: 600;
-}
-
 .profile-overlap {
   display: flex;
   flex-wrap: wrap;

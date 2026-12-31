@@ -142,6 +142,10 @@ button:is(.settings-dialog__link, .settings-service) {
   }
 }
 
+.settings-dialog__link-chevron {
+  display: none;
+}
+
 .settings-dialog__alert {
   width: 0.375rem;
   height: 0.375rem;
@@ -643,7 +647,7 @@ button:is(.settings-dialog__link, .settings-service) {
 
   .settings-dialog__nav {
     gap: 1rem;
-    padding: 0.75rem 1rem calc(1.5rem + var(--safe-bottom));
+    padding: 0.375rem 1rem calc(1.5rem + var(--safe-bottom));
     border-right: 0;
     background: var(--aurral-surface);
   }
@@ -652,31 +656,109 @@ button:is(.settings-dialog__link, .settings-service) {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    margin-inline-end: -0.25rem;
   }
 
   .settings-dialog__phone-title {
-    font-size: var(--aurral-font-xl);
-    font-weight: 700;
-    letter-spacing: var(--aurral-tracking-title);
+    font-family: var(--font-display);
+    font-size: var(--aurral-font-3xl);
+    font-weight: var(--aurral-weight-title);
+    letter-spacing: var(--aurral-tracking-display);
+  }
+
+  .settings-dialog :is(.settings-dialog__phone-head, .settings-bar) > .btn-icon {
+    width: 2.75rem;
+    height: 2.75rem;
+    flex: none;
+    border-radius: var(--aurral-radius-round);
+    background: var(--aurral-surface-hover);
+    color: var(--aurral-text);
   }
 
   .settings-dialog__search {
-    height: 2.25rem;
+    height: 2.75rem;
+    padding-inline: 0.875rem;
+    border-radius: var(--aurral-radius-round);
+    background: var(--aurral-surface-raised);
+  }
+
+  .settings-dialog__search input {
+    font-size: var(--aurral-font-md);
   }
 
   .settings-dialog__search kbd {
     display: none;
   }
 
+  .settings-dialog__group,
+  .settings-dialog__results {
+    gap: 0;
+  }
+
+  .settings-dialog__group-label {
+    padding: 0 1rem 0.5rem;
+  }
+
   .settings-dialog__link,
   .settings-dialog__result {
-    min-height: 2.75rem;
+    position: relative;
+    min-height: 3.125rem;
+    gap: 0.875rem;
+    padding-inline: 1rem;
+    border-radius: 0;
+    background: var(--aurral-surface-raised);
+    color: var(--aurral-text);
     font-size: var(--aurral-font-md);
   }
 
   .settings-dialog[data-view="nav"] .settings-dialog__link.is-active {
-    background: none;
-    color: var(--aurral-text-muted);
+    background: var(--aurral-surface-raised);
+    color: var(--aurral-text);
+  }
+
+  .settings-dialog__link svg {
+    width: var(--aurral-icon);
+    height: var(--aurral-icon);
+  }
+
+  .settings-dialog__link-label {
+    flex: 1;
+  }
+
+  .settings-dialog__link .settings-dialog__link-chevron {
+    display: block;
+    width: var(--aurral-icon-sm);
+    height: var(--aurral-icon-sm);
+    color: var(--aurral-text-subtle);
+  }
+
+  :is(.settings-dialog__link + .settings-dialog__link, li + li > .settings-dialog__result)::before {
+    position: absolute;
+    inset: 0 0 auto 3.125rem;
+    height: 1px;
+    background: var(--aurral-border);
+    content: "";
+  }
+
+  li + li > .settings-dialog__result::before {
+    left: 1rem;
+  }
+
+  .settings-dialog__link:first-of-type,
+  li:first-child > .settings-dialog__result {
+    border-start-start-radius: var(--aurral-radius-lg);
+    border-start-end-radius: var(--aurral-radius-lg);
+  }
+
+  .settings-dialog__link:last-of-type,
+  li:last-child > .settings-dialog__result {
+    border-end-start-radius: var(--aurral-radius-lg);
+    border-end-end-radius: var(--aurral-radius-lg);
+  }
+
+  :is(.settings-dialog__link, .settings-dialog__result, button.settings-service):active,
+  a.settings-service:active {
+    background: var(--aurral-surface-hover);
   }
 
   .settings-dialog[data-view="nav"] .settings-dialog__pane {
@@ -687,13 +769,47 @@ button:is(.settings-dialog__link, .settings-service) {
     display: none;
   }
 
+  /* While a section is swiped away, the list shows beneath it. */
+  .settings-dialog:has(> [data-over-nav][data-swiping]) .settings-dialog__nav {
+    display: flex;
+  }
+
+  .settings-dialog:has(> [data-swiping]) > * {
+    grid-area: 1 / 1;
+  }
+
+  .settings-dialog__pane[data-swiping] {
+    background: var(--aurral-surface);
+    box-shadow: var(--aurral-shadow-popover);
+  }
+
+  .settings-dialog[data-view="pane"] .settings-dialog__pane {
+    animation: settings-push var(--aurral-duration-slower) var(--aurral-ease-emphasized);
+  }
+
   .settings-bar {
+    position: relative;
+    height: 3.5rem;
     gap: 0.5rem;
-    padding: 0 0.5rem;
+    padding: 0 0.75rem;
+    border-bottom: 0;
   }
 
   .settings-bar__back {
     display: inline-flex;
+    margin-inline-end: auto;
+  }
+
+  .settings-bar__crumbs {
+    position: absolute;
+    inset-inline: 4rem;
+    justify-content: center;
+    pointer-events: none;
+  }
+
+  .settings-bar:has(.btn:not(.btn-icon)) .settings-bar__crumbs {
+    inset-inline-end: 10rem;
+    justify-content: flex-start;
   }
 
   .settings-bar__crumbs > * + *::before {
@@ -705,12 +821,34 @@ button:is(.settings-dialog__link, .settings-service) {
   }
 
   .settings-bar__title {
+    color: var(--aurral-text);
     font-size: var(--aurral-font-md);
+    font-weight: 700;
   }
 
   .settings-page__content {
     gap: 1.5rem;
-    padding: 1rem 1rem calc(2rem + var(--safe-bottom));
+    padding: 0.5rem 1rem calc(2rem + var(--safe-bottom));
+  }
+
+  .settings-group__head {
+    padding-inline: 1rem;
+    white-space: nowrap;
+  }
+
+  .settings-group__title {
+    font-size: var(--aurral-font-md);
+  }
+
+  .settings-card,
+  .settings-dialog .plugin-tile {
+    border: 0;
+    border-radius: var(--aurral-radius-lg);
+  }
+
+  .settings-row__label,
+  .settings-service__name {
+    font-size: var(--aurral-font-md);
   }
 
   .settings-row {
@@ -1043,5 +1181,18 @@ a.blocklist__name:focus-visible {
 
   .plugins-bar-actions__community {
     display: none;
+  }
+}
+
+@keyframes settings-push {
+  from {
+    opacity: 0;
+    translate: 30% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-dialog .settings-dialog__pane {
+    animation: none !important;
   }
 }
