@@ -161,6 +161,13 @@ function pendingDownload(id: string) {
   return { client: getUsenetClient(key), nzbId };
 }
 
+async function queueState({ client, nzbId }: ReturnType<typeof pendingDownload>) {
+  if (client.key === "nzbget") return (await client.getQueueItem(nzbId)) ? "waiting" : null;
+  const slot = await client.getQueueItem(nzbId);
+  if (!slot) return null;
+  return (await client.needsPassword(slot)) ? "locked" : "waiting";
+}
+
 const cleanupFingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export async function retrySabnzbdCleanup(nzbId: string, server: string, storage: string) {
@@ -347,13 +354,17 @@ function nzbSource(id: NzbSourceId) {
       },
     },
     // A queued, paused, slow, or post-processing download keeps waiting like
-    // it would in Lidarr. One that left both the queue and the history is
-    // gone, read twice because a download moves from one to the other.
+    // it would in Lidarr, unless SABnzbd paused it for a password. One that
+    // left both the queue and the history is gone, read twice because a
+    // download moves from one to the other.
     async status({ id: pendingId, directory }) {
       const { client, nzbId } = pendingDownload(pendingId);
       let item: HistoryItem | null = await client.getHistoryItem(nzbId);
       if (!item) {
-        if (await client.getQueueItem(nzbId)) return { done: false };
+        const queued = await queueState({ client, nzbId });
+        if (queued === "locked")
+          throw new Failed(`${label} download failed: the release needs a password`);
+        if (queued) return { done: false };
         item = await client.getHistoryItem(nzbId);
         if (!item)
           throw new DownloadUnlistedError(`The ${label} download left the download client`);
