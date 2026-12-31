@@ -274,7 +274,10 @@ test("seven daily and four weekly copies are kept", async () => {
   const ages = results.map((row) => Math.round((Date.now() - row.created_at) / DAY));
   assert.deepEqual(ages.slice(0, 7), [0, 1, 2, 3, 4, 5, 6]);
   assert.equal(ages.length, 11);
-  assert.ok((ages.at(-1) ?? 0) >= 27 && (ages.at(-1) ?? 0) <= 35, `oldest is ${ages.at(-1)} days`);
+  // Each week keeps its last copy, so how old they are depends on the weekday.
+  const oldest = ages.at(-1) ?? 0;
+  assert.ok(oldest >= 22 && oldest <= 28, `oldest is ${oldest} days`);
+  assert.deepEqual(ages.slice(7), [7, oldest - 14, oldest - 7, oldest]);
 });
 
 test("uploads in progress on other servers count toward the account's storage", async () => {
