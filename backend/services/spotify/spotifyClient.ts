@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as v from "valibot";
 import { asAppError } from "../../../lib/errors.ts";
 import { lenient, lenientText } from "../integrationData.ts";
@@ -42,6 +43,7 @@ const spotifyPlaylistSummarySchema = v.fallback(
     ),
     id: lenientText,
     name: lenientText,
+    snapshot_id: lenientText,
     items: spotifyTotalSchema,
     tracks: spotifyTotalSchema,
   }),
@@ -467,6 +469,30 @@ export const spotifyClient = {
           .sort((a, b) => a.name.localeCompare(b.name)),
       ],
     };
+  },
+
+  // Changes whenever the playlist's songs do, so a sync can skip reading an unchanged one.
+  async getPlaylistVersion(userId: number | undefined, playlistId: string) {
+    if (playlistId !== SPOTIFY_LIKED_SONGS_ID) {
+      const playlist = v.parse(
+        spotifyPlaylistSummarySchema,
+        await spotifyRequest(userId, `/playlists/${encodeURIComponent(playlistId)}`, {
+          searchParams: { fields: "snapshot_id" },
+        }),
+      );
+      return playlist.snapshot_id || null;
+    }
+    if (!canReadLikedSongs(userId)) return null;
+    // Liked Songs has no snapshot. New songs go first, so any change moves the total or this page.
+    const page = v.parse(
+      spotifyPageSchema(spotifyPlaylistItemSchema),
+      await spotifyRequest(userId, "/me/tracks", { searchParams: { limit: 50 } }),
+    );
+    if (page?.total == null || !page.items) return null;
+    const newest = page.items.map((item) => [item?.added_at, item?.track?.name]);
+    return createHash("sha256")
+      .update(JSON.stringify([page.total, newest]))
+      .digest("base64url");
   },
 
   async getPlaylistArtworkUrl(userId: number | undefined, playlistId: string) {

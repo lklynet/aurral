@@ -14,6 +14,8 @@ import {
   buildImportTrackIdentity,
   buildPlaylistTrackIdentity,
 } from "../playlists/playlistTracks.ts";
+import { filterBlockedArtistsForUser } from "../discovery/feedback.ts";
+import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
 import { SPOTIFY_RENEW_TIMEOUT_CODE } from "../spotify/spotifyClient.ts";
@@ -253,11 +255,40 @@ async function fetchImportSourceForSync(
     });
 }
 
+// A sync also restores songs that were unblocked or lost their download, so those still need a full read.
+function isUnchanged(
+  playlist: StaticPlaylist,
+  importSource: ImportSource,
+  version: string | null | undefined,
+) {
+  if (!version || version !== importSource.sourceVersion) return false;
+  const tracks =
+    playlist.ownerUserId == null
+      ? playlist.tracks
+      : filterBlockedArtistsForUser(String(playlist.ownerUserId), playlist.tracks);
+  return (
+    tracks.length === playlist.tracks.length &&
+    tracks.length === importSource.lastSyncTrackCount &&
+    tracks.every((track) => downloadTracker.getJob(track.canonicalJobId))
+  );
+}
+
+async function recordUnchangedImportSource(playlist: StaticPlaylist) {
+  const updated = await updateSyncedImportSource(playlist.id, (current) => ({
+    ...current,
+    lastSyncAt: Date.now(),
+    lastSyncFailedAt: null,
+    lastSyncError: null,
+  }));
+  return updated ? "unchanged" : "detached";
+}
+
 async function applyFetchedImportSource(
   playlist: StaticPlaylist,
   importSource: ImportSource,
   externalPlaylistId: string,
   fetched: FetchedImportSource,
+  sourceVersion: string | null | undefined,
 ) {
   const source = {
     ...fetched,
@@ -275,6 +306,7 @@ async function applyFetchedImportSource(
       lastSyncFailedAt: null,
       lastSyncError: null,
       lastSyncTrackCount: source.tracks.length,
+      sourceVersion,
     },
     mergeImportSource: true,
   });
@@ -300,6 +332,7 @@ async function applyOrSkipFetchedImportSource(
   importSource: ImportSource,
   externalPlaylistId: string,
   source: FetchedImportSource | null,
+  sourceVersion: string | null | undefined,
 ) {
   if (!source) {
     const updated = await recordEmptyImportSource(playlist, importSource, externalPlaylistId);
@@ -310,6 +343,7 @@ async function applyOrSkipFetchedImportSource(
     importSource,
     externalPlaylistId,
     source,
+    sourceVersion,
   );
   if (!applied) return { skipped: true, reason: "detached" };
   return {
@@ -336,6 +370,30 @@ async function syncSmart(playlist: StaticPlaylist) {
     : { skipped: true, reason: "detached" };
 }
 
+async function syncFromSource(
+  playlist: StaticPlaylist,
+  importSource: ImportSource,
+  ownerUserId: number | undefined,
+  force: boolean,
+) {
+  const externalPlaylistId = String(importSource.externalId || "").trim();
+  const version = await requireImportList(importSource.provider).version?.(
+    ownerUserId,
+    externalPlaylistId,
+  );
+  if (!force && isUnchanged(playlist, importSource, version)) {
+    return { skipped: true, reason: await recordUnchangedImportSource(playlist) };
+  }
+  const source = await fetchImportSourceForSync(importSource, ownerUserId, externalPlaylistId);
+  return applyOrSkipFetchedImportSource(
+    playlist,
+    importSource,
+    externalPlaylistId,
+    source,
+    version,
+  );
+}
+
 export async function syncStaticPlaylistImportHere({
   playlistId,
   user,
@@ -349,9 +407,7 @@ export async function syncStaticPlaylistImportHere({
   const ownerUserId = playlist.ownerUserId ?? user?.id;
   try {
     if (importSource.recipe) return await syncSmart(playlist);
-    const externalPlaylistId = String(importSource.externalId || "").trim();
-    const source = await fetchImportSourceForSync(importSource, ownerUserId, externalPlaylistId);
-    return await applyOrSkipFetchedImportSource(playlist, importSource, externalPlaylistId, source);
+    return await syncFromSource(playlist, importSource, ownerUserId, force);
   } catch (error) {
     return { skipped: true, reason: await handleImportSyncError(playlist, importSource, error) };
   }
