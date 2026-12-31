@@ -188,11 +188,17 @@ test("iPhones and Safari get a song they can start before it has all arrived", a
   assert.equal(original.length, song.length);
   assert.ok(original.includes("moof"));
 
-  clearPreviews();
-  song = song.subarray(0, song.length - 10);
-  const { bytes: unusual } = await play(iPhone);
-  assert.equal(unusual.length, song.length);
-  assert.ok(unusual.includes("moof"));
+  const endless = Buffer.from(song);
+  const list = endless.indexOf("trun") + 4;
+  endless.writeUInt32BE(0x1, list);
+  endless.writeUInt32BE(0xffffffff, list + 4);
+  for (const unusual of [song.subarray(0, song.length - 10), endless]) {
+    clearPreviews();
+    song = unusual;
+    const { bytes } = await play(iPhone);
+    assert.equal(bytes.length, song.length);
+    assert.ok(bytes.includes("moof"));
+  }
 });
 
 test("a song starts from whichever of YouTube's two servers answers first", async () => {

@@ -41,7 +41,6 @@ function runs(values: number[]) {
   return found;
 }
 
-type Defaults = { duration: number; size: number };
 type Fragment = { sizes: number[]; durations: number[]; audio: Buffer };
 
 function only(data: Buffer, parent: Range, type: string) {
@@ -52,30 +51,32 @@ function only(data: Buffer, parent: Range, type: string) {
 
 const numbersFrom = (data: Buffer, at: number) => () => data.readUInt32BE((at += 4) - 4);
 
-function fragmentDefaults(data: Buffer, tfhd: Box, track: Defaults): Defaults {
+function defaultDuration(data: Buffer, tfhd: Box, fallback: number) {
   const next = numbersFrom(data, tfhd.start);
   const has = next();
   next();
   if (has & 0x1) throw new Error("Unsupported offsets");
   if (has & 0x2) next();
-  return { duration: has & 0x8 ? next() : track.duration, size: has & 0x10 ? next() : track.size };
+  return has & 0x8 ? next() : fallback;
 }
 
 /** Reads one `moof`, whose `trun` lists each sample's size and length. */
-function readFragment(data: Buffer, moof: Box, track: Defaults): Fragment {
+function readFragment(data: Buffer, moof: Box, usualDuration: number): Fragment {
   const traf = only(data, moof, "traf");
-  const { duration, size } = fragmentDefaults(data, only(data, traf, "tfhd"), track);
-  const next = numbersFrom(data, only(data, traf, "trun").start);
+  const duration = defaultDuration(data, only(data, traf, "tfhd"), usualDuration);
+  const trun = only(data, traf, "trun");
+  const next = numbersFrom(data, trun.start);
   const has = next();
   const count = next();
-  if (!(has & 0x1)) throw new Error("Unsupported offsets");
+  if (!(has & 0x1) || !(has & 0x200)) throw new Error("Unsupported samples");
+  if (count * 4 > trun.end - trun.start) throw new Error("Incomplete samples");
   const start = moof.at + next();
   if (has & 0x4) next();
   const sizes: number[] = [];
   const durations: number[] = [];
   for (let sample = 0; sample < count; sample++) {
     durations.push(has & 0x100 ? next() : duration);
-    sizes.push(has & 0x200 ? next() : size);
+    sizes.push(next());
     if (has & 0x400) next();
     if (has & 0x800) next();
   }
@@ -131,13 +132,12 @@ export function toPlainMp4(data: Buffer) {
   const stsd = findBox(data, trak, "mdia", "minf", "stbl", "stsd");
   if (!trex || !mdhd || !stsd || data[mdhd.start] !== 0) throw new Error("Unsupported audio");
 
-  const readDefault = numbersFrom(data, trex.start + 12);
-  const defaults = { duration: readDefault(), size: readDefault() };
+  const usualDuration = data.readUInt32BE(trex.start + 12);
   const parts = [...boxesIn(data, file)];
   if (parts.at(-1)?.end !== data.length) throw new Error("Unsupported audio");
   const fragments = parts
     .filter(({ type }) => type === "moof")
-    .map((moof) => readFragment(data, moof, defaults));
+    .map((moof) => readFragment(data, moof, usualDuration));
   if (!fragments.length) throw new Error("Unsupported audio");
 
   const length = Buffer.from(data.subarray(mdhd.start, mdhd.end));
