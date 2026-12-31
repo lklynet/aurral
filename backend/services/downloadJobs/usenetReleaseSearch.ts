@@ -473,6 +473,9 @@ function creditedArtists(context: UsenetSearchContext) {
 
 type UsenetQueryOptions = { musicSearch?: boolean; albumGrab?: boolean };
 
+const NUMBERED_VOLUME =
+  /\bvolume(?= (?:\d|[ivx]+\b|(?:one|two|three|four|five|six|seven|eight|nine|ten)\b))/giu;
+
 export function buildUsenetSearchQueries(
   context: UsenetSearchContext,
   options: UsenetQueryOptions = {},
@@ -486,7 +489,7 @@ export function buildUsenetSearchQueries(
   };
   const queries = [...searchQueries(context, options), ...searchQueries(spelledOut, options)];
   // Tidal's search finds nothing for "Volume 2" when an album is listed as "Vol. 2".
-  return [...new Set(queries.flatMap((query) => [query, query.replace(/\bvolume\b/giu, "Vol")]))];
+  return [...new Set(queries.flatMap((query) => [query, query.replace(NUMBERED_VOLUME, "Vol")]))];
 }
 
 function resolveUsenetQueryTerms(context: UsenetSearchContext, albumGrab: boolean) {
