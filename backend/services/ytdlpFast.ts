@@ -145,6 +145,45 @@ function buildRangeSignal(timeoutMs: number, signal?: AbortSignal) {
   return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 }
 
+// Every link names a second server that has the same audio.
+function audioServers(link: string) {
+  const url = new URL(link);
+  const second = url.searchParams.get("mn")?.split(",")[1];
+  if (!second || !/^rr\d+---.+\.googlevideo\.com$/u.test(url.hostname)) return [link];
+  url.hostname = `rr${url.searchParams.get("fvip") || 1}---${second}.googlevideo.com`;
+  return [link, url.href];
+}
+
+// YouTube often picks a busy server that takes seconds to answer while the other is quick, so
+// this asks both and drops the slower one.
+async function fetchFromFastest(
+  link: string,
+  isUsable: (response: Response) => boolean,
+  signal: AbortSignal,
+  fetchRange: (url: string, signal: AbortSignal) => Promise<Response>,
+) {
+  const attempts = audioServers(link).map((url) => {
+    const stop = new AbortController();
+    const ask = async () => {
+      const response = await fetchRange(url, AbortSignal.any([signal, stop.signal]));
+      if (isUsable(response) && response.body) return { body: response.body, stop };
+      await response.body?.cancel();
+      throw new Error(`HTTP Error ${response.status}: unexpected audio range response`);
+    };
+    return { stop, answer: ask() };
+  });
+  try {
+    const fastest = await Promise.any(attempts.map(({ answer }) => answer));
+    for (const { stop } of attempts) if (stop !== fastest.stop) stop.abort();
+    return fastest.body;
+  } catch (error) {
+    const errors: unknown[] = error instanceof AggregateError ? error.errors : [error];
+    const saying = (text: string) =>
+      errors.find((reason) => asAppError(reason)?.message.includes(text));
+    throw saying("HTTP Error 429") ?? saying("HTTP Error") ?? errors[0];
+  }
+}
+
 export async function fetchAudioRange(
   direct: DirectAudio,
   start: number,
@@ -153,20 +192,21 @@ export async function fetchAudioRange(
   fetchRange: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ) {
   const end = start + chunk.length - 1;
-  const response = await fetchRange(direct.url, {
-    headers: { ...direct.httpHeaders, Range: `bytes=${start}-${end}` },
+  const body = await fetchFromFastest(
+    direct.url,
+    (response) =>
+      response.status === 206
+        ? response.headers.get("content-range") === `bytes ${start}-${end}/${direct.filesize}`
+        : response.status === 200 && chunk.length === direct.filesize,
     signal,
-  });
-  const matches =
-    response.status === 206
-      ? response.headers.get("content-range") === `bytes ${start}-${end}/${direct.filesize}`
-      : response.status === 200 && chunk.length === direct.filesize;
-  if (!matches || !response.body) {
-    await response.body?.cancel();
-    throw new Error(`HTTP Error ${response.status}: unexpected audio range response`);
-  }
+    (url, either) =>
+      fetchRange(url, {
+        headers: { ...direct.httpHeaders, Range: `bytes=${start}-${end}` },
+        signal: either,
+      }),
+  );
   let offset = 0;
-  for await (const bytes of response.body) {
+  for await (const bytes of body) {
     if (offset + bytes.length > chunk.length) throw new Error("Oversized audio range response");
     chunk.set(bytes, offset);
     offset += bytes.length;

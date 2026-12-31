@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test, vi, afterAll } from "vite-plus/test";
 import { setupIsolatedBackend, cleanupIsolatedState } from "../helpers/backendTestHarness.ts";
 
-const [state, { previewStream }, { getDownloadClient }, { youtubeLimited }] =
+const [state, { clearPreviews, previewStream }, { getDownloadClient }, { youtubeLimited }] =
   await setupIsolatedBackend(
     "preview-stream",
     () => import("../../backend/services/previewStream.ts"),
@@ -73,6 +73,65 @@ test("fragmented audio states its length only in its fragments, so Safari doesn'
 
   const whole = Buffer.concat([movie(header(0, 23)), filled(3)]);
   assert.deepEqual(await play(whole, "Whole"), whole);
+});
+
+test("a song starts from whichever of YouTube's two servers answers first", async () => {
+  const page: unknown = JSON.parse(
+    await readFile(new URL("./youtube-music-search.fixtures.json", import.meta.url), "utf8"),
+  );
+  const client = getDownloadClient("ytdlp");
+  vi.spyOn(client, "isConfigured").mockReturnValue(true);
+  vi.spyOn(client, "isEnabled").mockReturnValue(true);
+  vi.spyOn(client, "keepRunning").mockImplementation(() => {});
+  const size = 3 * 1024 * 1024;
+  const lookups = vi.spyOn(client, "previewAudio").mockImplementation(async () => ({
+    info: { id: "FfaeB0jZAso", ext: "m4a" },
+    filesize: size,
+    httpHeaders: {},
+    url: "https://rr4---sn-near.googlevideo.com/audio?mn=sn-near%2Csn-far&fvip=2",
+  }));
+  let near: (signal: AbortSignal) => Promise<Response>;
+  let asked: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = new URL(String(input));
+    if (!url.hostname.endsWith(".googlevideo.com")) return Response.json(page);
+    const range = new Headers(init?.headers).get("range") || "";
+    const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(range) ?? [];
+    asked.push(`${url.hostname.split(".")[0]} ${start}`);
+    assert.ok(init?.signal);
+    if (url.hostname.startsWith("rr4---sn-near")) return near(init.signal);
+    if (url.hostname.startsWith("rr2---sn-far"))
+      return Response.redirect("https://moved.googlevideo.com/audio", 302);
+    return new Response(new Uint8Array(Number(end) - Number(start) + 1), {
+      status: 206,
+      headers: { "Content-Range": `bytes ${start}-${end}/${size}` },
+    });
+  });
+  const play = async (albumName: string) => {
+    clearPreviews();
+    asked = [];
+    const response = await previewStream({ ...track, albumName }, request("bytes=0-99999"));
+    assert.equal((await response?.bytes())?.length, 100_000);
+    return asked;
+  };
+  const expected = [0, 65536].flatMap((start) =>
+    ["rr4---sn-near", "rr2---sn-far", "moved"].map((server) => `${server} ${start}`),
+  );
+
+  let slow: AbortSignal | undefined;
+  near = (signal) => {
+    slow = signal;
+    return new Promise((_, reject) =>
+      signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true }),
+    );
+  };
+  assert.deepEqual(await play("Slow"), expected);
+  assert.ok(slow?.aborted);
+
+  lookups.mockClear();
+  near = async () => new Response(null, { status: 403 });
+  assert.deepEqual(await play("Refused"), expected);
+  assert.equal(lookups.mock.calls.length, 1);
 });
 
 test("concurrent listeners reuse the prepared URL and audio, refresh a stale URL and back off on rate limits", async () => {
