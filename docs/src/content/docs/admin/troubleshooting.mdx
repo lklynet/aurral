@@ -193,12 +193,12 @@ If 3.5 can't open the database either, start `ghcr.io/lklynet/aurral:2` for a fe
 
 ## Go back to an older version
 
-The older image may still open your current data, so try that first. If it doesn't work, use the copy Aurral saved before the upgrade. You lose changes made since then, but not your music files.
+The older version may still open your current data, so try that first. If it doesn't work, use the copy Aurral saved before the upgrade. You lose changes made since then, but not your music files.
 
 1. Stop Aurral.
 2. Move `aurral.db`, `aurral.db-wal`, and `aurral.db-shm` out of your config folder and keep them somewhere safe. If you set `AURRAL_DB_PATH`, they are in that folder instead.
 3. Copy the newest `backups/before-upgrade-<number>.db` to where `aurral.db` was, and name it `aurral.db`.
-4. Start the older image.
+4. Start the older image. On a [Linux server without Docker](/getting-started/linux/#update), run `aurral update` with the older version number, then `aurral up`.
 
 ## Roll back to Aurral 2
 

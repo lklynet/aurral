@@ -1,17 +1,30 @@
 #!/usr/bin/env bash
 # Installs the packed Linux server with web/install.sh and starts it on a machine that has nothing
-# but curl. Build runners have libraries and fonts that people's servers don't.
+# but curl. Build runners have libraries and fonts that people's servers don't. Then runs it in the
+# background on a machine with systemd, through a reboot.
 set -euo pipefail
 
 releases=$(mktemp -d)
-trap 'rm -rf "$releases"' EXIT
+trap 'docker rm --force aurral-smoke >/dev/null 2>&1 || true; rm -rf "$releases"' EXIT
 mkdir -p "$releases/download/v$AURRAL_VERSION"
 cp desktop/release/aurral-server-linux-*.tar.gz{,.sha256} "$releases/download/v$AURRAL_VERSION/"
 chmod -R a+rX "$releases"
 
+image=mirror.gcr.io/library/buildpack-deps:stable-curl
+# Starts first, because it takes a while to install systemd.
+docker run --detach --name aurral-smoke --privileged --cgroupns=private --tmpfs /run \
+  --volume "$releases:/releases:ro" --volume "$PWD/web/install.sh:/install.sh:ro" "$image" \
+  bash -euc '
+    if [ ! -d /home/lee ]; then
+      apt-get update -qq
+      apt-get install -qq --no-install-recommends systemd libpam-systemd dbus-user-session polkitd
+      useradd --create-home lee
+    fi
+    exec /lib/systemd/systemd' >/dev/null
+
 docker run --rm --interactive --env AURRAL_VERSION --env AURRAL_RELEASES_URL=file:///releases \
   --volume "$releases:/releases:ro" --volume "$PWD/web/install.sh:/install.sh:ro" \
-  --user 1000:1000 --env HOME=/tmp/home mirror.gcr.io/library/buildpack-deps:stable-curl \
+  --user 1000:1000 --env HOME=/tmp/home "$image" \
   bash -euo pipefail <<'CHECKS'
 sh /install.sh
 aurral=~/.local/bin/aurral
@@ -39,4 +52,28 @@ LD_LIBRARY_PATH="$app/lib" FONTCONFIG_FILE="$app/fonts/fonts.conf" "$app/bin/nod
 
 kill -TERM "$server"
 wait "$server"
+CHECKS
+
+as_lee() {
+  docker exec --interactive --user lee --env HOME=/home/lee --env AURRAL_VERSION \
+    --env AURRAL_RELEASES_URL=file:///releases aurral-smoke bash -euo pipefail
+}
+booted() { docker exec aurral-smoke systemctl is-active --quiet multi-user.target >/dev/null 2>&1; }
+wait_for() { for _ in {1..90}; do "$@" && return; sleep 1; done; echo "Gave up on: $*" >&2; return 1; }
+
+wait_for booted
+as_lee <<'CHECKS'
+sh /install.sh
+~/.local/bin/aurral up --port 4000 | tee /tmp/up
+grep -q 'starts at boot' /tmp/up
+CHECKS
+docker restart aurral-smoke >/dev/null
+alive() { docker exec aurral-smoke curl -fsS http://127.0.0.1:4000/api/health/live >/dev/null 2>&1; }
+wait_for alive
+as_lee <<'CHECKS'
+password=$(~/.local/bin/aurral reset-password | sed -n 's/^Password: //p')
+curl -fsS -H 'content-type: application/json' -d "{\"username\":\"admin\",\"password\":\"$password\"}" \
+  http://127.0.0.1:4000/api/auth/login >/dev/null
+~/.local/bin/aurral down
+if curl -fsS http://127.0.0.1:4000/api/health/live 2>/dev/null; then exit 1; fi
 CHECKS
