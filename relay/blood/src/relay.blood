@@ -1,0 +1,319 @@
+/// The relay itself: one thread that moves bytes between browsers and tunnels. Speed limits,
+/// pausing and limits match `relay/src/relay.ts`.
+namespace relay
+
+const LISTENER: u64 = std.u64.MAX - 1
+const SIGNALS: u64 = std.u64.MAX - 2
+const HUB: u64 = std.u64.MAX - 3
+
+const SWEEP_TIMER: u64 = 0
+const SECOND_NS: u64 = 1_000_000_000
+const READ_BYTES: u64 = 256 * 1024
+/// A browser this far behind counts as slow.
+const HIGH_WATER: u64 = 64 * 1024
+const MAX_HEAD: u64 = 16 * 1024
+const MAX_TUNNEL_MESSAGE: u64 = 16 * 1024 * 1024
+const MAX_CLIENT_MESSAGE: u64 = 1024 * 1024
+const MAX_QUEUED_FRAMES: u64 = 64
+const MAX_QUEUED_BYTES: u64 = 256 * 1024
+const MAX_STREAMS: u64 = 200
+const KEYS_TTL_MS: i64 = 3_600_000
+const KEYS_RETRY_MS: i64 = 30_000
+
+const DESKTOP_ORIGIN: str = "aurral://app"
+const EXPOSED: str = "Content-Range, Content-Disposition, X-Aurral-Loudness"
+
+struct Config {
+    domain: str,
+    app_origin: str,
+    hub_origin: str,
+    trusted: Vec<str>,
+    max_buffered: u64,
+    /// Bytes per second for one tunnel, or 0 for no limit.
+    rate: f64,
+    burst: f64,
+}
+
+fn Config.max_response(c: Config) -> u64 { c.max_buffered * 4 }
+fn Config.max_queue(c: Config) -> u64 { std.num.max(c.max_response(), 16 * 1024 * 1024) }
+fn Config.max_tunnel_queue(c: Config) -> u64 { std.num.max(c.max_queue(), 32 * 1024 * 1024) }
+/// What the speed limit saves up before it sends again, about 50 ms worth.
+fn Config.flush_target(c: Config) -> f64 { std.num.min(c.burst, std.num.max(1.0, (c.rate * 0.05).floor())) }
+
+/// A server that came online or went offline.
+struct Report { instance: str, online: bool }
+
+priv struct Asking { who: u64, ticket: str }
+
+linear struct Relay {
+    config: Config,
+    poller: std.sys.Poller,
+    fds: Vec<Option<std.os.Fd>>,
+    conns: Vec<Conn>,
+    /// Indexed by slot like `conns`, and only used while that slot holds a tunnel.
+    tunnels: Vec<Tunnel>,
+    free: Vec<u64>,
+    by_slug: Map<str, u64>,
+    by_instance: Map<str, u64>,
+    timers: std.sys.TimerHeap,
+    dirty: Vec<u64>,
+    drained: Vec<u64>,
+    again: Vec<u64>,
+    keys: Vec<HubKey>,
+    keys_at: i64,
+    asking: Vec<Asking>,
+    /// Work for the hub's own thread.
+    want_keys: bool,
+    reports: Vec<Report>,
+}
+
+priv fn wall_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+fn Relay.new(move config: Config, move poller: std.sys.Poller) -> Relay {
+    Relay {
+        config, poller,
+        fds: Vec.new_linear<Option<std.os.Fd>>(),
+        conns: [], tunnels: [], free: [],
+        by_slug: Map.new(), by_instance: Map.new(),
+        timers: std.sys.TimerHeap.new(),
+        dirty: [], drained: [], again: [],
+        keys: [], keys_at: 0, asking: [], want_keys: false, reports: [],
+    }
+}
+
+fn Relay.close(move r: Relay) needs { std.sys.Net, std.sys.Poll } {
+    let Relay { fds, poller, .. } = move r
+    Vec.drain_with<Option<std.os.Fd>>(move fds) { move held => if move held is .Some(fd) { std.sys.Net.close_quiet(move fd) } }
+    let _ = try std.sys.Poll.close(mut poller)
+}
+
+// Sockets
+
+fn Relay.name(r: Relay, slot: u64) -> u64 { r.conns[slot].turn.to_u64() << 32 | slot }
+
+/// The slot `name` still stands for.
+fn Relay.find(r: Relay, name: u64) -> Option<u64> {
+    let slot = name & 0xffff_ffff
+    if slot < r.conns.len() && r.conns[slot].kind != .Free && r.conns[slot].turn.to_u64() == name >> 32 { .Some(slot) } else { .None }
+}
+
+fn Relay.accept(mut r: Relay, move fd: std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, Peer } {
+    let name: [u8; 64] = [0; 64]
+    let n = Peer.of(fd.borrow().raw_fd(), mut name, 64)
+    let slot = if r.free.is_empty() {
+        r.conns.push(Conn {})
+        r.tunnels.push(Tunnel {})
+        r.fds.push_linear(.None)
+        r.conns.len() - 1
+    } else {
+        r.free.pop() ?? 0
+    }
+    let turn = r.conns[slot].turn
+    r.conns[slot] = Conn { kind: .Http, turn, ip: std.text.from_utf8_lossy(name[0..n]), touched: std.sys.Clock.now() }
+    let token = std.sys.Token { raw: r.name(slot) }
+    let watched = try std.sys.Poll.register_fd(mut r.poller, fd.borrow(), token, std.sys.Interest.of(.Readable))
+    let old = std.mem.replace<Option<std.os.Fd>>(mut r.fds[slot], .Some(move fd))
+    if move old is .Some(stale) { std.sys.Net.close_quiet(move stale) }
+    if watched is .Err(_) { r.drop(slot) }
+}
+
+/// Closes the socket right away.
+fn Relay.drop(mut r: Relay, slot: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if r.conns[slot].kind == .Free { return }
+    r.forget(slot)
+    let turn = r.conns[slot].turn
+    r.conns[slot] = Conn { turn: if turn == std.u32.MAX { 0 } else { turn + 1 } }
+    let held = std.mem.replace<Option<std.os.Fd>>(mut r.fds[slot], .None)
+    if move held is .Some(fd) {
+        let _ = try std.sys.Poll.deregister_fd(mut r.poller, fd.borrow())
+        std.sys.Net.close_quiet(move fd)
+    }
+    r.free.push(slot)
+}
+
+/// Tells the other end of the stream that this socket is done with it.
+fn Relay.forget(mut r: Relay, slot: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let kind = r.conns[slot].kind
+    if kind == .Tunnel {
+        r.unregister(slot, true)
+        return
+    }
+    let t = r.conns[slot].tunnel
+    if t == NONE { return }
+    let id = r.conns[slot].stream
+    r.conns[slot].tunnel = NONE
+    let _ = r.tunnels[t].streams.remove(id)
+    if kind == .Client {
+        r.frame(t, WS_CLOSE, id, r.conns[slot].closed_with.json())
+    } else {
+        r.tunnels[t].pending -= r.conns[slot].waiting()
+        r.frame(t, STREAM_RST, id, [])
+    }
+}
+
+/// Marks `slot` as having something to send.
+fn Relay.touch(mut r: Relay, slot: u64) {
+    if r.conns[slot].dirty { return }
+    r.conns[slot].dirty = true
+    r.dirty.push(slot)
+}
+
+fn Relay.send_text(mut r: Relay, slot: u64, text: str) {
+    r.conns[slot].tx.push_str(text)
+    r.touch(slot)
+}
+
+/// Sends `text` and closes.
+fn Relay.send_last(mut r: Relay, slot: u64, text: str) needs { std.sys.Clock } {
+    r.conns[slot].touched = std.sys.Clock.now()
+    r.conns[slot].closing = true
+    r.send_text(slot, text)
+}
+
+/// Puts one frame on tunnel `t`, unless it is closing.
+fn Relay.frame(mut r: Relay, t: u64, kind: u8, stream: u32, payload: [u8]) {
+    if !r.conns[t].open { return }
+    push_frame(mut r.conns[t].tx, kind, stream, payload)
+    r.touch(t)
+}
+
+/// Sends what `slot` has queued, as far as the system takes it.
+fn Relay.flush(mut r: Relay, slot: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if r.conns[slot].kind == .Free { return }
+    let failed = false
+    if r.fds[slot] is .Some(fd) {
+        while r.conns[slot].sent < r.conns[slot].tx.len() {
+            match (try std.sys.Net.send_from(fd, r.conns[slot].tx, r.conns[slot].sent)) {
+                .Ok(n) => { r.conns[slot].sent += n },
+                .Err(e) => {
+                    failed = !(e.kind is std.sys.IoKind.WouldBlock) && !e.is_interrupted()
+                    break
+                },
+            }
+        }
+    }
+    if failed {
+        r.drop(slot)
+        return
+    }
+    r.settle(slot)
+}
+
+/// Tidies up after a send, and starts or stops waiting for room.
+fn Relay.settle(mut r: Relay, slot: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let left = r.conns[slot].unsent()
+    if left == 0 {
+        if r.conns[slot].tx.cap() > READ_BYTES { r.conns[slot].tx = std.bytes.Bytes.new() } else { r.conns[slot].tx.clear() }
+        r.conns[slot].sent = 0
+        if r.conns[slot].backpressured { r.drained.push(slot) }
+        if r.conns[slot].closing && !r.conns[slot].half {
+            r.conns[slot].half = true
+            r.conns[slot].reading = true
+            if r.fds[slot] is .Some(fd) { let _ = try std.sys.Net.shutdown_write(fd) }
+        }
+    } else if r.conns[slot].sent > left {
+        let sent = r.conns[slot].sent
+        r.conns[slot].tx.consume(sent)
+        r.conns[slot].sent = 0
+    }
+    if r.conns[slot].kind == .Tunnel && left <= r.config.max_buffered && !r.tunnels[slot].stalled.is_empty() {
+        for name in std.mem.take(mut r.tunnels[slot].stalled) {
+            if r.find(name) is .Some(s) {
+                r.conns[s].reading = true
+                r.watch(s)
+                r.again.push(s)
+            }
+        }
+    }
+    r.watch(slot)
+}
+
+/// Asks the system for the events this socket needs now.
+fn Relay.watch(mut r: Relay, slot: u64) needs { std.sys.Poll } {
+    let want = std.sys.Interest.empty()
+    if r.conns[slot].reading { want = want.with(.Readable) }
+    if r.conns[slot].unsent() > 0 { want = want.with(.Writable) }
+    if want == r.conns[slot].watching { return }
+    r.conns[slot].watching = want
+    let token = std.sys.Token { raw: r.name(slot) }
+    if r.fds[slot] is .Some(fd) { let _ = try std.sys.Poll.modify_fd(mut r.poller, fd.borrow(), token, want) }
+}
+
+fn Relay.event(mut r: Relay, e: std.sys.PollEvent) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let slot = r.find(e.token.raw) ?? return
+    if e.writable { r.flush(slot) }
+    if r.find(e.token.raw) is .None { return }
+    if !r.conns[slot].reading {
+        if e.error || e.hangup { r.drop(slot) }
+        return
+    }
+    if !(e.readable || e.error || e.hangup) { return }
+    let got: Option<u64> = .None
+    if r.fds[slot] is .Some(fd) {
+        match (try std.sys.Net.recv_upto(fd, mut r.conns[slot].rx, READ_BYTES)) {
+            .Ok(n) => got = .Some(n),
+            .Err(err) => if err.kind is std.sys.IoKind.WouldBlock || err.is_interrupted() { return },
+        }
+    }
+    if (got ?? 0) == 0 {
+        r.drop(slot)
+        return
+    }
+    r.conns[slot].touched = std.sys.Clock.now()
+    r.input(slot)
+}
+
+fn Relay.input(mut r: Relay, slot: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if r.conns[slot].closing {
+        r.conns[slot].rx.clear()
+        return
+    }
+    match r.conns[slot].kind {
+        .Http => r.http_input(slot),
+        .Tunnel | .Client => r.ws_input(slot),
+        .Visitor | .Free => {},
+    }
+}
+
+/// Does everything that is ready, then says how long to wait for more.
+fn Relay.turn(mut r: Relay) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    while r.timers.pop_due(now) is .Some(key) {
+        if key == SWEEP_TIMER { r.sweep(now) } else { r.flush_shaped(key - 1) }
+    }
+    while !(r.dirty.is_empty() && r.drained.is_empty() && r.again.is_empty()) {
+        for slot in std.mem.take(mut r.dirty) {
+            r.conns[slot].dirty = false
+            r.flush(slot)
+        }
+        for slot in std.mem.take(mut r.drained) { r.on_drain(slot) }
+        for slot in std.mem.take(mut r.again) { r.input(slot) }
+    }
+    let due = r.timers.next() ?? (now + SECOND_NS)
+    if due > now { due - now } else { 0 }
+}
+
+/// Closes what has waited too long.
+fn Relay.sweep(mut r: Relay, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let wall = wall_ms()
+    for slot in 0..r.conns.len() {
+        let c = r.conns[slot].kind
+        if c == .Free { continue }
+        let idle = (now - std.num.min(now, r.conns[slot].touched)) / SECOND_NS
+        let limit: u64 = if r.conns[slot].closing {
+            5
+        } else if c == .Http {
+            if r.conns[slot].busy || r.conns[slot].body != .None { std.u64.MAX } else { 130 }
+        } else if c == .Visitor || !r.conns[slot].open {
+            30
+        } else {
+            std.u64.MAX
+        }
+        if idle >= limit {
+            r.drop(slot)
+        } else if c == .Tunnel && r.conns[slot].open && r.tunnels[slot].expires_ms <= wall {
+            r.ws_close(slot, CLOSE_EXPIRED, "Ticket expired")
+        }
+    }
+    r.timers.set(SWEEP_TIMER, .Some(now + 5 * SECOND_NS))
+}

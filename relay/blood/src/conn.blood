@@ -1,0 +1,165 @@
+/// One socket's state. The same record serves a browser's requests, a browser's WebSocket and a
+/// server's tunnel, because a socket changes from the first to one of the others.
+namespace relay
+
+@derive(Copy, Eq)
+enum Kind {
+    Free,
+    Http,
+    /// Asked for a tunnel, and its ticket is being checked.
+    Visitor,
+    Tunnel,
+    /// A browser's WebSocket, carried over a tunnel.
+    Client,
+}
+
+/// What is left to read of a request's body.
+@derive(Copy, Eq)
+enum Body { None, Length(u64), Chunked }
+
+struct Conn {
+    kind: Kind = .Free,
+    /// Counts the sockets this slot has held, so an old event can't reach a new one.
+    turn: u32 = 0,
+    ip: str = "",
+    /// When something last happened here, for timeouts.
+    touched: u64 = 0,
+    rx: std.bytes.Bytes = std.bytes.Bytes.new(),
+    tx: std.bytes.Bytes = std.bytes.Bytes.new(),
+    sent: u64 = 0,
+    dirty: bool = false,
+    reading: bool = true,
+    watching: std.sys.Interest = std.sys.Interest.of(.Readable),
+    /// Closes once everything has been sent, and `half` when only the other side's end is missing.
+    closing: bool = false,
+    half: bool = false,
+
+    /// The slot of the tunnel this request or WebSocket goes through, and its number there.
+    tunnel: u64 = NONE,
+    stream: u32 = 0,
+
+    body: Body = .None,
+    decoder: http.ChunkedDecoder = http.ChunkedDecoder.new(),
+    /// Whether the current request still needs an answer.
+    busy: bool = false,
+    is_head: bool = false,
+    minor: u8 = 1,
+    keep_alive: bool = true,
+    head_sent: bool = false,
+    framing: Framing = .Empty,
+    /// Whether the browser is reading too slowly, and whether the tunnel is over its speed limit.
+    backpressured: bool = false,
+    shaped: bool = false,
+    ended: bool = false,
+    sent_bytes: u64 = 0,
+    unacked: u64 = 0,
+    pending: std.bytes.Bytes = std.bytes.Bytes.new(),
+    pending_at: u64 = 0,
+
+    /// Whether the WebSocket still takes messages.
+    open: bool = false,
+    message: std.bytes.Bytes = std.bytes.Bytes.new(),
+    opcode: u8 = 0,
+    closed_with: Closing = Closing {},
+    accepted: bool = false,
+    queued: std.bytes.Bytes = std.bytes.Bytes.new(),
+    queued_frames: u64 = 0,
+    handshake: Handshake = Handshake {},
+}
+
+const NONE: u64 = std.u64.MAX
+
+fn Conn.unsent(c: Conn) -> u64 { c.tx.len() - c.sent }
+fn Conn.waiting(c: Conn) -> u64 { c.pending.len() - c.pending_at }
+
+/// Adds body bytes in the framing the head promised.
+fn Conn.push_body(mut c: Conn, data: [u8]) {
+    match c.framing {
+        .Empty => {},
+        .Close => c.tx.push_bytes(data),
+        .Chunked => {
+            c.tx.push_hex(data.len, 1, .Lower)
+            c.tx.push_str("\r\n")
+            c.tx.push_bytes(data)
+            c.tx.push_str("\r\n")
+        },
+        .Length(left) => {
+            let n = std.num.min(left, data.len)
+            c.tx.push_bytes(data[0..n])
+            c.framing = .Length(left - n)
+            if n < data.len { c.keep_alive = false }
+        },
+    }
+}
+
+/// Finishes the answer and makes ready for the next request.
+fn Conn.finish(mut c: Conn) {
+    match c.framing {
+        .Chunked => c.tx.push_str("0\r\n\r\n"),
+        // The browser would take the next answer for the rest of this one.
+        .Length(left) => if left > 0 { c.keep_alive = false },
+        .Empty | .Close => {},
+    }
+    c.busy = false
+    c.head_sent = false
+    c.tunnel = NONE
+    c.shaped = false
+    c.ended = false
+    c.sent_bytes = 0
+    c.unacked = 0
+    c.pending = std.bytes.Bytes.new()
+    c.pending_at = 0
+    if !c.keep_alive { c.closing = true }
+}
+
+/// What a WebSocket request needs answered.
+struct Handshake { accept: str = "", protocol: str = "", v2: bool = false, refusal: u16 = 0 }
+
+fn Handshake.of(r: Request) -> Handshake {
+    let out = Handshake { v2: r.get(PROTOCOL_HEADER) == .Some("2") }
+    if r.method != "GET" { out.refusal = 405 }
+    else if (r.get("upgrade") ?? "").ascii_lower_str() != "websocket" { out.refusal = 400 }
+    else {
+        out.accept = http.websocket_accept_key(r.get("sec-websocket-key") ?? "")
+        let version = r.get("sec-websocket-version") ?? ""
+        if out.accept.is_empty() || (version != "13" && version != "8") { out.refusal = 400 }
+        out.protocol = (r.get("sec-websocket-protocol") ?? "").split(",")[0].trim()
+    }
+    out
+}
+
+fn Handshake.reply(h: Handshake, tunnel: bool) -> str {
+    let out = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${h.accept}\r\n"
+    if !h.protocol.is_empty() { out.push("Sec-WebSocket-Protocol: ${h.protocol}\r\n") }
+    if tunnel && h.v2 { out.push("$PROTOCOL_HEADER: 2\r\n") }
+    out.push("\r\n")
+    out
+}
+
+struct Tunnel {
+    slug: str = "",
+    instance: str = "",
+    v2: bool = false,
+    expires_ms: i64 = 0,
+    next_stream: u32 = 1,
+    /// The slot each stream's browser is on.
+    streams: Map<u32, u64> = Map.new(),
+    /// Bytes the tunnel may send right now, topped up as time passes.
+    tokens: f64 = 0.0,
+    tokens_at: i64 = 0,
+    pending: u64 = 0,
+    /// Browsers whose uploads wait for the tunnel to catch up.
+    stalled: Vec<u64> = [],
+}
+
+/// A free stream number, or `None` when the tunnel carries all it may.
+fn Tunnel.new_stream(mut t: Tunnel, slot: u64, max: u64) -> Option<u32> {
+    if t.streams.len() >= max { return .None }
+    loop {
+        let id = t.next_stream
+        t.next_stream = if id >= 0x7fff_ffff { 1 } else { id + 1 }
+        if t.streams.contains(id) { continue }
+        t.streams.insert(id, slot)
+        return .Some(id)
+    }
+}

@@ -70,7 +70,9 @@ jobs:
 
       - name: Build relay
         if: steps.diff.outputs.relay == 'true'
-        run: docker build -f relay/Dockerfile .
+        run: |
+          docker build -f relay/Dockerfile .
+          docker build -f relay/blood/Dockerfile .
 
   unit-tests:
     name: Unit tests (${{ matrix.shard }}/2)

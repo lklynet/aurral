@@ -1,0 +1,260 @@
+/// Requests from browsers and apps.
+namespace relay
+
+fn Relay.http_input(mut r: Relay, slot: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    while r.conns[slot].kind == .Http && !r.conns[slot].closing {
+        if r.conns[slot].body != .None {
+            if !r.eat_body(slot) { return }
+            continue
+        }
+        if r.conns[slot].busy {
+            // The rest belongs to the next request. Don't take in more than a little of it.
+            if r.conns[slot].rx.len() > READ_BYTES { r.conns[slot].reading = false }
+            r.watch(slot)
+            return
+        }
+        let rx = std.mem.replace(mut r.conns[slot].rx, std.bytes.Bytes.new())
+        while rx.len() >= 2 && rx.byte(0) == '\r' && rx.byte(1) == '\n' { rx.consume(2) }
+        let found = std.bytes.find(rx.view_of(), 0, rx.len(), b"\r\n\r\n")
+        if found == rx.len() && found <= MAX_HEAD {
+            r.conns[slot].rx = move rx
+            return
+        }
+        let end = std.num.min(found + 4, rx.len())
+        let head = http.parse_head(rx.view_of(), end, http.ConnLimits { max_head: MAX_HEAD, max_headers: 2000 }) catch {
+            http.Rejected { status, .. } => {
+                r.send_last(slot, "HTTP/1.1 $status ${http.reason(status)}\r\nConnection: close\r\n\r\n")
+                return
+            },
+        }
+        let request = Request.read(rx.view_of(), head)
+        rx.consume(end)
+        r.conns[slot].rx = move rx
+        if head.is_upgrade() { r.upgrade(slot, request) } else { r.request(slot, request, head) }
+    }
+}
+
+/// Passes on what has arrived of the request's body. `false` means more has to arrive first.
+fn Relay.eat_body(mut r: Relay, slot: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if r.conns[slot].rx.is_empty() || !r.conns[slot].reading { return false }
+    let rx = std.mem.replace(mut r.conns[slot].rx, std.bytes.Bytes.new())
+    let t = r.conns[slot].tunnel
+    let id = r.conns[slot].stream
+    let done = false
+    match r.conns[slot].body {
+        .Length(left) => {
+            let n = std.num.min(left, rx.len())
+            if t != NONE { r.body_frames(t, id, rx.view_of()[0..n]) }
+            rx.consume(n)
+            done = n == left
+            r.conns[slot].body = .Length(left - n)
+        },
+        .Chunked => {
+            let data = std.bytes.Bytes.new()
+            let used = r.conns[slot].decoder.feed_bounded(rx.view_of(), mut data, std.u64.MAX) catch {
+                _ => {
+                    r.forget(slot)
+                    r.send_last(slot, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+                    return false
+                },
+            }
+            if t != NONE { r.body_frames(t, id, data.view_of()) }
+            rx.consume(used)
+            done = r.conns[slot].decoder.is_done()
+        },
+        .None => {},
+    }
+    let more = !rx.is_empty()
+    r.conns[slot].rx = move rx
+    if done {
+        r.conns[slot].body = .None
+        if t != NONE { r.frame(t, REQ_END, id, []) }
+        return true
+    }
+    if t != NONE && r.conns[t].unsent() > r.config.max_buffered {
+        r.conns[slot].reading = false
+        r.tunnels[t].stalled.push(r.name(slot))
+        r.watch(slot)
+        return false
+    }
+    more
+}
+
+fn Relay.body_frames(mut r: Relay, t: u64, id: u32, data: [u8]) {
+    let at: u64 = 0
+    while at < data.len {
+        let end = std.num.min(at + HIGH_WATER, data.len)
+        r.frame(t, REQ_DATA, id, data[at..end])
+        at = end
+    }
+}
+
+fn Relay.request(mut r: Relay, slot: u64, request: Request, head: http.RequestHead) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let body: Body = if head.chunked { .Chunked } else if head.content_length > 0 { .Length(head.content_length) } else { .None }
+    r.conns[slot].body = body
+    r.conns[slot].decoder = http.ChunkedDecoder.new()
+    r.conns[slot].busy = true
+    r.conns[slot].is_head = head.method is .Head
+    r.conns[slot].minor = head.minor
+    r.conns[slot].keep_alive = head.keep_alive
+    if head.expect_continue && body != .None { r.send_text(slot, "HTTP/1.1 100 Continue\r\n\r\n") }
+
+    let read = head.method is .Get | .Head
+    let json = ("Content-Type", "application/json")
+    let fresh = ("Cache-Control", "no-store")
+    if request.target == "/_relay/health" && read {
+        r.reply(slot, 200, [json, fresh], "{\"ok\":true,\"tunnels\":${r.by_slug.len()}}")
+        return
+    }
+    let slug = request.slug(r.config.domain) ?? {
+        r.reply(slot, 404, [json], "{\"error\":\"not_found\"}")
+        return
+    }
+    let path = request.path()
+    if read && path == "/" && (request.get("accept") ?? "").ascii_lower_str().contains("text/html") {
+        r.reply(slot, 302, [("Location", "${r.config.app_origin}/#https://$slug.${r.config.domain}"), fresh], "")
+        return
+    }
+    let origin = request.get("origin") ?? ""
+    let asks = head.method is .Options && !origin.is_empty()
+    let ours = origin == r.config.app_origin || origin == DESKTOP_ORIGIN
+    if asks {
+        let everyone = path == "/rest" || path.starts_with("/rest/") || path.starts_with("/api/image-proxy/") || path.starts_with("/api/deezer/preview/")
+        if path.starts_with("/share/") {
+            r.reply(slot, 204, share_preflight(path), "")
+            return
+        }
+        if everyone || (path.starts_with("/api/") && ours) {
+            r.reply(slot, 204, preflight(if everyone { "*" } else { origin }), "")
+            return
+        }
+    }
+    let t = r.by_slug.lookup(slug) ?? NONE
+    if t == NONE || !r.conns[t].open {
+        if asks && ours {
+            r.reply(slot, 204, preflight(origin), "")
+            return
+        }
+        let headers: Vec<(str, str)> = [json, fresh, ("Vary", "Origin")]
+        if ours { headers.push(("Access-Control-Allow-Origin", origin)) }
+        r.reply(slot, 503, headers, "{\"error\":\"server_offline\",\"message\":\"This Aurral server is currently offline.\"}")
+        return
+    }
+    let id = r.tunnels[t].new_stream(slot, MAX_STREAMS) ?? {
+        r.reply(slot, 503, [json], "{\"error\":\"tunnel_busy\"}")
+        return
+    }
+    r.conns[slot].tunnel = t
+    r.conns[slot].stream = id
+    let ip = request.client_ip(r.conns[slot].ip, r.config.trusted)
+    let whole = r.tunnels[t].v2 && body == .None
+    r.frame(t, if whole { REQ_HEAD_END } else { REQ_HEAD }, id, request.json(ip, true))
+    if !whole && body == .None { r.frame(t, REQ_END, id, []) }
+}
+
+priv fn preflight(origin: str) -> Vec<(str, str)> {
+    let out = [
+        ("Access-Control-Allow-Origin", origin.clone()),
+        ("Access-Control-Expose-Headers", EXPOSED),
+        ("Access-Control-Allow-Methods", "GET,HEAD,PUT,PATCH,POST,DELETE"),
+        ("Access-Control-Allow-Headers", "Content-Type, Authorization, Range"),
+        ("Access-Control-Max-Age", "7200"),
+    ]
+    if origin != "*" { out.push(("Vary", "Origin")) }
+    out
+}
+
+priv fn share_preflight(path: str) -> Vec<(str, str)> {
+    let lounge = path.starts_with("/share/lounge/")
+    [
+        ("Access-Control-Allow-Origin", "*"),
+        ("Access-Control-Expose-Headers", "Content-Length, Content-Range, Content-Disposition"),
+        ("Access-Control-Allow-Methods", if lounge { "GET, HEAD, POST" } else { "GET, HEAD" }),
+        ("Access-Control-Allow-Headers", if lounge { "Range, Authorization, Content-Type" } else { "Range, Authorization" }),
+        ("Access-Control-Max-Age", "86400"),
+    ]
+}
+
+/// Answers without the tunnel.
+fn Relay.reply(mut r: Relay, slot: u64, status: u16, headers: Vec<(str, str)>, body: str) needs { std.sys.Clock } {
+    if !r.begin(slot, status, headers, .Some(body.len())) { return }
+    r.conns[slot].push_body(std.bytes.of_str(body))
+    r.finish(slot)
+}
+
+/// Sends the response's head. `false` when a header in it can't be sent.
+fn Relay.begin(mut r: Relay, slot: u64, status: u16, headers: Vec<(str, str)>, size: Option<u64>) -> bool needs { std.sys.Clock } {
+    let is_head = r.conns[slot].is_head
+    let minor = r.conns[slot].minor
+    let keep = r.conns[slot].keep_alive
+    let made = write_head(mut r.conns[slot].tx, status, headers, size, is_head, minor, keep) ?? return false
+    r.conns[slot].framing = made.framing
+    r.conns[slot].keep_alive = made.keep_alive
+    r.conns[slot].head_sent = true
+    r.touch(slot)
+    true
+}
+
+fn Relay.finish(mut r: Relay, slot: u64) needs { std.sys.Clock } {
+    r.conns[slot].finish()
+    r.conns[slot].touched = std.sys.Clock.now()
+    r.conns[slot].reading = true
+    r.touch(slot)
+    r.again.push(slot)
+}
+
+/// Turns the socket into a tunnel or a browser's WebSocket.
+fn Relay.upgrade(mut r: Relay, slot: u64, request: Request) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let path = request.path()
+    r.conns[slot].handshake = Handshake.of(request)
+    if path == "/tunnel" {
+        let auth = request.get("authorization") ?? ""
+        let ticket = if auth.starts_with("Bearer ") { auth[7..auth.len()].trim() } else { query_ticket(request.target) }
+        if ticket.is_empty() {
+            r.refuse(slot, 401)
+            return
+        }
+        r.conns[slot].kind = .Visitor
+        r.check_ticket(slot, ticket)
+        return
+    }
+    if path != "/ws" {
+        r.refuse(slot, 404)
+        return
+    }
+    let t = if request.slug(r.config.domain) is .Some(slug) { r.by_slug.lookup(slug) ?? NONE } else { NONE }
+    if t == NONE || !r.conns[t].open {
+        r.refuse(slot, 503)
+        return
+    }
+    if r.conns[slot].handshake.refusal != 0 {
+        r.refuse(slot, r.conns[slot].handshake.refusal)
+        return
+    }
+    let id = r.tunnels[t].new_stream(slot, MAX_STREAMS) ?? {
+        r.refuse(slot, 503)
+        return
+    }
+    r.conns[slot].kind = .Client
+    r.conns[slot].open = true
+    r.conns[slot].tunnel = t
+    r.conns[slot].stream = id
+    r.send_text(slot, r.conns[slot].handshake.reply(false))
+    r.frame(t, WS_OPEN, id, request.json(request.client_ip(r.conns[slot].ip, r.config.trusted), false))
+    r.again.push(slot)
+}
+
+priv fn query_ticket(target: str) -> str {
+    let start = target.find("?") ?? return ""
+    let query = target[start + 1..target.len()].clone()
+    for part in query.split("&") {
+        if part.starts_with("ticket=") { return part[7..part.len()].trim() }
+    }
+    ""
+}
+
+fn Relay.refuse(mut r: Relay, slot: u64, status: u16) needs { std.sys.Clock } {
+    let text = http.reason(status)
+    r.conns[slot].kind = .Http
+    r.send_last(slot, "HTTP/1.1 $status $text\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: ${text.len()}\r\n\r\n$text")
+}

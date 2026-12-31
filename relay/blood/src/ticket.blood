@@ -1,0 +1,87 @@
+/// Checks the signed ticket a server shows before it may open a tunnel, as in
+/// `lib/connectTokens.ts`.
+namespace relay
+
+const CLOCK_SKEW: f64 = 30.0
+
+/// One of the hub's public keys.
+struct HubKey { kid: str, key: [u8; 32] }
+
+struct Ticket { instance: str, slug: str, expires_ms: i64 }
+
+priv fn from_base64(text: [u8]) -> Option<Vec<u8>> {
+    .Some(std.enc.base64_decode_vec(text, .UrlNoPad) catch { std.Malformed { .. } => return .None })
+}
+
+priv fn text_of(value: std.json.Value, name: str, max: u64) -> Option<str> {
+    let found = value.get_view(name)?.as_str()?
+    if found.is_empty() || found.len() > max { return .None }
+    .Some(found)
+}
+
+priv fn number_of(value: std.json.Value, name: str) -> Option<f64> { value.get_view(name)?.as_f64() }
+
+/// The keys in the hub's answer, or `None` when any of them is malformed.
+fn parse_keys(raw: [u8]) -> Option<Vec<HubKey>> {
+    let value = std.json.Value.parse_bytes(raw) catch { std.json.Bad { .. } => return .None }
+    let list = value.get_view("keys")?
+    if !list.is_array() { return .None }
+    let out: Vec<HubKey> = []
+    for i in 0..list.len() {
+        let entry = list.at_view(i)?
+        if text_of(entry, "kty", 8)? != "OKP" || text_of(entry, "crv", 8)? != "Ed25519" { return .None }
+        let bytes = from_base64(std.bytes.of_str(text_of(entry, "x", 128)?))?
+        if bytes.len() != 32 { return .None }
+        let key: [u8; 32] = [0; 32]
+        for k in 0..32 { key[k] = bytes[k] }
+        out.push(HubKey { kid: text_of(entry, "kid", 64)?, key })
+    }
+    .Some(out)
+}
+
+/// Whether `slug` is a valid server name: 1 to 32 of a-z, 0-9 and inner dashes, but not 2.
+fn is_slug(slug: str) -> bool {
+    let n = slug.len()
+    if n == 0 || n == 2 || n > 32 || slug.byte(0) == '-' || slug.byte(n - 1) == '-' { return false }
+    for i in 0..n {
+        let b = slug.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-') { return false }
+    }
+    true
+}
+
+/// The ticket in `token` if one of `keys` signed it for this relay and it is current.
+fn Ticket.verify(token: str, keys: Vec<HubKey>, issuer: str, now_ms: i64) -> Option<Ticket> {
+    let parts = token.split(".")
+    if parts.len() != 3 { return .None }
+    let header = std.json.Value.parse_bytes(from_base64(std.bytes.of_str(parts[0]))?) catch { std.json.Bad { .. } => return .None }
+    if text_of(header, "alg", 16)? != "EdDSA" || header.get_view("crit") is .Some(_) { return .None }
+    let kind = text_of(header, "typ", 64)?.ascii_lower_str()
+    if kind != "jwt" && kind != "application/jwt" { return .None }
+    let kid = text_of(header, "kid", 64)?
+    let found: Option<u64> = .None
+    for i in 0..keys.len() {
+        if keys[i].kid == kid {
+            if found is .Some(_) { return .None }
+            found = .Some(i)
+        }
+    }
+    let signed = std.bytes.of_str("${parts[0]}.${parts[1]}")
+    let signature = from_base64(std.bytes.of_str(parts[2]))?
+    if !(std.crypto.ed25519_verify(keys[found?].key, signed, signature) is .Valid) { return .None }
+
+    let p = std.json.Value.parse_bytes(from_base64(std.bytes.of_str(parts[1]))?) catch { std.json.Bad { .. } => return .None }
+    let now = (now_ms / 1000).to_f64()
+    if text_of(p, "typ", 64)? != "aurral-connect-tunnel" || text_of(p, "iss", 512)? != issuer { return .None }
+    if text_of(p, "aud", 64)? != "aurral-relay" { return .None }
+    let _ = text_of(p, "connectOrigin", 512)?
+    let issued = number_of(p, "iat")?
+    let expires = number_of(p, "exp")?
+    if expires <= now - CLOCK_SKEW || expires <= issued || issued > now + CLOCK_SKEW { return .None }
+    if p.get_view("nbf") is .Some(_) {
+        if number_of(p, "nbf")? > now + CLOCK_SKEW { return .None }
+    }
+    let slug = text_of(p, "slug", 32)?
+    if !is_slug(slug) { return .None }
+    .Some(Ticket { instance: text_of(p, "sub", 64)?, slug, expires_ms: (expires * 1000.0).to_i64() })
+}

@@ -1,0 +1,176 @@
+namespace relay
+
+shareable extern service Peer {
+    fn of(fd: i32, mut out: [u8], cap: u64) -> u64 = "relay_peer"
+}
+
+priv fn env(name: str, fallback: str) -> str needs { std.sys.Env } {
+    let value = (std.sys.Env.var(name) ?? "").trim()
+    if value.is_empty() { fallback.clone() } else { value }
+}
+
+priv fn env_number(name: str) -> Option<u64> needs { std.sys.Env } {
+    let value = std.num.parse_u64(env(name, "")) catch { _ => return .None }
+    .Some(value)
+}
+
+priv fn without_end(text: str, end: str) -> str {
+    let out = text.clone()
+    while out.ends_with(end) { out = out[0..out.len() - end.len()].clone() }
+    out
+}
+
+priv fn read_config() -> Config needs { std.sys.Env } {
+    let rate = (env_number("TUNNEL_MAX_BYTES_PER_SECOND") ?? 2_500_000).to_f64()
+    let burst = (env_number("TUNNEL_BURST_BYTES") ?? 0).to_f64()
+    let domain = without_end(env("CONNECT_DOMAIN", "aurral.dev"), ".").ascii_lower_str()
+    while domain.starts_with(".") { domain = domain[1..domain.len()].clone() }
+    Config {
+        domain,
+        app_origin: without_end(env("APP_ORIGIN", "https://music.aurral.org"), "/"),
+        hub_origin: without_end(env("HUB_ORIGIN", "https://aurral.org"), "/"),
+        trusted: env("TRUSTED_PROXY_IPS", "").split(",").map { ip => ip.trim().ascii_lower_str() }.filter { ip => !ip.is_empty() },
+        max_buffered: env_number("MAX_BUFFERED_BYTES") ?? 1024 * 1024,
+        rate,
+        burst: if burst > 0.0 { burst } else { rate * 10.0 },
+    }
+}
+
+/// Fetches the hub's keys each time the relay asks.
+priv fn fetch_keys(asks: std.sync.Channel<bool>, answers: std.sync.Channel<Option<Vec<HubKey>>>, waker: std.sys.Waker, hub: str) needs { http.Client } {
+    loop {
+        let _ = asks.recv() catch { _ => return }
+        let request = http.ClientRequest.get("$hub/v1/connect/keys").with_timeout(hub_timeout())
+        let found: Option<Vec<HubKey>> = try {
+            let response = http.execute_with_redirects(request, http.RedirectConfig {})?
+            if response.is_ok() { parse_keys(response.bytes()) } else { .None }
+        } catch {
+            _ => .None,
+        }
+        let _ = answers.send(move found)
+        waker.wake()
+    }
+}
+
+/// Tells the hub which servers are online, in order, and together when several change at once.
+priv fn send_reports(reports: std.sync.Channel<Report>, hub: str, secret: str) needs { http.Client } {
+    loop {
+        let batch: Vec<Report> = [reports.recv() catch { _ => return }]
+        while batch.len() < 500 {
+            if reports.try_recv() is .Ok(next) { batch.push(next) } else { break }
+        }
+        let body = std.bytes.Bytes.new()
+        body.push_str("{\"updates\":[")
+        for i in 0..batch.len() {
+            body.push_str(if i > 0 { ",{\"instanceId\":" } else { "{\"instanceId\":" })
+            std.json.push_str(mut body, batch[i].instance)
+            body.push_str(",\"online\":${batch[i].online}}")
+        }
+        body.push_str("]}")
+        let _: Option<http.ClientResponse> = try {
+            let request = http.ClientRequest.post("$hub/v1/connect/relay/status").with_timeout(hub_timeout())
+            http.execute_with_redirects((move request).with_json_body(body.into_str_lossy()).with_bearer(secret)?, http.RedirectConfig {})?
+        }
+    }
+}
+
+priv fn hub_timeout() -> http.ClientTimeout { http.ClientTimeout { connect_ms: 5000, headers_ms: 5000, total_ms: 5000, idle_ms: 5000 } }
+
+/// Runs until SIGINT or SIGTERM.
+priv fn run(mut r: Relay, listener: std.os.Fd, signals: std.sys.SignalWatcher, asks: std.sync.Channel<bool>, answers: std.sync.Channel<Option<Vec<HubKey>>>, reports: std.sync.Channel<Report>, quiet: bool)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, Peer } fails { std.sys.IoError }
+{
+    let events: Vec<std.sys.PollEvent> = []
+    let asked = false
+    r.sweep(std.sys.Clock.now())
+    loop {
+        let wait = r.turn()
+        if r.want_keys && !asked {
+            asked = true
+            let _ = asks.send(true)
+        }
+        r.want_keys = false
+        for report in std.mem.take(mut r.reports) {
+            if !quiet { let _ = reports.send(Report { instance: report.instance.clone(), online: report.online }) }
+        }
+        let _ = std.sys.Poll.wait(mut r.poller, mut events, .Some(wait))?
+        for i in 0..events.len() {
+            let e = events[i]
+            if e.token.raw == LISTENER {
+                loop {
+                    match (try std.sys.Net.accept_nonblocking(listener)) {
+                        .Ok(fd) => r.accept(move fd),
+                        .Err(_) => break,
+                    }
+                }
+            } else if e.token.raw == SIGNALS {
+                if std.sys.Signals.try_recv(signals)? is .Some(_) { return }
+            } else if e.token.raw == HUB {
+                while answers.try_recv() is .Ok(found) {
+                    asked = false
+                    r.keys_arrived(found)
+                }
+            } else {
+                r.event(e)
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, tls.Unaudited, Peer } {
+        let config = read_config()
+        let host = env("HOST", "0.0.0.0")
+        let port = (env_number("PORT") ?? 8080).to_u16()
+        let secret = env("CONNECT_RELAY_SECRET", "")
+        // Points at a local server that fetches the address after it, for tests.
+        let prefix = env("UPSTREAM_PREFIX", "")
+        let hub = "$prefix${config.hub_origin}"
+        let clients = http.ClientReactorConfig.default().with_allow_http(!prefix.is_empty()).with_allow_private_ips(!prefix.is_empty())
+        let asks = std.sync.Channel.unbounded<bool>()
+        defer std.sync.Channel.release(move asks)
+        let answers = std.sync.Channel.unbounded<Option<Vec<HubKey>>>()
+        defer std.sync.Channel.release(move answers)
+        let reports = std.sync.Channel.unbounded<Report>()
+        defer std.sync.Channel.release(move reports)
+        try {
+            let address = std.sys.SocketAddr.parse_ip(host, port)?
+            let listener = std.sys.Net.listen(address, std.sys.ListenOptions { backlog: 1024 })?
+            defer std.sys.Net.close_quiet(move listener)
+            std.sys.Net.set_nonblocking(listener, true)?
+            let signals = std.sys.Signals.open([.Term, .Int])?
+            defer { let _ = try signals.close() }
+            let r = Relay.new(move config, std.sys.Poll.open()?)
+            defer r.close()
+            let waker = r.poller.waker(std.sys.Token { raw: HUB })?
+            defer std.sys.Waker.release(move waker)
+            std.sys.Poll.register_fd(mut r.poller, listener.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
+            if std.sys.Signals.poll_fd(signals) is .Some(fd) {
+                std.sys.Poll.register_fd(mut r.poller, fd, std.sys.Token { raw: SIGNALS }, std.sys.Interest.of(.Readable))?
+            }
+            std.sys.Stdio.eprintln("[aurral-relay] listening on $host:${std.sys.Net.local_port(listener)?}")
+            provide { http.Client.Reactor(clients) } {
+                scope {
+                    let keys = fork { fetch_keys(asks, answers, waker, hub) }
+                    let status = fork { send_reports(reports, hub, secret) }
+                    let ended = try run(mut r, listener, signals, asks, answers, reports, secret.is_empty())
+                    asks.close()
+                    reports.close()
+                    keys.join_ok()
+                    status.join_ok()
+                    if ended is .Err(e) { std.sys.Stdio.eprintln("[aurral-relay] stopped: $e") }
+                }
+            }
+            0
+        } catch {
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("[aurral-relay] $path: $kind")
+                1
+            },
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("[aurral-relay] bad HOST $host")
+                1
+            },
+        }
+    }
+}

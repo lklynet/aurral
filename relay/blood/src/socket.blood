@@ -1,0 +1,213 @@
+/// WebSockets, for tunnels and browsers alike.
+namespace relay
+
+fn Relay.ws_input(mut r: Relay, slot: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let name = r.name(slot)
+    let max = if r.conns[slot].kind == .Tunnel { MAX_TUNNEL_MESSAGE } else { MAX_CLIENT_MESSAGE }
+    let rx = std.mem.replace(mut r.conns[slot].rx, std.bytes.Bytes.new())
+    let at: u64 = 0
+    while rx.len() - at >= 2 {
+        let b0 = rx.byte(at)
+        let b1 = rx.byte(at + 1)
+        let short = (b1 & 127).to_u64()
+        let extra: u64 = if short == 126 { 2 } else if short == 127 { 8 } else { 0 }
+        let start = at + 2 + extra + 4
+        let len = short
+        if extra > 0 && rx.len() >= start {
+            len = 0
+            for i in 0..extra { len = len << 8 | rx.byte(at + 2 + i).to_u64() }
+        }
+        let opcode = b0 & 15
+        let control = opcode >= 8
+        if b0 & 0x70 != 0 || b1 & 0x80 == 0 || (control && (len > 125 || b0 & 0x80 == 0)) {
+            r.ws_fail(slot, 1002)
+            return
+        }
+        if rx.len() < start { break }
+        if len > max || r.conns[slot].message.len() + len > max {
+            r.ws_fail(slot, 1009)
+            return
+        }
+        if rx.len() - start < len { break }
+        unmask(mut rx.slice_mut(start - 4, start + len))
+        at = start + len
+        r.ws_frame(slot, opcode, b0 & 0x80 != 0, rx.view_of()[start..at])
+        if r.find(name) is .None || r.conns[slot].closing { return }
+    }
+    if at == rx.len() && rx.cap() > READ_BYTES { return }
+    rx.consume(at)
+    r.conns[slot].rx = move rx
+}
+
+priv fn is_utf8(data: [u8]) -> bool {
+    try { std.bytes.validate_utf8(data)? } catch { std.Malformed { .. } => return false }
+    true
+}
+
+/// Undoes a client's masking. `data` starts with the four-byte key.
+priv fn unmask(mut data: [u8]) {
+    let k0 = data[0]
+    let k1 = data[1]
+    let k2 = data[2]
+    let k3 = data[3]
+    let key = (k0.to_u64() | k1.to_u64() << 8 | k2.to_u64() << 16 | k3.to_u64() << 24) * 0x1_0000_0001
+    let at: u64 = 4
+    while data.len - at >= 8 {
+        std.bytes.store_u64_le_slice(mut data, at, std.bytes.load_u64_le(data, at) ^ key)
+        at += 8
+    }
+    while at < data.len {
+        data[at] = data[at] ^ data[at & 3]
+        at += 1
+    }
+}
+
+fn Relay.ws_frame(mut r: Relay, slot: u64, opcode: u8, last: bool, data: [u8]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    match opcode {
+        http.WS_OPCODE_PING => {
+            if r.conns[slot].open {
+                push_ws_header(mut r.conns[slot].tx, http.WS_OPCODE_PONG, data.len)
+                r.conns[slot].tx.push_bytes(data)
+                r.touch(slot)
+            }
+        },
+        http.WS_OPCODE_PONG => {},
+        http.WS_OPCODE_CLOSE => r.ws_closed(slot, data),
+        http.WS_OPCODE_TEXT | http.WS_OPCODE_BINARY => {
+            if r.conns[slot].opcode != 0 {
+                r.ws_fail(slot, 1002)
+            } else if last {
+                r.ws_message(slot, opcode, data)
+            } else {
+                r.conns[slot].opcode = opcode
+                r.conns[slot].message.push_bytes(data)
+            }
+        },
+        http.WS_OPCODE_CONTINUATION => {
+            let started = r.conns[slot].opcode
+            if started == 0 {
+                r.ws_fail(slot, 1002)
+                return
+            }
+            r.conns[slot].message.push_bytes(data)
+            if last {
+                r.conns[slot].opcode = 0
+                let whole = std.mem.replace(mut r.conns[slot].message, std.bytes.Bytes.new())
+                r.ws_message(slot, started, whole.view_of())
+            }
+        },
+        _ => r.ws_fail(slot, 1002),
+    }
+}
+
+fn Relay.ws_message(mut r: Relay, slot: u64, opcode: u8, data: [u8]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let text = opcode == http.WS_OPCODE_TEXT
+    if text && !is_utf8(data) {
+        r.ws_fail(slot, 1007)
+        return
+    }
+    if r.conns[slot].kind == .Tunnel {
+        if !text { r.tunnel_message(slot, data) }
+        return
+    }
+    let t = r.conns[slot].tunnel
+    if t == NONE { return }
+    let id = r.conns[slot].stream
+    let kind = if text { WS_DATA_TEXT } else { WS_DATA_BIN }
+    if r.conns[slot].accepted {
+        r.frame(t, kind, id, data)
+    } else if r.conns[slot].queued_frames < MAX_QUEUED_FRAMES && r.conns[slot].queued.len() + data.len + 19 <= MAX_QUEUED_BYTES {
+        push_frame(mut r.conns[slot].queued, kind, id, data)
+        r.conns[slot].queued_frames += 1
+    } else {
+        r.release(t, id, slot)
+        r.frame(t, STREAM_RST, id, [])
+        r.ws_close(slot, 1009, "Too many queued messages")
+    }
+}
+
+/// Handles a server's frame for a browser's WebSocket.
+fn Relay.client_frame(mut r: Relay, t: u64, id: u32, slot: u64, kind: u8, data: [u8]) needs { std.sys.Clock } {
+    match kind {
+        WS_ACCEPTED => {
+            r.conns[slot].accepted = true
+            let queued = std.mem.replace(mut r.conns[slot].queued, std.bytes.Bytes.new())
+            if r.conns[t].open {
+                r.conns[t].tx.push_bytes(queued)
+                r.touch(t)
+            }
+        },
+        WS_DATA_TEXT | WS_DATA_BIN => {
+            if !r.conns[slot].open { return }
+            // Browsers drop the connection over text that isn't valid UTF-8.
+            let text = kind == WS_DATA_TEXT
+            let fixed = if text && !is_utf8(data) { std.bytes.of_str(std.text.from_utf8_lossy(data)) } else { [] }
+            let body = if fixed.is_empty() { data } else { fixed.view_of() }
+            push_ws_header(mut r.conns[slot].tx, if text { http.WS_OPCODE_TEXT } else { http.WS_OPCODE_BINARY }, body.len)
+            r.conns[slot].tx.push_bytes(body)
+            r.touch(slot)
+        },
+        WS_CLOSE => {
+            let c = Closing.parse(data)
+            r.release(t, id, slot)
+            r.ws_close(slot, c.code, c.reason)
+        },
+        STREAM_RST => {
+            r.release(t, id, slot)
+            r.ws_close(slot, 1011, "Upstream reset")
+        },
+        _ => {},
+    }
+}
+
+/// Starts closing a WebSocket. It ends when the other side agrees, or after 30 seconds.
+fn Relay.ws_close(mut r: Relay, slot: u64, code: u16, reason: str) needs { std.sys.Clock } {
+    if !r.conns[slot].open { return }
+    r.conns[slot].open = false
+    r.conns[slot].touched = std.sys.Clock.now()
+    push_ws_header(mut r.conns[slot].tx, http.WS_OPCODE_CLOSE, 2 + reason.len())
+    r.conns[slot].tx.push_u16_be(code)
+    r.conns[slot].tx.push_str(reason)
+    r.touch(slot)
+}
+
+/// The other side sent its closing message.
+fn Relay.ws_closed(mut r: Relay, slot: u64, data: [u8]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if data.len == 1 {
+        r.ws_fail(slot, 1002)
+        return
+    }
+    if data.len >= 2 {
+        let code = data[0].to_u64() << 8 | data[1].to_u64()
+        let standard = code >= 1000 && code <= 1014 && code != 1004 && code != 1005 && code != 1006
+        if !standard && !(code >= 3000 && code <= 4999) {
+            r.ws_fail(slot, 1002)
+            return
+        }
+        if !is_utf8(data[2..data.len]) {
+            r.ws_fail(slot, 1007)
+            return
+        }
+        r.conns[slot].closed_with = Closing.of(code, std.text.from_utf8_lossy(data[2..data.len]))
+    }
+    if r.conns[slot].open {
+        r.conns[slot].open = false
+        push_ws_header(mut r.conns[slot].tx, http.WS_OPCODE_CLOSE, data.len)
+        r.conns[slot].tx.push_bytes(data)
+    }
+    r.forget(slot)
+    r.send_last(slot, "")
+}
+
+/// Ends a WebSocket that broke the rules.
+fn Relay.ws_fail(mut r: Relay, slot: u64, code: u16) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    r.ws_close(slot, code, "")
+    let t = r.conns[slot].tunnel
+    if r.conns[slot].kind == .Client && t != NONE {
+        let id = r.conns[slot].stream
+        r.release(t, id, slot)
+        r.frame(t, STREAM_RST, id, [])
+    }
+    r.forget(slot)
+    r.send_last(slot, "")
+}

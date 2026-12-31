@@ -1,0 +1,102 @@
+/// The tunnel's frames, as in `lib/connectTunnel.ts`: a type byte, a big-endian stream number and a
+/// payload, each sent as one binary WebSocket message.
+namespace relay
+
+const REQ_HEAD: u8 = 0x01
+const REQ_DATA: u8 = 0x02
+const REQ_END: u8 = 0x03
+const RES_HEAD: u8 = 0x04
+const RES_DATA: u8 = 0x05
+const RES_END: u8 = 0x06
+const STREAM_RST: u8 = 0x07
+const WS_OPEN: u8 = 0x08
+const WS_ACCEPTED: u8 = 0x09
+const WS_DATA_TEXT: u8 = 0x0a
+const WS_DATA_BIN: u8 = 0x0b
+const WS_CLOSE: u8 = 0x0c
+const PING: u8 = 0x0d
+const PONG: u8 = 0x0e
+const TICKET_REFRESH: u8 = 0x0f
+const STREAM_PAUSE: u8 = 0x10
+const STREAM_RESUME: u8 = 0x11
+const REQ_HEAD_END: u8 = 0x12
+const RES_FULL: u8 = 0x13
+const WINDOW_UPDATE: u8 = 0x14
+
+const FRAME_HEADER: u64 = 5
+
+const PROTOCOL_HEADER: str = "x-aurral-tunnel-protocol"
+const ACK_THRESHOLD: u64 = 64 * 1024
+const CLOSE_REPLACED: u16 = 4009
+const CLOSE_EXPIRED: u16 = 4008
+
+/// Starts a WebSocket message of `len` bytes from the server.
+fn push_ws_header(mut out: std.bytes.Bytes, opcode: u8, len: u64) {
+    out.push_byte(0x80 | opcode)
+    if len < 126 {
+        out.push_byte(len.to_u8())
+    } else if len < 65_536 {
+        out.push_byte(126)
+        out.push_u16_be(len.to_u16())
+    } else {
+        out.push_byte(127)
+        out.push_u64_be(len)
+    }
+}
+
+fn push_frame(mut out: std.bytes.Bytes, kind: u8, stream: u32, payload: [u8]) {
+    push_ws_header(mut out, http.WS_OPCODE_BINARY, FRAME_HEADER + payload.len)
+    out.push_byte(kind)
+    out.push_u32_be(stream)
+    out.push_bytes(payload)
+}
+
+fn load_u32_be(bytes: [u8], at: u64) -> u32 {
+    bytes[at].to_u32() << 24 | bytes[at + 1].to_u32() << 16 | bytes[at + 2].to_u32() << 8 | bytes[at + 3].to_u32()
+}
+
+/// What the server answers a request with.
+struct ResHead {
+    status: u16,
+    headers: Vec<(str, str)>,
+}
+
+fn ResHead.parse(raw: [u8]) -> Option<ResHead> {
+    let value = std.json.Value.parse_bytes(raw) catch { std.json.Bad { .. } => return .None }
+    let status = value.get_view("status")?.as_u64()?
+    if status < 100 || status > 599 { return .None }
+    let list = value.get_view("headers")?
+    if !list.is_array() { return .None }
+    let headers: Vec<(str, str)> = []
+    for i in 0..list.len() {
+        let pair = list.at_view(i)?
+        if !pair.is_array() || pair.len() != 2 { return .None }
+        headers.push((pair.at_view(0)?.as_str()?, pair.at_view(1)?.as_str()?))
+    }
+    .Some(ResHead { status: status.to_u16(), headers })
+}
+
+/// A WebSocket's closing code and reason, made fit to send.
+struct Closing { code: u16 = 1000, reason: str = "" }
+
+fn Closing.of(code: u64, reason: str) -> Closing {
+    let fit = code >= 1000 && code <= 4999 && code != 1004 && code != 1005 && code != 1006 && code != 1015
+    // A close message holds at most 123 bytes of reason.
+    let kept = if reason.len() <= 123 { reason.clone() } else { reason[0..reason.floor_char_boundary(123)].clone() }
+    Closing { code: if fit { code.to_u16() } else { 1000 }, reason: kept }
+}
+
+fn Closing.parse(raw: [u8]) -> Closing {
+    let value = std.json.Value.parse_bytes(raw) catch { std.json.Bad { .. } => return Closing {} }
+    let code = if value.get_view("code") is .Some(v) { v.as_u64() ?? 1000 } else { 1000 }
+    let reason = if value.get_view("reason") is .Some(v) { v.as_str() ?? "" } else { "" }
+    Closing.of(code, reason)
+}
+
+fn Closing.json(c: Closing) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"code\":${c.code},\"reason\":")
+    std.json.push_str(mut out, c.reason)
+    out.push_byte('}')
+    out
+}

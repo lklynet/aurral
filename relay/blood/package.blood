@@ -1,0 +1,18 @@
+/// The Aurral Connect relay: carries requests from the internet to Aurral servers behind a router.
+Package {
+    name: "relay"
+    src: "src"
+    entry: "relay.main"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+    ffi: Ffi {
+        symbols: ["relay_*"]
+        common: Link { c_sources: ["native/peer.c"], c_flags: ["-O2"] }
+    }
+}

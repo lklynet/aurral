@@ -1,0 +1,196 @@
+/// Reading requests and writing response heads.
+namespace relay
+
+const HOP_BY_HOP: str = "connection keep-alive proxy-authenticate proxy-authorization te trailer transfer-encoding upgrade"
+const NOT_FORWARDED: str = "host x-forwarded-for x-forwarded-host x-forwarded-proto x-real-ip cf-connecting-ip forwarded sec-ch-ua sec-ch-ua-mobile sec-ch-ua-platform sec-ch-ua-full-version sec-ch-ua-full-version-list sec-ch-ua-arch sec-ch-ua-model sec-fetch-dest sec-fetch-mode sec-fetch-user accept-language priority dnt sec-gpc upgrade-insecure-requests"
+/// Headers that keep their first value when a request repeats them.
+const FIRST_WINS: str = "age authorization content-length content-type etag expires from host if-modified-since if-unmodified-since last-modified location max-forwards proxy-authorization referer retry-after server user-agent"
+
+priv fn in_list(list: str, name: str) -> bool { " $list ".contains(" $name ") }
+
+/// Header bytes as text. HTTP sends each character as one byte.
+fn from_latin1(bytes: [u8]) -> str {
+    if std.bytes.is_ascii(bytes) { return std.text.from_utf8_lossy(bytes) }
+    let out = std.bytes.Bytes.with_capacity(bytes.len * 2)
+    for b in bytes { let _ = out.push_scalar(b.to_u32()) }
+    out.into_str_lossy()
+}
+
+struct Request {
+    method: str,
+    target: str,
+    names: Vec<str>,
+    values: Vec<str>,
+}
+
+/// Copies the request out of `rx`, merging repeated headers.
+fn Request.read(rx: [u8], head: http.RequestHead) -> Request {
+    let target = head.target.off.to_u64()
+    let r = Request { method: std.Name.name(head.method), target: from_latin1(rx[target..target + head.target.len.to_u64()]), names: [], values: [] }
+    let start = head.headers.off.to_u64()
+    let raw = rx[start..start + head.headers.len.to_u64()]
+    let at: u64 = 0
+    while at < raw.len {
+        let end = std.bytes.find(raw, at, raw.len, b"\r\n")
+        let colon = std.bytes.find(raw, at, end, b":")
+        if colon < end {
+            let name = from_latin1(raw[at..colon]).ascii_lower_str()
+            r.add(name, from_latin1(std.bytes.trim_ascii(raw[colon + 1..end])))
+        }
+        at = end + 2
+    }
+    r
+}
+
+priv fn Request.add(mut r: Request, name: str, value: str) {
+    for i in 0..r.names.len() {
+        if r.names[i] != name { continue }
+        if in_list(FIRST_WINS, name) { return }
+        r.values[i] = "${r.values[i]}${if name == "cookie" { "; " } else { ", " }}$value"
+        return
+    }
+    r.names.push(name.clone())
+    r.values.push(value.clone())
+}
+
+fn Request.get(r: Request, name: str) -> Option<str> {
+    for i in 0..r.names.len() {
+        if r.names[i] == name { return .Some(r.values[i].clone()) }
+    }
+    .None
+}
+
+fn Request.path(r: Request) -> str {
+    let end = r.target.find("?") ?? r.target.len()
+    r.target[0..end].clone()
+}
+
+/// The server name in the Host header, for `<name>.<domain>`.
+fn Request.slug(r: Request, domain: str) -> Option<str> {
+    let host = r.get("host")?.split(":")[0].trim().ascii_lower_str()
+    let suffix = ".$domain"
+    if !host.ends_with(suffix) { return .None }
+    let slug = host[0..host.len() - suffix.len()].clone()
+    if is_slug(slug) { .Some(slug) } else { .None }
+}
+
+/// What the tunnel carries for this request. `with_method` is off for WebSockets.
+fn Request.json(r: Request, ip: str, with_method: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(512)
+    out.push_byte('{')
+    if with_method {
+        out.push_str("\"method\":")
+        std.json.push_str(mut out, r.method)
+        out.push_byte(',')
+    }
+    out.push_str("\"path\":")
+    std.json.push_str(mut out, r.target)
+    out.push_str(",\"headers\":[")
+    let connection = ",${(r.get("connection") ?? "").ascii_lower_str().replace(" ", "").replace("\t", "")},"
+    let first = true
+    for i in 0..r.names.len() {
+        let name = r.names[i].clone()
+        if in_list(HOP_BY_HOP, name) || in_list(NOT_FORWARDED, name) || connection.contains(",$name,") { continue }
+        if !first { out.push_byte(',') }
+        first = false
+        out.push_byte('[')
+        std.json.push_str(mut out, name)
+        out.push_byte(',')
+        std.json.push_str(mut out, r.values[i])
+        out.push_byte(']')
+    }
+    out.push_str("],\"remoteIp\":")
+    std.json.push_str(mut out, ip)
+    out.push_byte('}')
+    out
+}
+
+priv fn normal_ip(ip: str) -> str {
+    let low = ip.trim().ascii_lower_str()
+    if low.starts_with("::ffff:") { low[7..low.len()].clone() } else { low }
+}
+
+/// Who really sent this: the nearest address that isn't one of our own proxies.
+fn Request.client_ip(r: Request, peer: str, trusted: Vec<str>) -> str {
+    let direct = normal_ip(peer)
+    if direct.is_empty() || !trusted.contains(direct) { return direct }
+    let hops = (r.get("x-forwarded-for") ?? "").split(",")
+    for i in 0..hops.len() {
+        let hop = normal_ip(hops[hops.len() - 1 - i])
+        if !hop.is_empty() && !trusted.contains(hop) { return hop }
+    }
+    direct
+}
+
+/// How a response's body is marked off.
+@derive(Copy, Eq)
+enum Framing {
+    /// Nothing follows the head.
+    Empty,
+    Chunked,
+    /// The bytes still to come.
+    Length(u64),
+    /// Ends when the connection does.
+    Close,
+}
+
+struct Reply { framing: Framing, keep_alive: bool }
+
+/// Writes a response head. `size` is the body's length when it is already known. `None` means a
+/// header can't be sent.
+fn write_head(mut out: std.bytes.Bytes, status: u16, headers: Vec<(str, str)>, size: Option<u64>, is_head: bool, minor: u8, keep_alive: bool) -> Option<Reply> needs { std.sys.Clock } {
+    let start = out.len()
+    out.push_str("HTTP/1.1 $status ${if http.reason(status).is_empty() { "unknown" } else { http.reason(status) }}\r\n")
+    let length: Option<u64> = .None
+    let dated = false
+    for (name, value) in headers {
+        let low = name.ascii_lower_str()
+        if in_list(HOP_BY_HOP, low) { continue }
+        if !is_token(name) || !push_header(mut out, name, value) {
+            out.truncate(start)
+            return .None
+        }
+        if low == "content-length" { length = try std.num.parse_u64(value.trim()) }
+        if low == "date" { dated = true }
+    }
+    if !dated { out.push_bytes(http.date_header(std.sys.Clock.wall())) }
+    let empty = is_head || status == 204 || status == 304 || status < 200
+    let framing: Framing = if empty {
+        .Empty
+    } else if length is .Some(n) {
+        .Length(n)
+    } else if size is .Some(n) {
+        out.push_str("Content-Length: $n\r\n")
+        .Length(n)
+    } else if minor == 0 {
+        .Close
+    } else {
+        out.push_str("Transfer-Encoding: chunked\r\n")
+        .Chunked
+    }
+    let keep = keep_alive && framing != .Close
+    out.push_str(if keep { "Connection: keep-alive\r\nKeep-Alive: timeout=130\r\n\r\n" } else { "Connection: close\r\n\r\n" })
+    .Some(Reply { framing, keep_alive: keep })
+}
+
+priv fn is_token(name: str) -> bool {
+    if name.is_empty() { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let letter = (b | 0x20) >= 'a' && (b | 0x20) <= 'z'
+        if !(letter || (b >= '0' && b <= '9') || "!#$$%&'*+-.^_`|~".contains(std.text.from_utf8_lossy([b]))) { return false }
+    }
+    true
+}
+
+/// Adds a header line. HTTP can only carry characters that fit in one byte.
+priv fn push_header(mut out: std.bytes.Bytes, name: str, value: str) -> bool {
+    out.push_str(name)
+    out.push_str(": ")
+    for c in value.chars() {
+        if c > 0xff || (c < 0x20 && c != 9) || c == 0x7f { return false }
+        out.push_byte(c.to_u8())
+    }
+    out.push_str("\r\n")
+    true
+}
