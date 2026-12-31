@@ -85,6 +85,12 @@ jobs:
       WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
       WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
 
+  mac-server:
+    needs: [plan, desktop]
+    uses: ./.github/workflows/mac-server.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+
   build:
     outputs:
       digest: ${{ steps.build.outputs.digest }}
