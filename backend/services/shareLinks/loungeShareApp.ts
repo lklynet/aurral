@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import * as v from "valibot";
 import { SHARE_CORS_EXPOSE_HEADERS, shareCorsPreflightHeaders } from "../../../lib/connectCors.ts";
+import { isRecord } from "../../../lib/isRecord.ts";
 import type { AppEnv } from "../../middleware/requestUser.ts";
 import { validate } from "../../middleware/validate.ts";
 import { sendViaNode } from "../../routes/shared/sendViaNode.ts";
@@ -68,12 +69,21 @@ function readGuestToken(c: Context<AppEnv>) {
   return c.req.query("guest")?.trim() || null;
 }
 
+function readSocketAddress(envValue: unknown) {
+  if (!isRecord(envValue) || !isRecord(envValue.incoming) || !isRecord(envValue.incoming.socket)) {
+    return null;
+  }
+  return typeof envValue.incoming.socket.remoteAddress === "string"
+    ? envValue.incoming.socket.remoteAddress
+    : null;
+}
+
 function shareClientIp(c: Context<AppEnv>) {
   const fromVar = c.get("clientIp");
   if (fromVar) return fromVar;
   const forwarded = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for") || "";
   const first = forwarded.split(",")[0]?.trim();
-  return first || "unknown";
+  return first || readSocketAddress(c.env) || "unknown";
 }
 
 function handleShareLoungeError(c: Context<AppEnv>, error: unknown) {

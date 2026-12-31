@@ -34,6 +34,8 @@ import { planZip, zipStream } from "../zip.ts";
 declare function clearTimeout(timeout: NodeJS.Timeout | string | number | null | undefined): void;
 
 const MAX_TIMER_MS = 6 * 60 * 60 * 1000;
+// A new tunnel gets a new address that can take minutes to work, so keep the last one for a while.
+const IDLE_LINGER_MS = 30 * 60 * 1000;
 
 type LiveShareLink = NonNullable<ReturnType<typeof getLiveShareLink>>;
 type ResolvedShareTarget = NonNullable<ReturnType<typeof resolveShareTarget>>;
@@ -225,6 +227,7 @@ export function createShareApp() {
 
 let server: Server | null = null;
 let expiryTimer: NodeJS.Timeout | null = null;
+let idleSince: number | null = null;
 let syncing = Promise.resolve();
 
 function listen() {
@@ -256,11 +259,16 @@ function scheduleExpiry(nextExpiresAt: number | null) {
   expiryTimer.unref();
 }
 
+function hasActiveLoungesForShareListener() {
+  return !isLocalLoungeHosting() && loungeService.hasLiveLounges();
+}
+
 async function applySchedule() {
   const { count, nextExpiresAt } = getShareLinkSchedule();
   const activePeerShares = activeAcceptedGrantCount();
-  const activeLounges = !isLocalLoungeHosting() && loungeService.hasLiveLounges();
+  const activeLounges = hasActiveLoungesForShareListener();
   if (count > 0 || activePeerShares > 0 || activeLounges) {
+    idleSince = null;
     if (!server) {
       server = await listen();
       const address = server.address();
@@ -275,6 +283,13 @@ async function applySchedule() {
     }
     startShareTunnel(address.port);
   } else if (server) {
+    idleSince ??= Date.now();
+    const closeAt = idleSince + IDLE_LINGER_MS;
+    if (closeAt > Date.now()) {
+      scheduleExpiry(closeAt);
+      return;
+    }
+    idleSince = null;
     const current = server;
     server = null;
     await stopShareTunnel();
@@ -303,6 +318,9 @@ export async function stopShareListener() {
   clearTimeout(expiryTimer);
   expiryTimer = null;
   await syncing;
+  clearTimeout(expiryTimer);
+  expiryTimer = null;
+  idleSince = null;
   await stopShareTunnel();
   if (!server) return;
   const current = server;

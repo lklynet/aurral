@@ -63,6 +63,7 @@ describe("local lounge hosting", () => {
     assert.match(html, new RegExp(`data-lounge-base="/share/lounge/${token}"`));
     assert.match(html, /<script src="\/lounge-page\.js" defer><\/script>/);
     assert.match(html, /<link rel="stylesheet" href="\/lounge-page\.css" \/>/);
+    assert.match(html, /data-code-hint/);
     assert.match(html, /data-player-mode/);
     assert.match(html, /data-pm-close/);
     assert.match(html, /data-player-open-btn/);
