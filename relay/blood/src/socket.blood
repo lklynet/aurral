@@ -116,6 +116,7 @@ fn Relay.ws_message(mut r: Relay, slot: u64, opcode: u8, data: [u8]) needs { std
     let kind = if text { WS_DATA_TEXT } else { WS_DATA_BIN }
     if r.conns[slot].accepted {
         r.frame(t, kind, id, data)
+        if r.is_behind(t) { r.stall(slot) }
     } else if r.conns[slot].queued_frames < MAX_QUEUED_FRAMES && r.conns[slot].queued.len() + data.len + 19 <= MAX_QUEUED_BYTES {
         push_frame(mut r.conns[slot].queued, kind, id, data)
         r.conns[slot].queued_frames += 1
@@ -127,7 +128,7 @@ fn Relay.ws_message(mut r: Relay, slot: u64, opcode: u8, data: [u8]) needs { std
 }
 
 /// Handles a server's frame for a browser's WebSocket.
-fn Relay.client_frame(mut r: Relay, t: u64, id: u32, slot: u64, kind: u8, data: [u8]) needs { std.sys.Clock } {
+fn Relay.client_frame(mut r: Relay, t: u64, id: u32, slot: u64, kind: u8, data: [u8]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     match kind {
         WS_ACCEPTED => {
             r.conns[slot].accepted = true
@@ -139,6 +140,11 @@ fn Relay.client_frame(mut r: Relay, t: u64, id: u32, slot: u64, kind: u8, data: 
         },
         WS_DATA_TEXT | WS_DATA_BIN => {
             if !r.conns[slot].open { return }
+            // This browser has stopped reading, and there is no way to slow down one WebSocket.
+            if r.conns[slot].unsent() > r.config.max_response() {
+                r.drop(slot)
+                return
+            }
             // Browsers drop the connection over text that isn't valid UTF-8.
             let text = kind == WS_DATA_TEXT
             let fixed = if text && !is_utf8(data) { std.bytes.of_str(std.text.from_utf8_lossy(data)) } else { [] }

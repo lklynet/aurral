@@ -13,6 +13,10 @@ fn Relay.http_input(mut r: Relay, slot: u64) needs { std.sys.Net, std.sys.Poll, 
             r.watch(slot)
             return
         }
+        if r.conns[slot].unsent() > r.config.max_buffered {
+            r.conns[slot].held = true
+            return
+        }
         let rx = std.mem.replace(mut r.conns[slot].rx, std.bytes.Bytes.new())
         while rx.len() >= 2 && rx.byte(0) == '\r' && rx.byte(1) == '\n' { rx.consume(2) }
         let found = std.bytes.find(rx.view_of(), 0, rx.len(), b"\r\n\r\n")
@@ -71,10 +75,8 @@ fn Relay.eat_body(mut r: Relay, slot: u64) -> bool needs { std.sys.Net, std.sys.
         if t != NONE { r.frame(t, REQ_END, id, []) }
         return true
     }
-    if t != NONE && r.conns[t].unsent() > r.config.max_buffered {
-        r.conns[slot].reading = false
-        r.tunnels[t].stalled.push(r.name(slot))
-        r.watch(slot)
+    if r.is_behind(t) {
+        r.stall(slot)
         return false
     }
     more
@@ -140,7 +142,7 @@ fn Relay.request(mut r: Relay, slot: u64, request: Request, head: http.RequestHe
         r.reply(slot, 503, headers, "{\"error\":\"server_offline\",\"message\":\"This Aurral server is currently offline.\"}")
         return
     }
-    let id = r.tunnels[t].new_stream(slot, MAX_STREAMS) ?? {
+    let id = r.new_stream(t, slot) ?? {
         r.reply(slot, 503, [json], "{\"error\":\"tunnel_busy\"}")
         return
     }
@@ -150,6 +152,12 @@ fn Relay.request(mut r: Relay, slot: u64, request: Request, head: http.RequestHe
     let whole = r.tunnels[t].v2 && body == .None
     r.frame(t, if whole { REQ_HEAD_END } else { REQ_HEAD }, id, request.json(ip, true))
     if !whole && body == .None { r.frame(t, REQ_END, id, []) }
+}
+
+/// A stream on tunnel `t`, or `None` when it carries all it may or isn't taking anything in.
+priv fn Relay.new_stream(mut r: Relay, t: u64, slot: u64) -> Option<u32> {
+    if r.conns[t].unsent() > r.config.max_response() { return .None }
+    r.tunnels[t].new_stream(slot, MAX_STREAMS)
 }
 
 priv fn preflight(origin: str) -> Vec<(str, str)> {
@@ -215,7 +223,10 @@ fn Relay.upgrade(mut r: Relay, slot: u64, request: Request) needs { std.sys.Net,
             return
         }
         r.conns[slot].kind = .Visitor
+        // Nothing more is read until the ticket has been checked.
+        r.conns[slot].reading = false
         r.check_ticket(slot, ticket)
+        r.watch(slot)
         return
     }
     if path != "/ws" {
@@ -231,7 +242,7 @@ fn Relay.upgrade(mut r: Relay, slot: u64, request: Request) needs { std.sys.Net,
         r.refuse(slot, r.conns[slot].handshake.refusal)
         return
     }
-    let id = r.tunnels[t].new_stream(slot, MAX_STREAMS) ?? {
+    let id = r.new_stream(t, slot) ?? {
         r.refuse(slot, 503)
         return
     }

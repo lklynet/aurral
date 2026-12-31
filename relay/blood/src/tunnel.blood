@@ -64,6 +64,7 @@ fn Relay.register(mut r: Relay, slot: u64, ticket: Ticket) needs { std.sys.Net, 
     }
     r.conns[slot].kind = .Tunnel
     r.conns[slot].open = true
+    r.conns[slot].reading = true
     r.tunnels[slot] = Tunnel {
         slug: ticket.slug.clone(),
         instance: ticket.instance.clone(),
@@ -187,6 +188,10 @@ fn Relay.full(mut r: Relay, t: u64, id: u32, slot: u64, payload: [u8]) needs { s
     if r.conns[slot].head_sent { return }
     // A HEAD answer's length isn't its body's, so only the server can know it.
     if !r.begin(slot, head.status, head.headers, .Some(body.len)) {
+        r.reset(t, id, slot)
+        return
+    }
+    if body.len > r.config.max_response() {
         r.reset(t, id, slot)
         return
     }

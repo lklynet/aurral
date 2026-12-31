@@ -184,7 +184,10 @@ fn Relay.flush(mut r: Relay, slot: u64) needs { std.sys.Net, std.sys.Poll, std.s
     if r.fds[slot] is .Some(fd) {
         while r.conns[slot].sent < r.conns[slot].tx.len() {
             match (try std.sys.Net.send_from(fd, r.conns[slot].tx, r.conns[slot].sent)) {
-                .Ok(n) => { r.conns[slot].sent += n },
+                .Ok(n) => {
+                    r.conns[slot].sent += n
+                    r.conns[slot].touched = std.sys.Clock.now()
+                },
                 .Err(e) => {
                     failed = !(e.kind is std.sys.IoKind.WouldBlock) && !e.is_interrupted()
                     break
@@ -216,6 +219,10 @@ fn Relay.settle(mut r: Relay, slot: u64) needs { std.sys.Net, std.sys.Poll, std.
         r.conns[slot].tx.consume(sent)
         r.conns[slot].sent = 0
     }
+    if r.conns[slot].held && left <= r.config.max_buffered {
+        r.conns[slot].held = false
+        r.again.push(slot)
+    }
     if r.conns[slot].kind == .Tunnel && left <= r.config.max_buffered && !r.tunnels[slot].stalled.is_empty() {
         for name in std.mem.take(mut r.tunnels[slot].stalled) {
             if r.find(name) is .Some(s) {
@@ -228,10 +235,29 @@ fn Relay.settle(mut r: Relay, slot: u64) needs { std.sys.Net, std.sys.Poll, std.
     r.watch(slot)
 }
 
+/// Whether to take in more from this socket. Someone who sends without reading what comes back
+/// has to wait, or their answers would fill the memory. Tunnels get more room, so that an upload
+/// doesn't hold up everything the server sends.
+priv fn Relay.may_read(r: Relay, slot: u64) -> bool {
+    let room = if r.conns[slot].kind == .Tunnel { r.config.max_response() } else { r.config.max_buffered }
+    r.conns[slot].reading && r.conns[slot].unsent() <= room
+}
+
+/// Whether tunnel `t` is too far behind to take more from browsers.
+fn Relay.is_behind(r: Relay, t: u64) -> bool { t != NONE && r.conns[t].unsent() > r.config.max_buffered }
+
+/// Stops reading from `slot` until its tunnel catches up.
+fn Relay.stall(mut r: Relay, slot: u64) needs { std.sys.Poll } {
+    if !r.conns[slot].reading { return }
+    r.conns[slot].reading = false
+    r.tunnels[r.conns[slot].tunnel].stalled.push(r.name(slot))
+    r.watch(slot)
+}
+
 /// Asks the system for the events this socket needs now.
 fn Relay.watch(mut r: Relay, slot: u64) needs { std.sys.Poll } {
     let want = std.sys.Interest.empty()
-    if r.conns[slot].reading { want = want.with(.Readable) }
+    if r.may_read(slot) { want = want.with(.Readable) }
     if r.conns[slot].unsent() > 0 { want = want.with(.Writable) }
     if want == r.conns[slot].watching { return }
     r.conns[slot].watching = want
@@ -243,11 +269,15 @@ fn Relay.event(mut r: Relay, e: std.sys.PollEvent) needs { std.sys.Net, std.sys.
     let slot = r.find(e.token.raw) ?? return
     if e.writable { r.flush(slot) }
     if r.find(e.token.raw) is .None { return }
-    if !r.conns[slot].reading {
+    if !r.may_read(slot) {
         if e.error || e.hangup { r.drop(slot) }
         return
     }
     if !(e.readable || e.error || e.hangup) { return }
+    if !(e.error || e.hangup) && (r.conns[slot].kind == .Client || r.conns[slot].body != .None) && r.is_behind(r.conns[slot].tunnel) {
+        r.stall(slot)
+        return
+    }
     let got: Option<u64> = .None
     if r.fds[slot] is .Some(fd) {
         match (try std.sys.Net.recv_upto(fd, mut r.conns[slot].rx, READ_BYTES)) {

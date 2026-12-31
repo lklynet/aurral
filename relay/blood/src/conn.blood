@@ -29,6 +29,8 @@ struct Conn {
     sent: u64 = 0,
     dirty: bool = false,
     reading: bool = true,
+    /// Has requests in `rx` that wait until earlier answers have gone out.
+    held: bool = false,
     watching: std.sys.Interest = std.sys.Interest.of(.Readable),
     /// Closes once everything has been sent, and `half` when only the other side's end is missing.
     closing: bool = false,
