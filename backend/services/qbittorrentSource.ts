@@ -22,6 +22,7 @@ import {
   isProwlarrMusicQuery,
   rankUsenetReleases,
 } from "./downloadJobs/usenetReleaseSearch.ts";
+import { createSearchResultCache } from "./downloadJobs/searchResultCache.ts";
 import { trackSearchArtist } from "./downloadJobs/trackSearchQueries.ts";
 import { getPathMappings, resolveLocalPath } from "./pathMappings.ts";
 import { prowlarrClient } from "./prowlarrClient.ts";
@@ -32,6 +33,10 @@ import {
 import { getQualityProfile } from "./qualityProfile.ts";
 import { logger } from "./logger.ts";
 import { IMPORTED_TAG, qbittorrentClient, tagList } from "./qbittorrentClient.ts";
+
+type ProwlarrSearchRelease = Awaited<ReturnType<typeof prowlarrClient.search>>[number];
+
+export const torrentSearches = createSearchResultCache<ProwlarrSearchRelease>();
 
 const releaseData = v.object({
   downloadUrl: v.nullish(v.string()),
@@ -96,7 +101,12 @@ function releaseId(guid: string | null | undefined) {
   return new URLSearchParams(guid.slice(guid.indexOf("?") + 1)).get("xt") || guid;
 }
 
-async function searchReleases(album: AlbumQuery, upgrade: Upgrade, denied: ReadonlySet<string>) {
+async function searchReleases(
+  album: AlbumQuery,
+  upgrade: Upgrade,
+  denied: ReadonlySet<string>,
+  secondaryTypes: string[] | undefined,
+) {
   const indexers = await prowlarrClient.getEnabledTorrentIndexers();
   if (indexers.length === 0)
     throw new DownloadSourceError("Prowlarr has no torrent indexers turned on");
@@ -106,6 +116,7 @@ async function searchReleases(album: AlbumQuery, upgrade: Upgrade, denied: Reado
     artistName: album.artist,
     albumName: album.title,
     releaseTracks: album.tracks,
+    secondaryTypes,
   };
   const queries = buildUsenetSearchQueries(context, {
     musicSearch: musicIndexers.length > 0,
@@ -113,12 +124,14 @@ async function searchReleases(album: AlbumQuery, upgrade: Upgrade, denied: Reado
   });
   const errors: unknown[] = [];
   for (const query of queries) {
-    const releases = await prowlarrClient
-      .search(
-        query,
-        isProwlarrMusicQuery(query)
-          ? { protocol: "torrent", type: "music", indexers: musicIndexers }
-          : { protocol: "torrent", indexers },
+    const releases = await torrentSearches
+      .load(query, () =>
+        prowlarrClient.search(
+          query,
+          isProwlarrMusicQuery(query)
+            ? { protocol: "torrent", type: "music", indexers: musicIndexers }
+            : { protocol: "torrent", indexers },
+        ),
       )
       .catch((error: unknown) => {
         errors.push(error);
@@ -296,8 +309,6 @@ async function linkCompletedTorrentFiles(
   }
 }
 
-type ProwlarrSearchRelease = Awaited<ReturnType<typeof prowlarrClient.search>>[number];
-
 function tierFormatPrefix(tier: string | null) {
   return tier ? (tier.split("-")[0]?.toUpperCase() ?? null) : null;
 }
@@ -325,11 +336,13 @@ export const qbittorrentSource = {
   staging: "qbittorrent",
   manualInput: { label: "Search text", placeholder: "Artist and album" },
   albums: {
-    async search(album, { upgrade, denied }) {
-      const ranked = await searchReleases(album, upgrade, denied).catch((error: unknown) => {
-        if (error instanceof DownloadSourceError) throw error;
-        throw new DownloadSourceError(`Prowlarr search failed: ${failure(error)}`);
-      });
+    async search(album, { upgrade, denied, release }) {
+      const ranked = await searchReleases(album, upgrade, denied, release?.secondaryTypes).catch(
+        (error: unknown) => {
+          if (error instanceof DownloadSourceError) throw error;
+          throw new DownloadSourceError(`Prowlarr search failed: ${failure(error)}`);
+        },
+      );
       return ranked.map(({ raw, resolvedAlbumName }) => ({
         id: releaseId(raw.release.guid) || String(raw.downloadUrl),
         title: String(resolvedAlbumName),
