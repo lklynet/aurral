@@ -230,3 +230,38 @@ test("downloading a missing track of an unmonitored Aurral album monitors and qu
   assert.deepEqual(albumState().monitored, [false, false, true]);
   assert.equal(albumState().album?.monitored, false);
 });
+
+test("an album tagged with another artist than the song's singer keeps that artist's name only", async () => {
+  const singerMbid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1";
+  const filePath = path.join(musicRoot, "Disney", "Zoo (From Zootopia 2)", "Zoo.mp3");
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, "audio");
+  await scanMusicRoot({
+    rootPath: musicRoot,
+    source: "aurral",
+    filePaths: [filePath],
+    // deemix wrote the album's artist; Aurral knows the singer.
+    metadataReader: async () => ({
+      common: {
+        albumArtist: "Disney",
+        artist: "Shakira",
+        album: "Zoo (From Zootopia 2)",
+        title: "Zoo",
+      },
+      format: {},
+    }),
+    metadataEnricher: async () => ({
+      artistName: "Shakira",
+      artistMbid: singerMbid,
+      trackName: "Zoo",
+    }),
+  });
+  const albumArtist = db
+    .prepare<unknown[], { name: string; mbid: string | null }>(
+      `SELECT artist.name, artist.mbid FROM library_albums AS album
+       JOIN library_artists AS artist ON artist.id = album.artist_id
+       WHERE album.title = 'Zoo (From Zootopia 2)'`,
+    )
+    .get();
+  assert.deepEqual(albumArtist, { name: "Disney", mbid: null });
+});
