@@ -63,6 +63,7 @@ runs 90.0.0
 echo "::endgroup::"
 
 echo "::group::Update with the button"
+# shellcheck disable=SC2016
 "$HOME/.aurral/current/bin/node" -e '
   const Database = require("module").createRequire(process.argv[1])("better-sqlite3");
   const feed = { stable: { version: "90.1.0", url: "https://example.com", notes: [] }, nightly: null };
