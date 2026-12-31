@@ -206,7 +206,7 @@ footer a:hover,
 .link:not(.go):hover,
 .asset:hover,
 #release:hover,
-#copy:hover {
+.copy:hover {
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
@@ -972,7 +972,14 @@ details p {
   padding: 2cqw;
   overflow: auto;
 }
-#copy,
+#server .format {
+  margin-top: 1.4em;
+}
+#server pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.copy,
 .files .link {
   font-weight: 750;
 }
