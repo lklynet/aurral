@@ -190,9 +190,11 @@ test("iPhones and Safari get a song they can start before it has all arrived", a
 
   const endless = Buffer.from(song);
   const list = endless.indexOf("trun") + 4;
-  endless.writeUInt32BE(0x1, list);
+  endless.writeUInt32BE(0x201, list);
   endless.writeUInt32BE(0xffffffff, list + 4);
-  for (const unusual of [song.subarray(0, song.length - 10), endless]) {
+  const overrun = Buffer.from(song);
+  overrun.writeUInt32BE(4, list + 4);
+  for (const unusual of [song.subarray(0, song.length - 10), endless, overrun]) {
     clearPreviews();
     song = unusual;
     const { bytes } = await play(iPhone);

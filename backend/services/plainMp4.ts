@@ -65,11 +65,11 @@ function readFragment(data: Buffer, moof: Box, usualDuration: number): Fragment 
   const traf = only(data, moof, "traf");
   const duration = defaultDuration(data, only(data, traf, "tfhd"), usualDuration);
   const trun = only(data, traf, "trun");
-  const next = numbersFrom(data, trun.start);
+  // Reading past the end of the list throws, so a wrong count can't run on.
+  const next = numbersFrom(data.subarray(0, trun.end), trun.start);
   const has = next();
   const count = next();
   if (!(has & 0x1) || !(has & 0x200)) throw new Error("Unsupported samples");
-  if (count * 4 > trun.end - trun.start) throw new Error("Incomplete samples");
   const start = moof.at + next();
   if (has & 0x4) next();
   const sizes: number[] = [];
