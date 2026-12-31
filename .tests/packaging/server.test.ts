@@ -213,16 +213,17 @@ exit 1`,
       const manifest = path.join(starter, "package.json");
       const json = fs.readFileSync(manifest, "utf8");
       fs.writeFileSync(manifest, json.replace('"0.0.0"', '"3.6.0"'));
-      // npx puts a folder with this link first on the PATH.
+      // `npm install -g` can put this link beside the system's own commands, such as in /usr/bin.
       const bin = path.join(dir, "node_modules/.bin");
       fs.mkdirSync(bin);
+      execFileSync("sh", ["-c", 'ln -sf /bin/* /usr/bin/* "$1"', "sh", bin]);
       fs.symlinkSync("../aurral/aurral.js", path.join(bin, "aurral"));
       const npx = (...args: string[]) =>
         spawnSync(process.execPath, [path.join(bin, "aurral"), ...args], {
           encoding: "utf8",
           env: {
             HOME: home,
-            PATH: `${bin}:/usr/bin:/bin`,
+            PATH: bin,
             AURRAL_RELEASES_URL: `file://${dir}/releases`,
           },
         });

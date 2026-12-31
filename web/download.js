@@ -129,19 +129,25 @@ function showRelease(release) {
     const asset = release?.assets?.find((file) => file.name.endsWith("-" + link.dataset.asset));
     link.href = asset?.browser_download_url || releaseLink.href;
   }
+  showInstall(release);
 }
 
-function showServer(release) {
+function showInstall(release) {
   const nightly = channel === "nightly";
-  // Releases before 3.6.0 have no server.
-  document.querySelector('[aria-controls="server"]').hidden =
-    release && !release.assets.some((file) => file.name.startsWith("aurral-server-"));
+  const version = release?.tag_name.slice(1) ?? "<nightly version>";
   install.textContent = install.textContent.replace(
     /\| .*/,
-    nightly && release ? `| AURRAL_VERSION=${release.tag_name.slice(1)} sh` : "| sh",
+    nightly ? `| AURRAL_VERSION=${version} sh` : "| sh",
   );
   // npm only has stable versions.
   document.getElementById("npx").hidden = nightly;
+}
+
+// Releases before 3.6.0 have no server.
+function showServerTab(release) {
+  const tab = document.querySelector('[aria-controls="server"]');
+  tab.hidden = release && !release.assets.some((file) => file.name.startsWith("aurral-server-"));
+  if (tab.hidden && tab.getAttribute("aria-pressed") === "true") selectSystem(device || "macos");
 }
 
 function selectChannel(value) {
@@ -170,7 +176,7 @@ function selectChannel(value) {
   cache.get(value).then((release) => {
     if (channel === value) {
       showRelease(release);
-      showServer(release);
+      showServerTab(release);
     }
     if (!release) cache.delete(value);
   });

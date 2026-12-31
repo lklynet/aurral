@@ -10,14 +10,6 @@ const self = fileURLToPath(import.meta.url);
 const installed = path.join(os.homedir(), ".aurral", "current", "aurral");
 const command = process.argv.length > 2 ? process.argv.slice(2) : ["serve"];
 
-const isSelf = (/** @type {string} */ folder) => {
-  try {
-    return fs.realpathSync(path.join(folder, "aurral")) === fs.realpathSync(self);
-  } catch {
-    return false;
-  }
-};
-
 if (process.platform === "win32") {
   console.error("The Aurral server runs on Linux and Mac. For Windows, get Aurral Desktop:");
   console.error("https://aurral.org/download");
@@ -30,13 +22,9 @@ if (!fs.existsSync(installed)) {
     stdio: "inherit",
     env: {
       ...process.env,
-      // The installer stops when it finds another `aurral`, and this is one.
-      PATH: (process.env.PATH ?? "")
-        .split(":")
-        .filter((folder) => !isSelf(folder))
-        .join(":"),
       AURRAL_VERSION: process.env.AURRAL_VERSION || version,
-      AURRAL_FROM_NPM: "1",
+      // The installer stops when it finds another `aurral`, unless it is this one.
+      AURRAL_FROM_NPM: fs.realpathSync(self),
     },
   });
   if (install.status !== 0) process.exit(install.status ?? 1);
