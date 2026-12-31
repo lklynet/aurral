@@ -285,6 +285,22 @@ test("a folder named with artwork, an edition, bonus tracks, or a format holds t
   }
 });
 
+test("a folder written Vol. holds the release the catalogue calls Volume", () => {
+  const album = manifestFor("Lowlands, Volume 2", "The Band", [
+    [1, 1, "First"],
+    [1, 2, "Second"],
+  ]);
+  const decide = (folder: string) =>
+    selectSoulseekAlbumFolder(
+      results("peer", `The Band\\${folder}`, ["01 - First", "02 - Second"], album),
+      jobsFor(album),
+      { manifest: album },
+    ).decision;
+  assert.equal(decide("Lowlands, Vol. 2"), "selectable");
+  assert.equal(decide("Lowlands Vol 2 [FLAC]"), "selectable");
+  assert.equal(decide("Highlands, Vol. 2"), "skip");
+});
+
 test("Various Artists and a band named Live keep their folders, and the band's live album does not", () => {
   const mix = manifestFor(
     "Awesome Mix Vol. 1",

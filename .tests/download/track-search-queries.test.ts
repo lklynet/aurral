@@ -194,6 +194,11 @@ test("an album grab searches for the album and never for a track title", () => {
   assert.ok(queries.every((query) => !query.includes("Paranoid Android")));
 });
 
+test("Volume and Vol. name the same album, and another number does not", () => {
+  assert.equal(isSameCoreAlbum("Lowlands, Vol. 2 (Deluxe Edition)", "Lowlands, Volume 2"), true);
+  assert.equal(isSameCoreAlbum("Lowlands, Vol. 1", "Lowlands, Volume 2"), false);
+});
+
 test("an album titled only in symbols or emoji is the same album only by those symbols", () => {
   for (const title of ["+", "=", "×", "÷", "−", "👋"]) {
     assert.equal(isSameCoreAlbum(title, title), true, title);

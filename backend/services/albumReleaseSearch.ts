@@ -7,6 +7,8 @@ import {
 } from "./downloadJobs/trackSearchQueries.ts";
 import { getFileName, splitSceneArtistTitle } from "./trackMatching/candidateNormalizer.ts";
 import {
+  albumLabelText,
+  albumMatchText,
   MATCH_POLICY,
   normalizeMatchText,
   parseListingTitle,
@@ -23,12 +25,7 @@ import {
   type ReleaseManifestTrack,
 } from "./releaseManifest.ts";
 import { judgeRelease, judgeReleaseExact, releaseHolds } from "./trackMatching/releaseJudge.ts";
-import {
-  coreAlbumTitle,
-  discFolderNumber,
-  inOtherScript,
-  labelSpells,
-} from "./trackMatching/titleText.ts";
+import { discFolderNumber, inOtherScript, labelSpells } from "./trackMatching/titleText.ts";
 
 const MAX_FOLDER_CANDIDATES = 3;
 
@@ -74,11 +71,11 @@ function prepareManifestSearch(manifest: ReleaseManifest): PreparedManifestSearc
       ),
     ];
     prepared = {
-      albumName: normalizeMatchText(coreAlbumTitle(manifest.title)),
+      albumName: albumMatchText(manifest.title),
       names,
       artistMatchers: names.map((name) => ({
         name,
-        key: normalizeMatchText(name),
+        key: albumLabelText(name),
         prefix: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+[-–—]\\s+`, "iu"),
       })),
     };
@@ -90,7 +87,7 @@ function prepareManifestSearch(manifest: ReleaseManifest): PreparedManifestSearc
 function folderLabels(folder: SoulseekFolder) {
   return String(folder.directoryPath || "")
     .split(/[\\/]/)
-    .map(normalizeMatchText);
+    .map(albumLabelText);
 }
 
 function folderArtist(labels: string[], matchers: PreparedManifestSearch["artistMatchers"]) {
