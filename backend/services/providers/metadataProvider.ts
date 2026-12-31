@@ -66,6 +66,7 @@ import {
   coreAlbumTitle,
   isSilenceTrack,
   withoutFeaturedArtists,
+  withArabicNumerals,
 } from "../trackMatching/titleText.ts";
 import {
   artistCreditSchema,
@@ -2386,7 +2387,8 @@ export async function resolveAlbumByArtistAndTitle({
 }) {
   const core = coreAlbumTitle(albumTitle);
   const titled = (title: string) =>
-    scoreTextMatch(title, albumTitle) >= 85 || scoreTextMatch(coreAlbumTitle(title), core) >= 85;
+    scoreTextMatch(title, albumTitle) >= 85 ||
+    scoreTextMatch(withArabicNumerals(coreAlbumTitle(title)), withArabicNumerals(core)) >= 85;
   const tried = new Set<string>();
   let artistFailure: unknown = null;
   const artist = artistMbid
