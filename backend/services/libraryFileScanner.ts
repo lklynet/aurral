@@ -1087,6 +1087,24 @@ function upsertIndexedTrackRow(params: {
   });
 }
 
+// Filing an album lists its other songs, unwatched, before their files arrive. A
+// song Aurral then downloads lands on that listed row and keeps its old flag. A
+// song that already had a file keeps the choice the person made for it.
+const downloadedTrackFileStmt = db.prepare<[number], { 1: number }>(
+  "SELECT 1 FROM library_media_files WHERE track_id = ? AND source = 'aurral' LIMIT 1",
+);
+const watchTrackStmt = db.prepare<[number]>(
+  "UPDATE library_tracks SET monitored = 1 WHERE id = ? AND monitored = 0",
+);
+const watchAlbumTrackStmt = db.prepare<[number, number]>(
+  "UPDATE library_album_tracks SET monitored = 1 WHERE album_id = ? AND track_id = ? AND monitored = 0",
+);
+
+function watchDownloadedSong(albumId: number, trackId: number) {
+  watchTrackStmt.run(trackId);
+  watchAlbumTrackStmt.run(albumId, trackId);
+}
+
 function persistIndexedAlbumAndTrack(params: {
   source: string;
   filePath: string;
@@ -1133,6 +1151,9 @@ function persistIndexedAlbumAndTrack(params: {
         : "keep",
     syncSearch: params.effectiveSyncSearch,
   });
+  if (params.source === "aurral" && monitored && !downloadedTrackFileStmt.get(track.id)) {
+    watchDownloadedSong(album.id, track.id);
+  }
   const media = upsertLibraryMediaFile({
     trackId: track.id,
     albumId: album.id,
