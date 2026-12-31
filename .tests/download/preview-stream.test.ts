@@ -182,6 +182,8 @@ test("iPhones and Safari get a song they can start before it has all arrived", a
   const middle = await play(iPhone, "bytes=1000000-1500000");
   assert.deepEqual(middle.bytes, plain.subarray(1_000_000, 1_500_001));
   assert.deepEqual((await play("AppleCoreMedia/1.0.0.23B85 (iPhone)")).bytes, plain);
+  const aurralIos = "Aurral/1 CFNetwork/3860.700.2 Darwin/25.6.0";
+  assert.deepEqual((await play(aurralIos)).bytes, plain);
   assert.equal(asked, loaded);
 
   const { bytes: original } = await play(chrome);
