@@ -15,7 +15,6 @@ const [
   { dbOps },
   { downloadTracker },
   { getDownloadClient },
-  { deemixSource },
   { ytdlpSource },
   slskd,
   { processSourcePipelinePayload },
@@ -25,7 +24,6 @@ const [
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/services/downloadJobs/downloadTracker.ts"),
   () => import("../../backend/services/download/downloadClientSettings.ts"),
-  () => import("../../backend/services/deemixSource.ts"),
   () => import("../../backend/services/ytdlpSource.ts"),
   () => import("../../backend/services/downloadPipeline.ts"),
   () => import("../../backend/services/download/sourcePipeline.ts"),
@@ -35,7 +33,7 @@ afterAll(() => cleanupIsolatedState(state));
 
 type SearchingClient = { search: (query: string) => Promise<unknown[]> };
 
-const sources = [deemixSource, ytdlpSource];
+const sources = [ytdlpSource];
 for (const contract of sources) {
   const source = contract.id;
   test(`${source} searches beyond denied results without altering denial history`, async () => {
@@ -46,8 +44,7 @@ for (const contract of sources) {
     );
     assert.ok(jobId != null);
     downloadTracker.recordDeniedSource(jobId, source, "denied");
-    const client: SearchingClient =
-      source === "deemix" ? getDownloadClient("deemix") : getDownloadClient("ytdlp");
+    const client: SearchingClient = getDownloadClient("ytdlp");
     const original = client.search;
     let searches = 0;
     client.search = async () => [
@@ -97,10 +94,7 @@ for (const contract of sources) {
     await mkdir(staging, { recursive: true });
     const filePath = join(staging, "First.flac");
     await writeFile(filePath, "not audio");
-    const client: SearchingClient =
-      source === "deemix" ? getDownloadClient("deemix") : getDownloadClient("ytdlp");
-    if (source === "deemix")
-      vi.spyOn(getDownloadClient("deemix"), "removeFromQueue").mockImplementation(async () => true);
+    const client: SearchingClient = getDownloadClient("ytdlp");
     const helpers = { failOrTryNextSource: async () => null };
     await processSourcePipelinePayload(
       {

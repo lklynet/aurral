@@ -69,7 +69,7 @@ function storedMetadata(jobId: string | null) {
 }
 
 function useOnlySources(t: import("vite-plus/test").TestContext, ...sources: string[]) {
-  for (const id of ["slskd", "deemix", "ytdlp", "nzbget", "sabnzbd"] as const) {
+  for (const id of ["slskd", "ytdlp", "nzbget", "sabnzbd"] as const) {
     vi.spyOn(getDownloadClient(id), "isConfigured").mockImplementation(() => sources.includes(id));
   }
 }

@@ -70,12 +70,6 @@ export const defaultData = {
         stagingPath: "",
         cookiesPath: "",
       },
-      deemix: {
-        enabled: false,
-        url: "",
-        bitrate: 9,
-        priority: 15,
-      },
       metadata: {
         baseUrl: "",
       },

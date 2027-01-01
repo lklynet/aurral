@@ -43,7 +43,6 @@ const INTEGRATION_KEYS = [
   "sabnzbd",
   "qbittorrent",
   "ytdlp",
-  "deemix",
   "metadata",
   "general",
   "google",
@@ -235,25 +234,6 @@ function normalizeSabnzbdPatch(
   return null;
 }
 
-function normalizeDeemixPatch(
-  integrations: StoredIntegrations,
-  currentSettings: AppSettings,
-): string | null {
-  const deemix = asObject(integrations.deemix);
-  if (!deemix) return null;
-  const nextDeemix = { ...(currentSettings.integrations.deemix || {}), ...deemix };
-  const url = normalizeOptionalExternalUrl(nextDeemix.url, "deemix URL");
-  if (!url.ok) return url.error;
-  nextDeemix.url = url.url;
-  nextDeemix.enabled = nextDeemix.enabled === true;
-  const bitrate = Number.parseInt(String(nextDeemix.bitrate), 10);
-  nextDeemix.bitrate = [1, 3, 9].includes(bitrate) ? bitrate : 9;
-  nextDeemix.priority = clampedInteger(nextDeemix.priority, 1, 1000, 15);
-  nextDeemix.albumPriority = optionalPriority(nextDeemix.albumPriority);
-  integrations.deemix = nextDeemix;
-  return null;
-}
-
 function normalizeYtdlpPatch(
   integrations: StoredIntegrations,
   currentSettings: AppSettings,
@@ -315,7 +295,6 @@ function normalizeIntegrationPatch(
     normalizeNzbgetPatch,
     normalizeSlskdPatch,
     normalizeSabnzbdPatch,
-    normalizeDeemixPatch,
     normalizeYtdlpPatch,
   ];
   for (const normalize of normalizers) {

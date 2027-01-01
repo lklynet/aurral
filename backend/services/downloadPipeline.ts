@@ -60,9 +60,7 @@ import {
   type SourcePayload,
 } from "./download/sourcePipeline.ts";
 import { contractSource, nativeDownloadSource } from "./download/nativeSources.ts";
-import { isNzbSource } from "./usenetClientCommon.ts";
 import { removeLegacyUsenetDownload } from "./usenetSource.ts";
-import { removeLegacyDeemixDownload } from "./deemixSource.ts";
 import { recordTrackJobFailed, recordTrackJobWaiting } from "./aurralHistoryService.ts";
 import { SourceBusyError, type DownloadSource } from "./download/downloadSource.ts";
 import { finalizeQualityUpgradeFailure } from "./qualityUpgradeOutcome.ts";
@@ -94,11 +92,6 @@ export type PipelinePayload = PipelineStep &
     parked?: boolean;
     waitsForSlskd?: boolean;
   };
-
-const removeLegacyDownload = (payload: PipelinePayload) =>
-  isNzbSource(payload.source)
-    ? removeLegacyUsenetDownload(payload)
-    : payload.source === "deemix" && removeLegacyDeemixDownload(payload);
 
 type SourceFields = Partial<
   Pick<
@@ -711,7 +704,7 @@ async function resolveAlbumGrabReleaseStep(
 async function dispatchContractSourceStep(
   payload: Parameters<typeof processSourcePipelinePayload>[0],
 ): Promise<PipelinePayload | null> {
-  if (await removeLegacyDownload(payload)) {
+  if (payload.source === "usenet" && (await removeLegacyUsenetDownload(payload))) {
     return { ...payload, ...sourceSearchReset(), source: payload.source };
   }
   const native = nativeDownloadSource(payload.source);

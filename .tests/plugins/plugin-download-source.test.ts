@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { parseFile, updateFile } from "music-metadata/node";
 import * as v from "valibot";
 import { afterAll, afterEach, beforeEach, test, vi, type TestContext } from "vite-plus/test";
 import {
@@ -39,6 +40,7 @@ const [
   { resolveDownloadRoot },
   { approveBlockedJob },
   { activePlugin, pluginInput },
+  { readAurralIdentity },
 ] = await setupIsolatedBackend(
   "plugin-download-source",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -60,6 +62,7 @@ const [
   () => import("../../backend/services/downloadPaths.ts"),
   () => import("../../backend/services/downloadJobs/blockedJobReview.ts"),
   () => import("../../backend/services/plugins/pluginStore.ts"),
+  () => import("../../backend/services/downloadUtils.ts"),
 );
 
 const SOURCE = `let polls = 0;
@@ -68,7 +71,7 @@ const REVIEW = {
   details: [{ label: "Sample rate", value: "96 kHz" }, { label: "Cutoff", value: "22.05 kHz" }],
 };
 export default { downloadSource: {
-  search: ({ track }) => [{ id: "t1", title: track.title, artist: track.artist, album: track.album, durationMs: 1000, format: "flac", source: "tape", data: { file: "t1.flac" } }],
+  search: ({ settings, track }) => [{ id: "t1", title: track.title, artist: track.artist, album: settings.otherAlbum || track.album, durationMs: 1000, format: "flac", source: "tape", data: { file: "t1.flac" } }],
   download: async ({ settings, result, directory }) => {
     const { copyFile } = await import("node:fs/promises");
     if (settings.escape) return { path: settings.fixture };
@@ -149,6 +152,7 @@ async function installSource(
         { key: "review", label: "Review", type: "boolean" },
         { key: "lost", label: "Lost", type: "boolean" },
         { key: "filed", label: "Filed", type: "text" },
+        { key: "otherAlbum", label: "Other album", type: "text" },
       ],
     }),
   );
@@ -570,6 +574,60 @@ test("a plugin source can send a track that passes every check to review, and ap
     const approved = trackedJob(downloadTracker, jobId);
     assert.equal(approved.status, "done");
     await access(String(approved.finalPath));
+    downloadTracker.removeJob(jobId);
+  }
+});
+
+test("a track a plugin took from another album keeps the tags of the album it came from, also when approved from review", async () => {
+  const fixture = await writeFlacFixture(
+    path.join(fixtureDir, "source.flac"),
+    { title: "Night Drive", artist: "Glass Coast", album: "Road Songs" },
+    { seconds: 1 },
+  );
+  await updateFile(fixture, {
+    albumArtist: "Various Artists",
+    compilation: true,
+    date: "2020",
+    trackNumber: 8,
+    trackTotal: 12,
+  });
+  const trackMbid = "5d7d5e5b-3e0a-4b83-9a43-6b2fa2a1d6a1";
+  for (const review of [false, true]) {
+    await installSource({ fixture, review, otherAlbum: "Road Songs" });
+    const jobId = createTrackedJob(
+      downloadTracker,
+      {
+        artistName: "Glass Coast",
+        trackName: "Night Drive",
+        albumName: "Lowlands",
+        releaseYear: "2024",
+        trackNumber: 3,
+        durationMs: 1000,
+        trackMbid,
+      },
+      `plugin-other-album-${review}`,
+    );
+    let next: Parameters<typeof processPipelinePayload>[0] | null = {
+      jobId,
+      phase: "search",
+      source: "plugin:tapes",
+    };
+    while (next) next = await processPipelinePayload(next);
+    if (review) assert.equal((await approveBlockedJob(jobId)).status, 200);
+    const job = trackedJob(downloadTracker, jobId);
+    assert.equal(job.status, "done", String(job.error));
+    assert.equal(job.albumName, "Lowlands");
+    const parsed = await parseFile(job.finalPath);
+    assert.partialDeepStrictEqual(parsed.common, {
+      album: "Road Songs",
+      albumArtist: "Various Artists",
+      compilation: true,
+      trackNumber: 8,
+      trackTotal: 12,
+      year: 2020,
+      mbRecordingId: trackMbid,
+    });
+    assert.equal(readAurralIdentity(parsed)?.trackMbid, trackMbid);
     downloadTracker.removeJob(jobId);
   }
 });

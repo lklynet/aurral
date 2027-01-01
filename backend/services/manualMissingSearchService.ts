@@ -39,9 +39,8 @@ const AUDIO_EXTENSIONS = new Set([
   ".wma",
 ]);
 const ALBUM_ONLY_NATIVE_SOURCES = new Set(["usenet", "qbittorrent"]);
-const URL_CAPABLE_SOURCES = new Set(["ytdlp", "deemix"]);
+const URL_CAPABLE_SOURCES = new Set(["ytdlp"]);
 const SLSKD_MANUAL_INPUT = { label: "Search text", placeholder: "Artist and track" };
-const DEEZER_NUMERIC_ID = /^\d{1,20}$/u;
 const RELEASE_CODEC_PATTERN = /\b(flac|alac|wav|aiff|aif|ape|mp3|aac|m4a|opus|ogg|wma)\b/iu;
 
 const siblingFailedAlbumCountStmt = db.prepare<[string, string, string], { total: number }>(
@@ -456,33 +455,6 @@ function ytdlpResultView(raw: Record<string, unknown>): Omit<ManualSearchResultV
   };
 }
 
-function deemixResultView(raw: Record<string, unknown>): Omit<ManualSearchResultView, "id"> {
-  const durationMs =
-    positiveNumber(raw.durationMs) ??
-    (positiveNumber(raw.durationSec) ? Math.round(Number(raw.durationSec) * 1000) : null);
-  const id = text(raw.id);
-  const numericId = DEEZER_NUMERIC_ID.test(id) ? id : null;
-  const format = text(raw.format).toUpperCase() || null;
-  const bitrate = positiveNumber(raw.bitrate);
-  const qualityRank = qualityRankFromAudio({ format, bitrate, bitDepth: null, sampleRate: null });
-  return {
-    ...emptyResultExtras("track"),
-    title: text(raw.title) || "Untitled result",
-    subtitle: [text(raw.artist), text(raw.album), text(raw.year)].filter(Boolean).join(" · "),
-    details: [
-      format || "",
-      bitrate ? `${bitrate} kbps` : "",
-      formatDuration(durationMs ? durationMs / 1000 : 0),
-    ].filter(Boolean),
-    format,
-    qualityRank,
-    bitrate,
-    durationMs,
-    previewable: Boolean(numericId),
-    externalUrl: numericId ? `https://www.deezer.com/track/${numericId}` : null,
-  };
-}
-
 function formatSeederCount(seeders: number | null) {
   if (seeders === null) return "";
   return `${seeders} seeder${seeders === 1 ? "" : "s"}`;
@@ -561,7 +533,6 @@ function resultView(
 ): Omit<ManualSearchResultView, "id"> {
   if (source === "slskd") return slskdResultView(raw);
   if (source === "ytdlp") return ytdlpResultView(raw);
-  if (source === "deemix") return deemixResultView(raw);
   if (ALBUM_ONLY_NATIVE_SOURCES.has(source)) return releaseResultView(source, raw);
   if (isSourceContractId(source)) return contractResultView(raw, kind);
   return {

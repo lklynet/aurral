@@ -3,6 +3,8 @@ import type { ServiceName } from "./services/index.ts";
 
 type Coverage = { by: ServiceName | "core" } | { missing: string };
 
+const MOVED = "a plugin now, so its old settings only wait to be moved";
+
 // What in Eden exercises each integration Aurral has settings for. "core" is part of
 // every Eden. A new integration fails the typecheck here until it has an entry: a
 // service that covers it, or the reason Eden can't.
@@ -16,8 +18,8 @@ const integrationCoverage = {
   ytdlp: { by: "core" },
   metadata: { by: "core" },
   general: { by: "core" },
-  tidarr: { missing: "Tidarr is a plugin now, and its old settings only wait to be moved" },
-  deemix: { missing: "deemix downloads from a Deezer account" },
+  tidarr: { missing: MOVED },
+  deemix: { missing: MOVED },
   google: { missing: "Google sign-in needs a Google account" },
 } satisfies Record<keyof (typeof integrationSettingsSchema)["entries"], Coverage>;
 

@@ -192,7 +192,7 @@ test("album assignment fills only verified sibling jobs and never reuses a file"
       assignDownloadedAlbumFiles({
         jobs,
         filePaths: [...paths, requireFixture(paths[0]), join(root, "missing.flac")],
-        source: "deemix",
+        source: "plugin:tapes",
         manifest,
         verified,
         parseAudio: parseFrom(parsed),

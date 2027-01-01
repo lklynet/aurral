@@ -64,13 +64,6 @@ function normalizeDownloadIntegrations(raw: StoredIntegrations | undefined) {
       cookiesPath: "",
       ...raw?.ytdlp,
     },
-    deemix: {
-      enabled: false,
-      url: "",
-      bitrate: 9,
-      priority: 15,
-      ...raw?.deemix,
-    },
   };
 }
 

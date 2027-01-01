@@ -1,25 +1,46 @@
 import path from "node:path";
+import * as v from "valibot";
 import { dbOps } from "../../db/helpers/index.ts";
 import type { StoredIntegrations } from "../../db/helpers/settings.ts";
+import { http } from "../../../lib/http.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { logger } from "../logger.ts";
 import { getPathMappings, resolveLocalPath } from "../pathMappings.ts";
+import { normalizeBaseUrl } from "../usenetClientCommon.ts";
 import { installOfficialPlugin } from "./pluginInstaller.ts";
 import { refreshInstalledPlugins, updatePlugin } from "./pluginService.ts";
 import { ALBUM_PRIORITY, readPlugin, type PluginSettingValues } from "./pluginStore.ts";
 
-export const MOVED_INTEGRATIONS = ["tidarr"] as const;
+const DEEMIX_TIMEOUT_MS = 10_000;
+
+export const MOVED_INTEGRATIONS = ["tidarr", "deemix"] as const;
 type MovedIntegration = (typeof MOVED_INTEGRATIONS)[number];
-type StoredTidarr = NonNullable<StoredIntegrations["tidarr"]>;
+type FillPlugin = (stored: StoredIntegrations) => Promise<PluginSettingValues>;
+
+const deemixSettings = v.object({
+  settings: v.object({ downloadLocation: v.pipe(v.string(), v.trim(), v.nonEmpty()) }),
+});
 
 // Integrations that were built in and are now official plugins, each with how its old settings
 // fill the plugin's. Their settings stay readable until every install has moved.
-const MOVES = {
-  tidarr: ({ url = "", apiKey = "" }: StoredTidarr): PluginSettingValues => ({
-    url,
-    apiKey,
+const MOVES: Record<MovedIntegration, FillPlugin> = {
+  tidarr: async ({ tidarr }) => ({
+    url: tidarr?.url ?? "",
+    apiKey: tidarr?.apiKey ?? "",
     folder: folderSeenHere("tidarr", "/downloads"),
   }),
+  deemix: async ({ deemix }) => {
+    const url = normalizeBaseUrl(deemix?.url);
+    const response = await http.get(`${url}/api/getSettings`, {
+      timeoutMs: DEEMIX_TIMEOUT_MS,
+    });
+    const { downloadLocation } = v.parse(deemixSettings, response.data).settings;
+    return {
+      url,
+      bitrate: deemix?.bitrate === 3 || deemix?.bitrate === 1 ? String(deemix.bitrate) : "9",
+      folder: folderSeenHere("deemix", downloadLocation),
+    };
+  },
 };
 
 export const isMovedIntegration = (id: unknown): id is MovedIntegration =>
@@ -41,10 +62,11 @@ const isInUse = (id: MovedIntegration) => {
 export const integrationsWaitingToMove = () => MOVED_INTEGRATIONS.filter(isInUse);
 
 async function turnOnPlugin(id: MovedIntegration) {
-  const stored = dbOps.getSettings().integrations[id];
+  const { integrations } = dbOps.getSettings();
+  const stored = integrations[id];
   await refreshInstalledPlugins();
   if (!stored || readPlugin(id)?.enabled) return;
-  const settings = MOVES[id](stored);
+  const settings = await MOVES[id](integrations);
   if (!readPlugin(id)?.manifest) await installOfficialPlugin(id);
   updatePlugin(id, {
     enabled: true,

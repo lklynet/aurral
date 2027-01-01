@@ -215,7 +215,6 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     SABnzbd: { item: "sabnzbd", keywords: "Usenet download client category" },
     qBittorrent: { item: "qbittorrent", keywords: "torrent download client category" },
     "yt-dlp": { item: "ytdlp", keywords: "YouTube download client staging cookies" },
-    deemix: { item: "deemix", keywords: "Deezer download client bitrate" },
     Prowlarr: {
       item: "prowlarr",
       keywords: "indexers indexer manager search usenet torrent routing priority connections",
