@@ -27,6 +27,7 @@ import { LoungeProvider } from "./contexts/LoungeContext";
 import { DownloadPlaybackProvider } from "./contexts/DownloadPlayback";
 import { ShareProvider } from "./contexts/ShareContext";
 import { XCircle } from "./components/icons";
+import CrashScreen from "./components/CrashScreen";
 import StatusWarning from "./components/StatusWarning";
 import { DotLoader } from "./components/DotLoader";
 import { useDiscoveryStatus } from "./hooks/useDiscoveryStatus";
@@ -413,7 +414,14 @@ const Connect =
     : () => null;
 
 const appRoutes = createRoutesFromElements(
-  <Route element={<AppContent />}>
+  <Route
+    element={<AppContent />}
+    errorElement={
+      <div className="app-loading app-loading--screen">
+        <CrashScreen />
+      </div>
+    }
+  >
     {!GUEST && (
       <Route
         path="/sso/complete"
@@ -436,97 +444,102 @@ const appRoutes = createRoutesFromElements(
         />
       )}
       <Route element={<ProtectedLayout />}>
-        <Route path="/" element={<DiscoverPage />} />
-        <Route path="/search" element={<SearchResultsPage />} />
-        <Route
-          path="/discover/playlists/:provider/:playlistId"
-          element={<BrowsePlaylistDetailPage />}
-        />
-        <Route path="/discover/explore" element={<DiscoverPlaylistsPage explore />} />
-        <Route path="/discover/explore/:categoryId" element={<DiscoverPlaylistCategoryPage />} />
-        <Route path="/discover/playlists" element={<DiscoverPlaylistsPage />} />
-        <Route path="/discover/playlists/:categoryId" element={<DiscoverPlaylistCategoryPage />} />
-        <Route path="/discover/releases" element={<ReleasesPage />} />
-        <Route path="/discover/trending" element={<TrendingPage />} />
-        <Route path="/discover/trending/genres/:genreId" element={<TrendingGenrePage />} />
-        <Route path="/shows" element={<Navigate to="/shows/all" replace />} />
-        <Route path="/shows/:filter" element={<ShowsPage />} />
-        <Route path="/discover/recommended/:view?" element={<LegacyRecommendationsRedirect />} />
-        <Route
-          path="/library/playlists"
-          element={
-            <PermissionRoute permission="accessPlaylists">
-              <PlaylistsPage />
-            </PermissionRoute>
-          }
-        />
-        <Route
-          path="/library/playlists/:playlistId"
-          element={
-            <PermissionRoute permission="accessPlaylists">
-              <PlaylistDetailPage />
-            </PermissionRoute>
-          }
-        />
-        <Route path="/album/:ref" element={<AlbumPage />} />
-        <Route path="/favorites" element={<FavoritesPage />} />
-        <Route path="/library/favorites" element={<LegacyFavoritesRedirect />} />
-        <Route
-          path="/playlists"
-          element={
-            <PermissionRoute permission="accessPlaylists">
-              <PlaylistRedirect />
-            </PermissionRoute>
-          }
-        />
-        <Route path="/artist/:mbid/albums" element={<ArtistReleaseListPage mode="releases" />} />
-        <Route path="/artist/:mbid/release/:ref" element={<LegacyAlbumRedirect />} />
-        <Route
-          path="/artist/:mbid/appears-on"
-          element={<ArtistReleaseListPage mode="appearsOn" />}
-        />
-        <Route path="/artist/:mbid" element={<ArtistDetailsPage />} />
-        <Route path="/label/:mbid" element={<LabelPage />} />
-        <Route path="/go/:kind" element={<ResolveLinkPage />} />
-        {!GUEST && (
-          <>
-            <Route path="/discover/bridge" element={<SongBridgePage />} />
-            <Route path="/library/album/:ref" element={<LegacyAlbumRedirect />} />
-            <Route path="/library/artist/:artistId" element={<ArtistDetailsPage />} />
+        <Route errorElement={<CrashScreen />}>
+          <Route path="/" element={<DiscoverPage />} />
+          <Route path="/search" element={<SearchResultsPage />} />
+          <Route
+            path="/discover/playlists/:provider/:playlistId"
+            element={<BrowsePlaylistDetailPage />}
+          />
+          <Route path="/discover/explore" element={<DiscoverPlaylistsPage explore />} />
+          <Route path="/discover/explore/:categoryId" element={<DiscoverPlaylistCategoryPage />} />
+          <Route path="/discover/playlists" element={<DiscoverPlaylistsPage />} />
+          <Route
+            path="/discover/playlists/:categoryId"
+            element={<DiscoverPlaylistCategoryPage />}
+          />
+          <Route path="/discover/releases" element={<ReleasesPage />} />
+          <Route path="/discover/trending" element={<TrendingPage />} />
+          <Route path="/discover/trending/genres/:genreId" element={<TrendingGenrePage />} />
+          <Route path="/shows" element={<Navigate to="/shows/all" replace />} />
+          <Route path="/shows/:filter" element={<ShowsPage />} />
+          <Route path="/discover/recommended/:view?" element={<LegacyRecommendationsRedirect />} />
+          <Route
+            path="/library/playlists"
+            element={
+              <PermissionRoute permission="accessPlaylists">
+                <PlaylistsPage />
+              </PermissionRoute>
+            }
+          />
+          <Route
+            path="/library/playlists/:playlistId"
+            element={
+              <PermissionRoute permission="accessPlaylists">
+                <PlaylistDetailPage />
+              </PermissionRoute>
+            }
+          />
+          <Route path="/album/:ref" element={<AlbumPage />} />
+          <Route path="/favorites" element={<FavoritesPage />} />
+          <Route path="/library/favorites" element={<LegacyFavoritesRedirect />} />
+          <Route
+            path="/playlists"
+            element={
+              <PermissionRoute permission="accessPlaylists">
+                <PlaylistRedirect />
+              </PermissionRoute>
+            }
+          />
+          <Route path="/artist/:mbid/albums" element={<ArtistReleaseListPage mode="releases" />} />
+          <Route path="/artist/:mbid/release/:ref" element={<LegacyAlbumRedirect />} />
+          <Route
+            path="/artist/:mbid/appears-on"
+            element={<ArtistReleaseListPage mode="appearsOn" />}
+          />
+          <Route path="/artist/:mbid" element={<ArtistDetailsPage />} />
+          <Route path="/label/:mbid" element={<LabelPage />} />
+          <Route path="/go/:kind" element={<ResolveLinkPage />} />
+          {!GUEST && (
+            <>
+              <Route path="/discover/bridge" element={<SongBridgePage />} />
+              <Route path="/library/album/:ref" element={<LegacyAlbumRedirect />} />
+              <Route path="/library/artist/:artistId" element={<ArtistDetailsPage />} />
 
-            <Route path="/library/album-artists" element={<LegacyAlbumArtistsRedirect />} />
-            <Route path="/library/:section?" element={<LibraryPage />} />
-            <Route
-              path="/flows"
-              element={
-                <PermissionRoute permission="accessFlows">
-                  <FlowsPage />
-                </PermissionRoute>
-              }
-            />
-            <Route
-              path="/flows/:flowId"
-              element={
-                <PermissionRoute permission="accessFlows">
-                  <FlowDetailPage />
-                </PermissionRoute>
-              }
-            />
+              <Route path="/library/album-artists" element={<LegacyAlbumArtistsRedirect />} />
+              <Route path="/library/:section?" element={<LibraryPage />} />
+              <Route
+                path="/flows"
+                element={
+                  <PermissionRoute permission="accessFlows">
+                    <FlowsPage />
+                  </PermissionRoute>
+                }
+              />
+              <Route
+                path="/flows/:flowId"
+                element={
+                  <PermissionRoute permission="accessFlows">
+                    <FlowDetailPage />
+                  </PermissionRoute>
+                }
+              />
 
-            <Route path="/wrapped" element={<WrappedPage />} />
-            <Route path="/friends/:handle" element={<FriendPage />} />
-            <Route path="/people/:username" element={<PersonPage />} />
-            <Route
-              path="/blocklist"
-              element={<Navigate to="/?settings=listening/blocklist" replace />}
-            />
-            <Route path="/share/import" element={<ShareImportPage />} />
-            <Route path="/plugins/:pluginId/*" element={<PluginPage />} />
-            <Route path="/plugins/:pluginId" element={<PluginPage />} />
+              <Route path="/wrapped" element={<WrappedPage />} />
+              <Route path="/friends/:handle" element={<FriendPage />} />
+              <Route path="/people/:username" element={<PersonPage />} />
+              <Route
+                path="/blocklist"
+                element={<Navigate to="/?settings=listening/blocklist" replace />}
+              />
+              <Route path="/share/import" element={<ShareImportPage />} />
+              <Route path="/plugins/:pluginId/*" element={<PluginPage />} />
+              <Route path="/plugins/:pluginId" element={<PluginPage />} />
 
-            <Route path="/activity/:view?" element={<ActivityPage />} />
-          </>
-        )}
+              <Route path="/activity/:view?" element={<ActivityPage />} />
+            </>
+          )}
+        </Route>
       </Route>
       <Route
         path="*"

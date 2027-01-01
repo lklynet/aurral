@@ -214,6 +214,28 @@ async function titleFindsPlayingSong(page: Page, { path, titles }: Playlist) {
   }
 }
 
+async function brokenPageKeepsThePlayer(page: Page, { path, titles }: Playlist) {
+  const shows = "**/src/pages/ShowsPage.tsx*";
+  await page.route(shows, (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: 'export default function ShowsPage() { throw new Error("Broken by Eden"); }',
+    }),
+  );
+  const title = titles[1] ?? "";
+  await page.goto(web + path);
+  await row(page, title).hover();
+  await button(page, `Play ${title}`).click();
+  await button(player(page), "Pause").waitFor();
+  await page.getByRole("link", { name: "Shows", exact: true }).click();
+  const crash = page.getByRole("heading", { name: "This page stopped working" });
+  await crash.waitFor();
+  assert.ok(await button(player(page), "Pause").isVisible(), "the crash stopped the song");
+  await page.getByRole("link", { name: "Discover", exact: true }).first().click();
+  await crash.waitFor({ state: "detached" });
+  await page.unroute(shows);
+}
+
 async function panelKeepsItsWidth(page: Page) {
   const size = page.viewportSize();
   assert.ok(size);
@@ -363,6 +385,7 @@ test("a listener keeps control of the queue, player and playlists in a real brow
       await sortSurvivesRemoval(page, playlist);
       await optionalColumnsAreRemembered(page, playlist);
       await titleFindsPlayingSong(page, playlist);
+      await brokenPageKeepsThePlayer(page, playlist);
       await panelKeepsItsWidth(page);
       await dialogsOpenAboveThePlayer(page, playlist);
     });
