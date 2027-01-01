@@ -354,8 +354,8 @@ function resolveCandidateFilenameTitle(
       .reduce<string | null>(
         (kept, option) =>
           kept === null ||
-          titleSimilarity(trackRequest.trackName, option) >
-            titleSimilarity(trackRequest.trackName, kept)
+          titleSimilarity(trackRequest.trackName, option, trackRequest.releaseYear) >
+            titleSimilarity(trackRequest.trackName, kept, trackRequest.releaseYear)
             ? option
             : kept,
         null,
