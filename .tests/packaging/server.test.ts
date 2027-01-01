@@ -388,7 +388,7 @@ while :; do sleep 0.05; done`,
 case "$*" in *is-active*) [ -f "${root}/active" ] ;; esac`,
       );
       writeScript(path.join(bin, "loginctl"), linger ? "exit 0" : "exit 1");
-      writeScript(path.join(bin, "journalctl"), 'echo "the reason"');
+      writeScript(path.join(bin, "journalctl"), 'echo "the reason"; echo "$*" >&2');
       const aurral = (...args: string[]) =>
         spawnSync(path.join(root, "aurral"), args, {
           encoding: "utf8",
@@ -434,6 +434,37 @@ case "$*" in *is-active*) [ -f "${root}/active" ] ;; esac`,
         /the reason\naurral: Aurral 3\.6\.0 stopped while it was starting/,
       );
       assert.match(calls(), /stop aurral\n$/);
+    });
+
+    test("status says whether it runs, and logs shows its messages", () => {
+      const { root, aurral } = setup();
+      const before = aurral("status");
+      assert.equal(before.status, 1);
+      assert.match(before.stderr, /isn't running in the background\. To start it: aurral up/);
+      aurral("up");
+      assert.match(aurral("status").stderr, /has stopped\. To see why: aurral logs/);
+      fs.writeFileSync(path.join(root, "active"), "");
+      const running = aurral("status");
+      assert.equal(running.status, 0, running.stderr);
+      assert.match(running.stdout, /running in the background/);
+
+      const logs = aurral("logs");
+      assert.equal(logs.stdout, "the reason\n");
+      assert.doesNotMatch(logs.stderr, /-f\b/);
+      assert.match(aurral("logs", "--follow").stderr, /-f\b/);
+      writeScript(path.join(root, "stand-ins/journalctl"), "exit 0");
+      assert.match(aurral("logs").stderr, /can't read its messages\. Try: sudo journalctl/);
+      assert.equal(aurral("status", "--follow").status, 2);
+    });
+
+    test("status says when a running server doesn't answer", () => {
+      const { root, aurral, service } = setup({ answers: false });
+      fs.mkdirSync(path.dirname(service), { recursive: true });
+      fs.writeFileSync(service, "");
+      fs.writeFileSync(path.join(root, "active"), "");
+      const result = aurral("status");
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /running but doesn't answer/);
     });
 
     test("changes nothing when the port is taken", () => {
@@ -516,9 +547,12 @@ esac`,
 
     test("starts at login, restarts, and stops", () => {
       const { home, aurral, service, loaded } = setup();
+      assert.match(aurral("logs").stderr, /no messages yet/);
       const first = aurral("up");
       assert.equal(first.status, 0, first.stderr);
       assert.match(first.stdout, /starts when you log in/);
+      assert.equal(aurral("status").status, 0);
+      assert.equal(aurral("logs").stdout, "the reason\n");
       assert.match(fs.readFileSync(service, "utf8"), /A&amp;B\/\.aurral\/current\/aurral</);
       assert.equal(aurral("up").status, 0);
       assert.ok(fs.existsSync(path.join(home, ".aurral/aurral.log.old")));

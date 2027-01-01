@@ -39,11 +39,13 @@ On a server with a public address, passwords and the setup link travel unencrypt
 | ----------------------- | ---------------------------------------------------------------------------- |
 | `aurral up`             | Runs Aurral in the background. Run it again to restart or to change options. |
 | `aurral down`           | Stops it, and stops it from starting by itself.                              |
+| `aurral status`         | Shows whether it's running in the background, and where to open it.          |
+| `aurral logs`           | Shows its latest messages. Add `--follow` to keep showing new ones.          |
 | `aurral serve`          | Runs it in this terminal until you press **Ctrl+C**.                         |
 | `aurral update`         | [Updates it](#update).                                                       |
 | `aurral reset-password` | [Resets the admin password](/admin/users/#reset-the-admin-password).         |
 
-On Linux, `aurral up` runs a systemd service in your own account. To follow its messages, run `journalctl --user -u aurral -f`. If your system doesn't use systemd, start `aurral serve` from the service manager it has.
+On Linux, `aurral up` runs a systemd service in your own account. If your system doesn't use systemd, start `aurral serve` from the service manager it has.
 
 ## On a Mac
 
@@ -53,8 +55,6 @@ On Linux, `aurral up` runs a systemd service in your own account. To follow its 
 - Keep the Mac from sleeping in **System Settings > Energy**. Aurral can't answer while it sleeps.
 
 macOS may ask to let Aurral find devices on your network or open a folder. Allow both, or Aurral can't reach your other servers or your music.
-
-To follow its messages, run `tail -f ~/.aurral/aurral.log`.
 
 ## Options
 
