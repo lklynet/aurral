@@ -1,6 +1,9 @@
 import { albumIsMonitored } from "../albumOwnership.ts";
 import { monitoredTrackAnywhereCondition, monitoredTrackCondition } from "../monitoring.ts";
 import type { LibraryArtistsRow } from "../../db/rows.ts";
+import { nativeNameSql } from "../../config/library-search-index.ts";
+import { isOwnKey } from "../../../lib/ownKey.ts";
+import { hasNonAscii } from "../../../lib/searchText.ts";
 import type { LibraryStatus } from "../../../lib/libraryStatus.ts";
 import { utcDay } from "../../../lib/releaseDate.ts";
 import {
@@ -48,8 +51,21 @@ export type LibraryArtistAggregateRow = LibraryArtistPageRow & {
 
 export const escapeLike = (value: string) => value.replace(/[\\%_]/g, "\\$&");
 
-export function likeFilter(fields: readonly string[], query: string): PageSql {
+const NATIVE_FIELDS = {
+  "artist.name": nativeNameSql("artist"),
+  "album.title": nativeNameSql("album"),
+  "track.title": nativeNameSql("track"),
+};
+
+// Words under three letters, as many Japanese and Chinese names are, are too
+// short for the search index, so this also looks at original names.
+export function likeFilter(names: readonly string[], query: string): PageSql {
   const pattern = `%${escapeLike(query)}%`;
+  const fields = hasNonAscii(query)
+    ? names.flatMap((name) =>
+        isOwnKey(NATIVE_FIELDS, name) ? [name, NATIVE_FIELDS[name]] : [name],
+      )
+    : names;
   return {
     sql: `(${fields.map((field) => `lower(coalesce(${field}, '')) LIKE ? ESCAPE '\\'`).join(" OR ")})`,
     parameters: fields.map(() => pattern),

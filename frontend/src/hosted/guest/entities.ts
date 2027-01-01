@@ -39,6 +39,7 @@ function artistPage(data: NormalizedArtist, mode?: string) {
   return {
     id: data.id,
     name: data.name,
+    ...(data.nativeName && { nativeName: data.nativeName }),
     "sort-name": data.sortName,
     disambiguation: data.disambiguation,
     "type-id": null,
@@ -105,6 +106,7 @@ function tracks(
       mbid: id,
       title: t.title,
       trackName: t.title,
+      ...(t.nativeTitle && { nativeTitle: t.nativeTitle }),
       trackNumber: position,
       discNumber,
       discTitle: release.media.find((m) => m.position === discNumber)?.name || null,

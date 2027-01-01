@@ -15,6 +15,7 @@ import {
   setLibraryArtistMbid,
 } from "../../../services/libraryMediaStore.ts";
 import { recordCatalogGenres } from "../../../services/libraryCatalogGenres.ts";
+import { recordAlbumNames, recordArtistNames } from "../../../services/libraryCatalogNames.ts";
 import {
   getAlbumByMbid,
   getArtistByMbid,
@@ -31,6 +32,15 @@ const providerUnavailable = { error: "Could not reach the metadata provider. Try
 
 const matchQuery = v.object({ q: v.optional(v.pipe(v.string(), v.trim())) });
 const mbidInput = v.object({ mbid: v.optional(v.nullable(v.string())) });
+
+// Matching can replace the original name of a row with its English one.
+const nameNow = (table: "library_artists" | "library_albums", id: number) =>
+  db
+    .prepare<[number], string>(
+      `SELECT ${table === "library_artists" ? "name" : "title"} FROM ${table} WHERE id = ?`,
+    )
+    .pluck()
+    .get(id) ?? "";
 
 const readMbid = (raw: string | null | undefined) =>
   typeof raw === "string" ? raw.trim().toLowerCase() : null;
@@ -151,12 +161,11 @@ export default new Hono<AppEnv>()
         return c.json({ error: "A MusicBrainz artist ID or null is required" }, 400);
       }
       let musicbrainzName = null;
-      let matchedArtistGenres: string[] | null = null;
+      let matchedArtist: Awaited<ReturnType<typeof getArtistByMbid>> | null = null;
       if (mbid) {
         try {
-          const fetchedArtist = await getArtistByMbid(mbid);
-          musicbrainzName = fetchedArtist.name || null;
-          matchedArtistGenres = fetchedArtist.genres;
+          matchedArtist = await getArtistByMbid(mbid);
+          musicbrainzName = matchedArtist.name || null;
         } catch (error) {
           if (isMetadataNotFoundError(error)) {
             return c.json({ error: "MusicBrainz has no artist with that ID" }, 404);
@@ -167,14 +176,15 @@ export default new Hono<AppEnv>()
       const result = setLibraryArtistMbid(artistId, mbid);
       const { artist } = result;
       if (!artist) return c.json({ error: "Artist not found" }, 404);
-      if (mbid && matchedArtistGenres) {
-        recordCatalogGenres("artist", mbid, matchedArtistGenres);
+      if (mbid && matchedArtist) {
+        recordCatalogGenres("artist", mbid, matchedArtist.genres);
+        recordArtistNames([{ ...matchedArtist, id: mbid }]);
       }
       return c.json(
         {
           id: artist.id,
           mbid: artist.mbid,
-          name: artist.name,
+          name: nameNow("library_artists", artist.id),
           musicbrainzName,
           merged: Boolean(result.mergedArtistId),
         },
@@ -218,12 +228,11 @@ export default new Hono<AppEnv>()
         return c.json({ error: "A MusicBrainz release group ID or null is required" }, 400);
       }
       let musicbrainzTitle = null;
-      let matchedAlbumGenres: string[] | null = null;
+      let matchedAlbum: Awaited<ReturnType<typeof getAlbumByMbid>> | null = null;
       if (mbid) {
         try {
-          const fetchedAlbum = await getAlbumByMbid(mbid);
-          musicbrainzTitle = fetchedAlbum.title || null;
-          matchedAlbumGenres = fetchedAlbum.genres;
+          matchedAlbum = await getAlbumByMbid(mbid);
+          musicbrainzTitle = matchedAlbum.title || null;
         } catch (error) {
           if (isMetadataNotFoundError(error)) {
             return c.json({ error: "MusicBrainz has no release group with that ID" }, 404);
@@ -244,13 +253,14 @@ export default new Hono<AppEnv>()
         }
         return c.json({ error: "Album not found" }, 404);
       }
-      if (mbid && matchedAlbumGenres) {
-        recordCatalogGenres("album", mbid, matchedAlbumGenres);
+      if (mbid && matchedAlbum) {
+        recordCatalogGenres("album", mbid, matchedAlbum.genres);
+        recordAlbumNames(mbid, matchedAlbum);
       }
       return c.json(
         {
           id: result.album.id,
-          title: result.album.title,
+          title: nameNow("library_albums", result.album.id),
           releaseGroupMbid: result.album.release_group_mbid,
           musicbrainzTitle,
           merged: result.merged,

@@ -30,7 +30,6 @@ import {
 } from "./core.ts";
 import {
   albumGenrePredicate,
-  escapeLike,
   likeFilter,
   pageLimit,
   pageMediaExists,
@@ -356,8 +355,9 @@ function queryArtistPageIds(
   const conditions = [media.sql];
   const parameters = [...media.parameters];
   if (normalizedQuery) {
-    conditions.push("lower(artist.name) LIKE ? ESCAPE '\\'");
-    parameters.push(`%${escapeLike(normalizedQuery)}%`);
+    const filter = likeFilter(["artist.name"], normalizedQuery);
+    conditions.push(filter.sql);
+    parameters.push(...filter.parameters);
   }
   return db
     .prepare<unknown[], { id: number }>(

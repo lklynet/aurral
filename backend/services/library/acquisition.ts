@@ -44,6 +44,7 @@ import {
 } from "../libraryMediaStore.ts";
 import { getLibraryForTrackIds, invalidateLibraryQueryCache } from "../libraryQueryService.ts";
 import { recordCatalogGenres } from "../libraryCatalogGenres.ts";
+import { recordAlbumNames } from "../libraryCatalogNames.ts";
 import { scheduleLibraryScan } from "../libraryScanWorker.ts";
 import { logger } from "../logger.ts";
 import { clearAlbumMonitoringExclusion } from "../monitoringStore.ts";
@@ -54,7 +55,11 @@ import {
 } from "../providers/metadataProvider.ts";
 import { listsEveryTrack } from "../providers/metadataRanking.ts";
 import { scheduleReleaseMetadataRefresh } from "../releaseMetadataSync.ts";
-import { chooseLibraryRelease, chooseRequestedRelease } from "../releaseResolver.ts";
+import {
+  albumTrackArtistNameFor,
+  chooseLibraryRelease,
+  chooseRequestedRelease,
+} from "../releaseResolver.ts";
 import { isSilenceTrack, isUnknownTitle } from "../trackMatching/titleText.ts";
 import {
   albumEditionForArtist,
@@ -692,15 +697,6 @@ function setAlbumMonitored(album: LibraryAlbumRecord, monitored: boolean) {
   invalidateLibraryQueryCache({ persistedGenres: false });
 }
 
-function albumTrackArtistNameFor(group: NormalizedAlbum) {
-  const artists = new Map<string | null | undefined, string>(
-    group.artists.map((artist) => [artist.id, artist.name]),
-  );
-  const compilation = isVariousArtistsCredit(artists.get(group.artistId), group.artistId);
-  return (track: { artistId?: string | null }) =>
-    (compilation && artists.get(track.artistId)) || null;
-}
-
 function listAlbumRelease(
   album: LibraryAlbumRecord,
   group: NormalizedAlbum,
@@ -1074,6 +1070,7 @@ function saveValidatedAlbum(
     monitorMode: resolveAlbumMonitorMode(options, userRequest, existing?.id),
   });
   recordCatalogGenres("album", normalizedAlbumMbid, metadata.genres);
+  recordAlbumNames(normalizedAlbumMbid, metadata);
   return albumRecord;
 }
 
@@ -1720,6 +1717,7 @@ export async function setAlbumEdition(albumId: string, releaseMbid: string) {
     }
     const artist = current.artists.find((entry) => entry.id === currentAlbum.artistId) ?? null;
     listAlbumRelease(currentAlbum, group, release, albumEditionForArtist(artist));
+    recordAlbumNames(currentAlbum.releaseGroupMbid, group);
     const retag = await retagLibraryAlbum(currentAlbum.id, group, release);
     return { success: true as const, releaseMbid: release.id, retag };
   });
@@ -1789,6 +1787,7 @@ export async function refreshAlbumTags(albumId: string) {
         adopt: true,
       });
     }
+    recordAlbumNames(currentAlbum.releaseGroupMbid, group);
     const retag = await retagLibraryAlbum(currentAlbum.id, group, release);
     if (retag.updated > 0) {
       syncRefreshedArtistName(artist, group);

@@ -3,8 +3,17 @@ import { searchDocument, searchKey } from "../../lib/searchText.ts";
 import { genreNameSql } from "./library-genre-index.ts";
 import { effectivePlayableGenresCteSql } from "../services/libraryQuery/effectiveGenres.ts";
 
-const SEARCH_INDEX_VERSION = "6";
+const SEARCH_INDEX_VERSION = "7";
 const GENRE_STATS_SETTING_PREFIX = "libraryGenreStats:";
+
+// Looking for the key as text first spares parsing the metadata of every row
+// that has no original name, which is nearly all of them.
+export const nativeNameSql = (entity: "artist" | "album" | "track") => {
+  const key = entity === "artist" ? "nativeName" : "nativeTitle";
+  const metadata = `${entity}.metadata_json`;
+  return `CASE WHEN instr(${metadata}, '"${key}"') AND json_valid(${metadata})
+    THEN json_extract(${metadata}, '$.${key}') END`;
+};
 
 const genreMediaFilter = (sourceFilter: string | null, availableOnly: boolean) => {
   const filters: string[] = [];
@@ -164,7 +173,7 @@ export const populateLibrarySearchDocuments = (db: Database.Database) => {
     INSERT INTO library_search_documents
       (entity_kind, entity_id, title, artist_name, album_name, title_key, search_text)
     SELECT 'artist', artist.id, artist.name, '', '',
-      aurral_search_key(artist.name), aurral_search_document(artist.name)
+      aurral_search_key(artist.name), aurral_search_document(artist.name, ${nativeNameSql("artist")})
     FROM library_artists AS artist;
 
     INSERT INTO library_search_documents
@@ -176,7 +185,9 @@ export const populateLibrarySearchDocuments = (db: Database.Database) => {
       trim(coalesce(artist.name, '') || ' ' || coalesce(album.album_artist, '')),
       '',
       aurral_search_key(album.title),
-      aurral_search_document(album.title, artist.name, album.album_artist)
+      aurral_search_document(
+        album.title, ${nativeNameSql("album")}, artist.name, ${nativeNameSql("artist")}, album.album_artist
+      )
     FROM library_albums AS album
     JOIN library_artists AS artist ON artist.id = album.artist_id;
 
@@ -191,9 +202,12 @@ export const populateLibrarySearchDocuments = (db: Database.Database) => {
       aurral_search_key(track.title),
       aurral_search_document(
         track.title,
+        ${nativeNameSql("track")},
         track.artist_name,
         group_concat(DISTINCT artist.name || char(31)),
+        group_concat(DISTINCT ${nativeNameSql("artist")} || char(31)),
         group_concat(DISTINCT album.title || char(31)),
+        group_concat(DISTINCT ${nativeNameSql("album")} || char(31)),
         group_concat(DISTINCT album.album_artist || char(31))
       )
     FROM library_tracks AS track

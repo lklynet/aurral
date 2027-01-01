@@ -114,6 +114,7 @@ registerShutdownHandler(() => {
 const LIBRARY_CACHE_INVALIDATION_EVENTS = new Set([
   "library_scan_completed",
   "library_genres_updated",
+  "library_names_updated",
   "friend_libraries_updated",
 ]);
 

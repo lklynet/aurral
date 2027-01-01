@@ -228,6 +228,7 @@ export function buildArtistBase(
   return {
     id: resolvedMbid,
     name: fields.name,
+    ...(metadataArtist?.nativeName && { nativeName: metadataArtist.nativeName }),
     "sort-name": fields.sortName,
     disambiguation: fields.disambiguation,
     "type-id": null,

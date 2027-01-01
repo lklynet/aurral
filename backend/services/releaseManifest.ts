@@ -94,6 +94,7 @@ function parseTrack(track: ManifestTrackInput, index: number) {
   return {
     index,
     title: text(track.title),
+    nativeTitle: text(track.nativeTitle),
     trackNumber: positive(track.trackPosition ?? track.trackNumber),
     discNumber: positive(track.mediumNumber ?? track.discNumber) || 1,
     durationMs: positive(track.durationMs),
@@ -235,24 +236,32 @@ const isOfficialRelease = (release: { status?: unknown } | null | undefined) =>
 const isPseudoRelease = (release: { status?: unknown } | null | undefined) =>
   text(release?.status).toLowerCase() === "pseudo-release";
 
-function officialPseudoAliases(
+// Peers name files in either language, so a release also answers to the
+// original titles, and a pseudo-release to the titles it translates.
+function titleAliases(
   group: ManifestGroupInput,
   release: ManifestReleaseInput,
   manifestTitle: string,
 ) {
+  const titleKey = normalizeMatchText(manifestTitle);
+  const pseudo = officialPseudoTitles(group, release);
+  return {
+    albumAliases: unique([release.nativeTitle, group.nativeTitle, ...pseudo.albumTitles]).filter(
+      (title) => normalizeMatchText(title) !== titleKey,
+    ),
+    trackTitlesByRecording: pseudo.trackTitlesByRecording,
+  };
+}
+
+function officialPseudoTitles(group: ManifestGroupInput, release: ManifestReleaseInput) {
   if (!isPseudoRelease(release)) {
     return {
-      albumAliases: [] as string[],
+      albumTitles: [] as string[],
       trackTitlesByRecording: new Map<string, string[]>(),
     };
   }
   const officialReleases = (group.releases || []).filter(isOfficialRelease);
-  const titleKey = normalizeMatchText(manifestTitle);
-  const albumAliases = unique([
-    text(group.title),
-    ...officialReleases.map((entry) => entry.title),
-  ]).filter((title) => normalizeMatchText(title) !== titleKey);
-
+  const albumTitles = [group.title, ...officialReleases.map((entry) => entry.title)];
   const trackTitlesByRecording = new Map<string, string[]>();
   for (const official of officialReleases) {
     for (const track of official.tracks || []) {
@@ -271,7 +280,7 @@ function officialPseudoAliases(
       }
     }
   }
-  return { albumAliases, trackTitlesByRecording };
+  return { albumTitles, trackTitlesByRecording };
 }
 
 // The boundary parser for the exact edition a download must deliver. It takes
@@ -300,11 +309,7 @@ export function toReleaseManifest(
   const { artistNames, compilation, creditFor } = buildManifestArtistContext(group, release);
   const groupTitle = text(group.title);
   const manifestTitle = text(release.title || release.albumName || groupTitle);
-  const { albumAliases, trackTitlesByRecording } = officialPseudoAliases(
-    group,
-    release,
-    manifestTitle,
-  );
+  const { albumAliases, trackTitlesByRecording } = titleAliases(group, release, manifestTitle);
   return {
     releaseMbid,
     releaseGroupMbid: text(group.id || release.releaseGroupMbid) || null,
@@ -316,14 +321,15 @@ export function toReleaseManifest(
     secondaryTypes: unique(group.secondaryTypes || []),
     tracks: tracks.map((track, index) => {
       const trackKey = normalizeMatchText(track.title);
-      const titleAliases = unique(
-        [track.recordingMbid, ...track.recordingMbidAliases]
+      const otherTitles = unique([
+        track.nativeTitle,
+        ...[track.recordingMbid, ...track.recordingMbidAliases]
           .map(id)
           .flatMap((recording) => trackTitlesByRecording.get(recording) || []),
-      ).filter((alias) => normalizeMatchText(alias) !== trackKey);
+      ]).filter((alias) => normalizeMatchText(alias) !== trackKey);
       return {
         title: track.title,
-        ...(titleAliases.length && { titleAliases }),
+        ...(otherTitles.length && { titleAliases: otherTitles }),
         ...creditFor(track),
         durationMs: track.durationMs,
         pressingDurationsMs: otherLengths[index],

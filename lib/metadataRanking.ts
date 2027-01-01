@@ -364,11 +364,15 @@ function tally<T, K>(releases: T[], key: (release: T) => K) {
   return counts;
 }
 
+type Titled = { title?: string | null; nativeTitle?: string | null };
+
+const originalTitle = (entry: Titled) => getNormalizedText(entry.nativeTitle || entry.title);
+
 // Translated editions that each add a local song can outnumber the original, so
 // the releases that carry the album's own title decide when there are any.
-function releasesWithAlbumTitle(pool: NormalizedRelease[], albumTitle: unknown) {
-  const title = getNormalizedText(albumTitle);
-  const titled = title ? pool.filter((release) => getNormalizedText(release.title) === title) : [];
+function releasesWithAlbumTitle(pool: NormalizedRelease[], album: Titled) {
+  const title = originalTitle(album);
+  const titled = title ? pool.filter((release) => originalTitle(release) === title) : [];
   return titled.length > 0 ? titled : pool;
 }
 
@@ -382,7 +386,7 @@ function releasesWithAlbumTitle(pool: NormalizedRelease[], albumTitle: unknown) 
 // that keeps every standard track and is at most twice as long, which leaves
 // out box sets.
 export function selectAlbumRelease(
-  album: { title?: string | null; releases?: NormalizedRelease[] } | null | undefined,
+  album: (Titled & { releases?: NormalizedRelease[] }) | null | undefined,
   { edition = "standard" }: { edition?: string | null } = {},
 ) {
   const releases = Array.isArray(album?.releases) ? album.releases : [];
@@ -395,7 +399,7 @@ export function selectAlbumRelease(
     (release) => String(release.status || "").toLowerCase() === "official",
   );
   const pool = official.length > 0 ? official : candidates;
-  const standardPool = releasesWithAlbumTitle(pool, album?.title);
+  const standardPool = releasesWithAlbumTitle(pool, album ?? {});
   const [mostCommon] = [...tally(standardPool, (release) => release.tracks.length)].sort(
     ([leftCount, left], [rightCount, right]) => right - left || leftCount - rightCount,
   );

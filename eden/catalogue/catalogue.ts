@@ -8,6 +8,7 @@ import {
   toNormalizedAlbum,
 } from "../../backend/services/providers/metadataMappers.ts";
 import { selectAlbumRelease } from "../../backend/services/providers/metadataRanking.ts";
+import { originalName } from "./names.ts";
 
 const text = v.nullish(v.string());
 const count = v.nullish(v.number());
@@ -119,6 +120,9 @@ export function loadCatalogue(directory = CATALOGUE_DIR) {
 
 export type Catalogue = ReturnType<typeof loadCatalogue>;
 
+export const artistAliases = (artist: CatalogueArtist) =>
+  [originalName(artist.id), ...(artist.artistaliases ?? [])].filter((name) => name !== undefined);
+
 export const toV1Images = (images: CatalogueArtist["images"]) =>
   (images ?? []).flatMap((image) => {
     const url = image.Url?.trim();
@@ -168,6 +172,7 @@ function toV1Track(
     recordingId: track.recordingid ?? "",
     oldRecordingIds: track.oldrecordingids ?? [],
     title: track.trackname ?? "",
+    nativeTitle: originalName(track.recordingid),
     trackNumber: position,
     trackPosition: position,
     mediumNumber: track.mediumnumber ?? null,
@@ -180,6 +185,7 @@ function toV1Track(
 
 function toV1Release(
   release: NonNullable<CatalogueAlbum["releases"]>[number],
+  nativeTitle: string | undefined,
   albumArtistId: string | null,
   listeners: number,
   catalogue?: Catalogue,
@@ -187,6 +193,7 @@ function toV1Release(
   return {
     id: release.id,
     title: release.title ?? "",
+    nativeTitle,
     status: release.status ?? null,
     country: release.country ?? [],
     label: release.label ?? [],
@@ -208,8 +215,9 @@ function toV1AlbumArtist(artist: NonNullable<CatalogueAlbum["artists"]>[number])
   return {
     id: artist.id,
     name: artist.artistname,
+    nativeName: originalName(artist.id),
     sortName: artist.sortname ?? artist.artistname,
-    aliases: artist.artistaliases ?? [],
+    aliases: artistAliases(artist),
     disambiguation: artist.disambiguation ?? "",
     links: toV1Links(artist.links),
   };
@@ -234,6 +242,7 @@ export function toV1Album(album: CatalogueAlbum, catalogue?: Catalogue) {
   return {
     id: album.id,
     title: album.title,
+    nativeTitle: originalName(album.id),
     artistId: albumArtistId,
     artists: (album.artists ?? []).map(toV1AlbumArtist),
     ...albumTextFields(album),
@@ -242,7 +251,7 @@ export function toV1Album(album: CatalogueAlbum, catalogue?: Catalogue) {
     cover: albumCover ? albumCover.url : null,
     links: [],
     releases: (album.releases ?? []).map((release) =>
-      toV1Release(release, albumArtistId, listeners, catalogue),
+      toV1Release(release, originalName(album.id), albumArtistId, listeners, catalogue),
     ),
     rating: toV1Rating(album.rating),
     listeners,

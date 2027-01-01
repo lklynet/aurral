@@ -6,7 +6,14 @@ import { syncLibrarySearchTrack } from "../librarySearchIndex.ts";
 import { invalidateLibraryQueryCache } from "../libraryQueryService.ts";
 import { withoutRemasterLabel } from "../trackMatching/titleText.ts";
 import { asAppError } from "../../../lib/errors.ts";
-import type { LibraryMediaFilesRow, SubsonicPlayQueuesRow } from "../../db/rows.ts";
+import { readRawLibraryMetadata } from "../libraryMetadata.ts";
+import type {
+  LibraryAlbumsRow,
+  LibraryArtistsRow,
+  LibraryMediaFilesRow,
+  LibraryTracksRow,
+  SubsonicPlayQueuesRow,
+} from "../../db/rows.ts";
 
 export const now = () => Date.now();
 
@@ -118,7 +125,7 @@ export const getLibraryMediaFileStmt = db.prepare<[string, string], LibraryMedia
   "SELECT * FROM library_media_files WHERE source = ? AND path = ?",
 );
 
-type ResolvedArtistEntry = { id: number; mbid: string; name: string; key: string };
+type ResolvedArtistEntry = { id: number; keys: string[] };
 
 type LibraryScanStore = {
   changed: boolean;
@@ -154,10 +161,42 @@ export const bumpResolvedArtistsVersion = () => {
   resolvedArtistsVersion += 1;
 };
 
-const selectAllResolvedArtistsStmt = db.prepare<
-  [string],
-  { id: number; mbid: string; name: string }
->("SELECT id, mbid, name FROM library_artists WHERE lower(mbid) GLOB ? ORDER BY id");
+type NamedArtist = Pick<LibraryArtistsRow, "id" | "mbid" | "name" | "metadata_json">;
+
+const selectAllResolvedArtistsStmt = db.prepare<[string], NamedArtist>(
+  "SELECT id, mbid, name, metadata_json FROM library_artists WHERE lower(mbid) GLOB ? ORDER BY id",
+);
+
+// An artist answers to the English name and the original one.
+export const artistNames = (artist: Pick<NamedArtist, "name" | "metadata_json">) =>
+  withNativeName(artist.name, artist.metadata_json, "nativeName");
+
+export const albumNames = (album: Pick<LibraryAlbumsRow, "title" | "metadata_json">) =>
+  withNativeName(album.title, album.metadata_json, "nativeTitle");
+
+export const trackNames = (track: Pick<LibraryTracksRow, "title" | "metadata_json">) =>
+  withNativeName(track.title, track.metadata_json, "nativeTitle");
+
+function withNativeName(name: string, metadataJson: string | null, key: string) {
+  const native = metadataJson?.includes(`"${key}"`)
+    ? readRawLibraryMetadata(metadataJson)[key]
+    : null;
+  return typeof native === "string" ? [name, native] : [name];
+}
+
+export const artistNameKeys = (artist: Pick<NamedArtist, "name" | "metadata_json">) => [
+  ...new Set(artistNames(artist).flatMap((name) => buildFallbackIdentityKey("artist", name) ?? [])),
+];
+
+function indexResolvedArtist(scan: LibraryScanStore, artist: NamedArtist) {
+  const entry = { id: artist.id, keys: artistNameKeys(artist) };
+  for (const key of entry.keys) {
+    const bucket = scan.resolvedArtists?.get(key);
+    if (bucket) bucket.push(entry);
+    else scan.resolvedArtists?.set(key, [entry]);
+  }
+  scan.resolvedArtistsById?.set(artist.id, entry);
+}
 
 export function getScanResolvedArtists() {
   const scan = libraryScanContext.getStore();
@@ -168,19 +207,11 @@ export function getScanResolvedArtists() {
     scan.resolvedArtistsVersion !== resolvedArtistsVersion ||
     scan.resolvedArtistsDataVersion !== dataVersion
   ) {
-    const byKey = new Map<string, ResolvedArtistEntry[]>();
-    const byId = new Map<number, ResolvedArtistEntry>();
+    scan.resolvedArtists = new Map();
+    scan.resolvedArtistsById = new Map();
     for (const row of selectAllResolvedArtistsStmt.iterate(MBID_GLOB)) {
-      const key = buildFallbackIdentityKey("artist", row.name);
-      if (!key) continue;
-      const entry: ResolvedArtistEntry = { id: row.id, mbid: row.mbid, name: row.name, key };
-      const bucket = byKey.get(key);
-      if (bucket) bucket.push(entry);
-      else byKey.set(key, [entry]);
-      byId.set(row.id, entry);
+      indexResolvedArtist(scan, row);
     }
-    scan.resolvedArtists = byKey;
-    scan.resolvedArtistsById = byId;
     scan.resolvedArtistsVersion = resolvedArtistsVersion;
     scan.resolvedArtistsDataVersion = dataVersion;
   }
@@ -192,11 +223,11 @@ function removeFromScanResolvedArtistMap(scan: LibraryScanStore, artistId: numbe
   const previous = scan.resolvedArtistsById.get(artistId);
   if (!previous) return;
   scan.resolvedArtistsById.delete(artistId);
-  const bucket = scan.resolvedArtists.get(previous.key);
-  if (!bucket) return;
-  const remaining = bucket.filter((entry) => entry.id !== artistId);
-  if (remaining.length > 0) scan.resolvedArtists.set(previous.key, remaining);
-  else scan.resolvedArtists.delete(previous.key);
+  for (const key of previous.keys) {
+    const remaining = (scan.resolvedArtists.get(key) ?? []).filter(({ id }) => id !== artistId);
+    if (remaining.length > 0) scan.resolvedArtists.set(key, remaining);
+    else scan.resolvedArtists.delete(key);
+  }
 }
 
 export function removeScanResolvedArtist(artistId: number) {
@@ -209,23 +240,14 @@ export function removeScanResolvedArtist(artistId: number) {
   scan.resolvedArtistsVersion = resolvedArtistsVersion;
 }
 
-export function indexScanResolvedArtist(row: { id: number; mbid: string | null; name: string }) {
+export function indexScanResolvedArtist(row: NamedArtist) {
   const previousVersion = resolvedArtistsVersion;
   resolvedArtistsVersion += 1;
   const scan = libraryScanContext.getStore();
   if (!scan?.resolvedArtists || !scan.resolvedArtistsById) return;
   if (scan.resolvedArtistsVersion !== previousVersion) return;
   removeFromScanResolvedArtistMap(scan, row.id);
-  if (row.mbid && MBID_PATTERN.test(row.mbid)) {
-    const key = buildFallbackIdentityKey("artist", row.name);
-    if (key) {
-      const entry: ResolvedArtistEntry = { id: row.id, mbid: row.mbid, name: row.name, key };
-      const bucket = scan.resolvedArtists.get(key);
-      if (bucket) bucket.push(entry);
-      else scan.resolvedArtists.set(key, [entry]);
-      scan.resolvedArtistsById.set(row.id, entry);
-    }
-  }
+  if (row.mbid && MBID_PATTERN.test(row.mbid)) indexResolvedArtist(scan, row);
   scan.resolvedArtistsVersion = resolvedArtistsVersion;
 }
 

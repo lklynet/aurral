@@ -60,6 +60,7 @@ import { formatArtistCredit } from "../../../../lib/artistCredit.ts";
 import { buildAlbumAddAction, countReleaseTracks } from "../../utils/albumAddAction";
 import {
   firstAvailableFile,
+  nativeTitleOf,
   type LibraryAlbum,
   type LibraryArtist,
   type LibraryTrack,
@@ -261,8 +262,8 @@ function resolveLibraryRowOverrideTitle(
   tracksPlaceholder: boolean,
   releaseTrack: ReleaseGroupTrack | null,
 ) {
-  if (!previewRelease || tracksPlaceholder) return null;
-  return releaseTrack?.title || null;
+  if (!previewRelease || tracksPlaceholder || !releaseTrack?.title) return null;
+  return { title: releaseTrack.title, nativeTitle: releaseTrack.nativeTitle };
 }
 
 function buildLibraryAlbumRow(params: {
@@ -319,7 +320,7 @@ function buildLibraryAlbumRow(params: {
     ...row,
     badge: getAlbumMonitoredState(params.libraryAlbum) ? row.badge : null,
     ...(hasFile && params.preview.hasPreviews && params.preview.libraryPlayback(track)),
-    ...(overrideTitle && { title: overrideTitle }),
+    ...overrideTitle,
     section: params.section,
     popular: params.popular,
     key: entry.key,
@@ -1586,6 +1587,11 @@ function albumPluginTarget(
   };
 }
 
+const albumNativeTitle = (
+  libraryAlbum: LibraryAlbum | null,
+  details: { nativeTitle?: string } | undefined,
+) => nativeTitleOf(libraryAlbum) || details?.nativeTitle;
+
 function renderAlbumHeaderTitle(headerPending: boolean, title: string) {
   if (headerPending) return <SkeletonText width="8em" />;
   return title || "Unknown Album";
@@ -1688,6 +1694,7 @@ function AlbumPage() {
           />
         }
         title={pageTitle}
+        nativeTitle={albumNativeTitle(lib.libraryAlbum, rel.releaseDetailsQuery.data)}
         subtitle={resolveArtistSubtitle({
           libraryArtist: lib.libraryArtist,
           libraryContext: !isDiscoverSectionActive,

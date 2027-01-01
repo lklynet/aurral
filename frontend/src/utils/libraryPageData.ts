@@ -196,6 +196,13 @@ const RELEASE_TYPES: Partial<Record<string, string>> = {
   broadcast: "Broadcast",
 };
 
+export const nativeTitleOf = (
+  entity: { metadata?: { nativeTitle?: unknown } | null } | null | undefined,
+) => {
+  const title = entity?.metadata?.nativeTitle;
+  return typeof title === "string" ? title : undefined;
+};
+
 const readTagReleaseType = (tags: unknown) => {
   if (!tags || typeof tags !== "object") return null;
   if ("releaseType" in tags) return tags.releaseType;

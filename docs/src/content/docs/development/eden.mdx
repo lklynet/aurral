@@ -106,4 +106,4 @@ Journeys in `eden/journeys/*.eden.test.ts` can poll real services until a deadli
 - **A service.** Add its container to `eden/compose.yml` with the image pinned by digest, map any host port in `eden/compose.ts`, write `eden/services/<name>.ts` with the steps that configure it and connect Aurral, and add it to `eden/services/index.ts`. Setup has to work from an empty container with no clicks.
 - **An outside API.** Add a file in `eden/outside` that answers for its hosts from the catalogue, and add it to `eden/outside/index.ts`.
 
-The catalogue is MusicBrainz data, which is public domain. Artist biographies come from Wikipedia under another license, so the recorder replaces them with a placeholder.
+The catalogue is MusicBrainz data, which is public domain. Artist biographies come from Wikipedia under another license, so the recorder replaces them with a placeholder. Japanese Breakfast and its album Jubilee also have Japanese names, set in `eden/catalogue/names.ts`, for testing music with an original name.

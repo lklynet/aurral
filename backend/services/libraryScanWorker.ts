@@ -912,6 +912,8 @@ const { start: startLibraryScanWorker, stop: stopScanWorker } = createJobWorker(
     scheduleAudioAnalysis();
     const { scheduleLibraryGenreSync } = await import("./libraryCatalogGenres.ts");
     await scheduleLibraryGenreSync({ delayMs: 2000 });
+    const { scheduleLibraryNameSync } = await import("./libraryCatalogNames.ts");
+    await scheduleLibraryNameSync();
     const needsFinalBroadcast =
       !announced.sent ||
       metadataResolved ||

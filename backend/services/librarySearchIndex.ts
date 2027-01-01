@@ -3,6 +3,7 @@ import { db } from "../config/db-sqlite.ts";
 import {
   createLibrarySearchTriggers,
   dropLibrarySearchTriggers,
+  nativeNameSql,
   populateLibrarySearchDocuments,
 } from "../config/library-search-index.ts";
 import { parseSearchQuery, searchDocument, searchKey } from "../../lib/searchText.ts";
@@ -47,7 +48,7 @@ export const searchKindMatch = (match: string, entityKind: "artist" | "album" | 
 type SearchDocumentRow = [string, number, string, string, string, string, string];
 let upsertDocument: Statement<SearchDocumentRow> | undefined;
 let selectArtistForSearchStmt:
-  | Statement<[number], Pick<LibraryArtistsRow, "id" | "name">>
+  | Statement<[number], Pick<LibraryArtistsRow, "id" | "name"> & { native_name: string | null }>
   | undefined;
 let selectArtistAlbumsForSearchStmt: Statement<[number], Pick<LibraryAlbumsRow, "id">> | undefined;
 let selectAlbumTrackIdsForSearchStmt:
@@ -56,7 +57,11 @@ let selectAlbumTrackIdsForSearchStmt:
 let selectAlbumForSearchStmt:
   | Statement<
       [number],
-      Pick<LibraryAlbumsRow, "id" | "title" | "album_artist"> & { artist_name: string }
+      Pick<LibraryAlbumsRow, "id" | "title" | "album_artist"> & {
+        native_title: string | null;
+        artist_name: string;
+        artist_native_name: string | null;
+      }
     >
   | undefined;
 let selectTrackForSearchStmt:
@@ -136,12 +141,20 @@ function upsertSearchDocument(
 
 export function syncLibrarySearchArtist(artistId: unknown) {
   if (!indexAvailable) return false;
-  selectArtistForSearchStmt ??= db.prepare<[number], Pick<LibraryArtistsRow, "id" | "name">>(
-    "SELECT id, name FROM library_artists WHERE id = ?",
+  selectArtistForSearchStmt ??= db.prepare(
+    `SELECT id, name, ${nativeNameSql("artist")} AS native_name
+     FROM library_artists AS artist WHERE id = ?`,
   );
   const artist = selectArtistForSearchStmt.get(Number(artistId));
   if (!artist) return false;
-  const changed = upsertSearchDocument("artist", artist.id, artist.name, "", "");
+  const changed = upsertSearchDocument(
+    "artist",
+    artist.id,
+    artist.name,
+    "",
+    "",
+    artist.native_name,
+  );
   if (!changed) return false;
   selectArtistAlbumsForSearchStmt ??= db.prepare<[number], Pick<LibraryAlbumsRow, "id">>(
     "SELECT id FROM library_albums WHERE artist_id = ?",
@@ -161,11 +174,9 @@ export function syncLibrarySearchArtist(artistId: unknown) {
 
 export function syncLibrarySearchAlbum(albumId: unknown) {
   if (!indexAvailable) return false;
-  selectAlbumForSearchStmt ??= db.prepare<
-    [number],
-    Pick<LibraryAlbumsRow, "id" | "title" | "album_artist"> & { artist_name: string }
-  >(
-    `SELECT album.id, album.title, album.album_artist, artist.name AS artist_name
+  selectAlbumForSearchStmt ??= db.prepare(
+    `SELECT album.id, album.title, album.album_artist, artist.name AS artist_name,
+       ${nativeNameSql("album")} AS native_title, ${nativeNameSql("artist")} AS artist_native_name
      FROM library_albums AS album
      JOIN library_artists AS artist ON artist.id = album.artist_id
      WHERE album.id = ?`,
@@ -178,29 +189,25 @@ export function syncLibrarySearchAlbum(albumId: unknown) {
     album.title,
     `${album.artist_name || ""} ${album.album_artist || ""}`.trim(),
     "",
+    album.native_title,
     album.artist_name,
+    album.artist_native_name,
     album.album_artist,
   );
 }
 
 export function syncLibrarySearchTrack(trackId: unknown) {
   if (!indexAvailable) return false;
-  selectTrackForSearchStmt ??= db.prepare<
-    [number],
-    Pick<LibraryTracksRow, "id" | "title"> & {
-      artist_name: string;
-      album_name: string;
-      document_fields: string | null;
-    }
-  >(
+  selectTrackForSearchStmt ??= db.prepare(
     `SELECT
        track.id,
        track.title,
        trim(coalesce(track.artist_name, '') || ' ' || coalesce(group_concat(DISTINCT artist.name), '')) AS artist_name,
        trim(coalesce(group_concat(DISTINCT album.title), '') || ' ' || coalesce(group_concat(DISTINCT album.album_artist), '')) AS album_name,
-       coalesce(track.artist_name, '') || char(31) ||
-         coalesce(group_concat(DISTINCT artist.name || char(31)), '') ||
-         coalesce(group_concat(DISTINCT album.title || char(31)), '') ||
+       coalesce(${nativeNameSql("track")}, '') || char(31) ||
+         coalesce(track.artist_name, '') || char(31) ||
+         coalesce(group_concat(DISTINCT artist.name || char(31) || coalesce(${nativeNameSql("artist")} || char(31), '')), '') ||
+         coalesce(group_concat(DISTINCT album.title || char(31) || coalesce(${nativeNameSql("album")} || char(31), '')), '') ||
          coalesce(group_concat(DISTINCT album.album_artist || char(31)), '') AS document_fields
      FROM library_tracks AS track
      LEFT JOIN library_album_tracks AS album_track ON album_track.track_id = track.id

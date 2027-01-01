@@ -84,6 +84,7 @@ function formatReleaseGroupTrack(
     mbid: id,
     title: track.title,
     trackName: track.title,
+    ...(track.nativeTitle && { nativeTitle: track.nativeTitle }),
     trackNumber: position,
     discNumber,
     discTitle: track.discTitle,

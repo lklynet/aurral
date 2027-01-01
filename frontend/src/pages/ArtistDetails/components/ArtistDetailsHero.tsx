@@ -1,5 +1,6 @@
 import { type ReactNode, useMemo, useState } from "react";
 import ArtworkImage from "../../../components/ArtworkImage";
+import { NativeName } from "../../../components/CollectionHeader";
 import { buildArtistTags, getArtistType } from "../utils";
 import type { ArtistDetailsResponse } from "../../../utils/api/endpoints/artists.ts";
 import { withImageCacheBust } from "../../../utils/normalizeMediaUrl";
@@ -87,6 +88,11 @@ export function ArtistDetailsHero({
 
         <div className={`artist-hero__content${showImage ? " artist-hero__content--overlay" : ""}`}>
           <h1 className="artist-hero__title">{artist.name}</h1>
+          <NativeName
+            name={artist.nativeName}
+            shown={artist.name}
+            className="artist-hero__native"
+          />
 
           {summary ? <p className="artist-hero__facts">{summary}</p> : null}
           {!summary && (facts.lead.length > 0 || facts.genres) ? (
