@@ -32,6 +32,7 @@ Usage: aurral <command>
   serve                 Run it in this terminal until you press Ctrl+C
   update [version]      Install the newest stable version, or the one you name
   reset-password        Give the first admin account a new random password
+  uninstall             Stop Aurral and remove it. Your data and music stay
   --version             Show the installed version
 
 Options for up and serve. "aurral up" remembers them:
@@ -72,7 +73,7 @@ detach() {
 command="${1:-}"
 aurral="${AURRAL_COMMAND:-aurral}"
 case "$command" in
-  serve | up | down | status | logs | reset-password) shift ;;
+  serve | up | down | status | logs | reset-password | uninstall) shift ;;
   update)
     # The update button uses this.
     if [ "${2:-}" = --detach ] && [ $# -eq 3 ]; then
@@ -291,6 +292,18 @@ stop_service() {
   fi
 }
 
+remove_service() {
+  if [ -n "$mac" ]; then
+    stop_service
+    rm -f "$service"
+  else
+    reach_systemd
+    services --quiet disable --now aurral
+    rm -f "$service"
+    services daemon-reload
+  fi
+}
+
 start_service() {
   if [ -n "$mac" ]; then
     stop_service
@@ -383,16 +396,17 @@ case "$command" in
     ;;
   down)
     [ -f "$service" ] || fail "Aurral isn't running in the background" 1
-    if [ -n "$mac" ]; then
-      stop_service
-      rm -f "$service"
-    else
-      reach_systemd
-      services --quiet disable --now aurral
-      rm -f "$service"
-      services daemon-reload
-    fi
+    remove_service
     echo "Aurral is stopped and won't start $starts. Your data is still in $AURRAL_DATA_DIR"
+    exit
+    ;;
+  uninstall)
+    [ ! -f "$service" ] || remove_service
+    link="$HOME/.local/bin/aurral"
+    [ "$(readlink "$link" || true)" != "$home/current/aurral" ] || rm -f "$link"
+    rm -rf "$home/versions" "$home/current" "$update_log" "$home/aurral.log" "$home/aurral.log.old"
+    echo "Aurral is uninstalled. Your music is untouched, and your data is still in $AURRAL_DATA_DIR"
+    [ ! -f "$settings" ] || echo "Your settings are still in $settings"
     exit
     ;;
   reset-password)

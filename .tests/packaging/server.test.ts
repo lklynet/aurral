@@ -230,6 +230,7 @@ exit 1`,
           },
         });
 
+      assert.match(npx(["uninstall"]).stderr, /isn't installed/);
       const first = npx();
       assert.equal(first.status, 0, first.stderr);
       assert.match(first.stdout, /Downloading Aurral 3\.6\.0[^]*is installed\.\nran serve\n$/);
@@ -425,6 +426,42 @@ case "$*" in *is-active*) [ -f "${root}/active" ] ;; esac`,
       assert.ok(fs.existsSync(settings));
     });
 
+    test("uninstall stops and removes Aurral, and keeps the data and settings", () => {
+      const { root, aurral, calls, settings, service } = setup();
+      const home = path.join(root, "home");
+      const link = path.join(home, ".local/bin/aurral");
+      const db = path.join(home, ".aurral/data/aurral.db");
+      aurral("up");
+      for (const dir of [
+        path.dirname(link),
+        path.dirname(db),
+        path.join(home, ".aurral/versions/3.6.0"),
+      ]) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(db, "music");
+      fs.symlinkSync("versions/3.6.0", path.join(home, ".aurral/current"));
+      fs.symlinkSync(path.join(home, ".aurral/current/aurral"), link);
+
+      const result = aurral("uninstall");
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /your data is still in .*\.aurral\/data\n/);
+      assert.match(calls(), /disable --now aurral/);
+      assert.equal(fs.existsSync(service), false);
+      assert.deepEqual(fs.readdirSync(path.dirname(link)), []);
+      assert.deepEqual(fs.readdirSync(path.join(home, ".aurral")).sort(), ["aurral.env", "data"]);
+      assert.equal(fs.readFileSync(db, "utf8"), "music");
+      assert.ok(fs.existsSync(settings));
+    });
+
+    test("uninstall leaves another aurral command alone", () => {
+      const { root, aurral } = setup();
+      const other = path.join(root, "home/.local/bin/aurral");
+      writeScript(other, "exit 0");
+      assert.equal(aurral("uninstall").status, 0);
+      assert.ok(fs.existsSync(other));
+    });
+
     test("shows why the server stopped, and doesn't leave it restarting forever", () => {
       const { aurral, calls } = setup({ answers: false });
       const result = aurral("up");
@@ -557,6 +594,10 @@ esac`,
       assert.equal(aurral("up").status, 0);
       assert.ok(fs.existsSync(path.join(home, ".aurral/aurral.log.old")));
       assert.ok(loaded());
+      assert.equal(aurral("uninstall").status, 0);
+      assert.equal(loaded(), false);
+      assert.deepEqual(fs.readdirSync(path.join(home, ".aurral")).sort(), ["aurral.env", "data"]);
+      aurral("up");
 
       assert.match(aurral("down").stdout, /won't start when you log in/);
       assert.equal(loaded(), false);

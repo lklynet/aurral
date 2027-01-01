@@ -85,4 +85,8 @@ password=$(~/.local/bin/aurral reset-password | sed -n 's/^Password: //p')
 [[ "$(~/.local/bin/aurral logs)" == *"Aurral $AURRAL_VERSION"* ]]
 ~/.local/bin/aurral down
 if curl -fsS http://127.0.0.1:4000/api/health/live 2>/dev/null; then exit 1; fi
+~/.local/bin/aurral up
+~/.local/bin/aurral uninstall
+if curl -fsS http://127.0.0.1:4000/api/health/live 2>/dev/null; then exit 1; fi
+[[ ! -e ~/.local/bin/aurral && ! -e ~/.aurral/versions && -s ~/.aurral/data/aurral.db ]]
 CHECKS
