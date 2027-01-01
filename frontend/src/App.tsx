@@ -52,6 +52,7 @@ import { GUEST, HOSTED } from "./utils/server.ts";
 
 const ActivityPage = eagerLazy(routeModules.activity);
 const Login = lazy(() => import("./pages/Login"));
+const PairPage = lazy(() => import("./pages/PairPage"));
 const SsoComplete = lazy(() => import("./pages/SsoComplete"));
 const Onboarding = lazy(() => import("./pages/Onboarding"));
 const SetupLocked = lazy(() => import("./pages/SetupLocked"));
@@ -428,6 +429,16 @@ const appRoutes = createRoutesFromElements(
         element={
           <Suspense fallback={<ScreenLoader />}>
             <SsoComplete />
+          </Suspense>
+        }
+      />
+    )}
+    {!HOSTED && (
+      <Route
+        path="/pair"
+        element={
+          <Suspense fallback={<ScreenLoader />}>
+            <PairPage />
           </Suspense>
         }
       />

@@ -178,6 +178,7 @@ export default defineConfig({
         files: [
           "frontend/src/components/Layout.tsx",
           "frontend/src/pages/Login.tsx",
+          "frontend/src/pages/PairPage.tsx",
           "frontend/src/pages/SsoComplete.tsx",
           "frontend/src/hosted/screens.tsx",
         ],
