@@ -364,6 +364,14 @@ function tally<T, K>(releases: T[], key: (release: T) => K) {
   return counts;
 }
 
+// Translated editions that each add a local song can outnumber the original, so
+// the releases that carry the album's own title decide when there are any.
+function releasesWithAlbumTitle(pool: NormalizedRelease[], albumTitle: unknown) {
+  const title = getNormalizedText(albumTitle);
+  const titled = title ? pool.filter((release) => getNormalizedText(release.title) === title) : [];
+  return titled.length > 0 ? titled : pool;
+}
+
 // The album is the official tracklist most of its releases share: pressings
 // of the standard edition far outnumber deluxe editions and box sets, which
 // can run to 90 tracks, and misprints that swap tracks. A tie goes to the
@@ -374,7 +382,7 @@ function tally<T, K>(releases: T[], key: (release: T) => K) {
 // that keeps every standard track and is at most twice as long, which leaves
 // out box sets.
 export function selectAlbumRelease(
-  album: { releases?: NormalizedRelease[] } | null | undefined,
+  album: { title?: string | null; releases?: NormalizedRelease[] } | null | undefined,
   { edition = "standard" }: { edition?: string | null } = {},
 ) {
   const releases = Array.isArray(album?.releases) ? album.releases : [];
@@ -387,12 +395,13 @@ export function selectAlbumRelease(
     (release) => String(release.status || "").toLowerCase() === "official",
   );
   const pool = official.length > 0 ? official : candidates;
-  const [mostCommon] = [...tally(pool, (release) => release.tracks.length)].sort(
+  const standardPool = releasesWithAlbumTitle(pool, album?.title);
+  const [mostCommon] = [...tally(standardPool, (release) => release.tracks.length)].sort(
     ([leftCount, left], [rightCount, right]) => right - left || leftCount - rightCount,
   );
   if (!mostCommon) return releases[0] || null;
   const [trackCount] = mostCommon;
-  const standard = chooseTracklist(pool, trackCount);
+  const standard = chooseTracklist(standardPool, trackCount);
   if (edition !== "expanded") return standard;
   const keepsStandardTracks = (release: NormalizedRelease) => {
     const unmatched = [...release.tracks];

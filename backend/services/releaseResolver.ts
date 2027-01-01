@@ -237,7 +237,7 @@ function holding(
 // The commonest tracklist among the releases that hold the track.
 function holdingRelease(group: NormalizedAlbum, job: ResolverJob) {
   const releases = releasesHolding(group, job);
-  return releases.length ? selectAlbumRelease({ releases }) : null;
+  return releases.length ? selectAlbumRelease({ title: group.title, releases }) : null;
 }
 
 // Chooses the one exact edition a request asks for. A release the job or
