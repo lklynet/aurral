@@ -1,7 +1,14 @@
 import { DotLoader } from "../../../../components/DotLoader";
+import { getAppBasePath } from "../../../../utils/basePath.ts";
+import { desktop } from "../../../../utils/desktop.ts";
 import { useServerSettings } from "../../SettingsProviders";
 import { SettingsGroup } from "../../SettingsLayout";
 import { SupporterRow } from "./SupporterRow";
+
+// The build writes this file. Aurral Desktop only opens web links in a browser.
+const licensesUrl = desktop
+  ? "https://music.aurral.org/licenses.txt"
+  : `${getAppBasePath().replace(/\/$/, "")}/licenses.txt`;
 
 function formatUptime(seconds: number) {
   const total = Math.max(0, Math.floor(seconds));
@@ -47,7 +54,7 @@ export function AboutGroup() {
       label: "Links",
       value: (
         <span className="status-facts__links">
-          {system.links.map((link) => (
+          {[...system.links, { label: "Open source licenses", url: licensesUrl }].map((link) => (
             <a
               key={link.url}
               href={link.url}

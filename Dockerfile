@@ -56,13 +56,25 @@ FROM node-base AS tools
 
 RUN --mount=from=ffmpeg,target=/src \
     mkdir -p /ffmpeg/usr/local/bin && \
-    cp /src/ffmpeg /ffmpeg/usr/local/bin/ && \
+    cp /src/ffmpeg /ffmpeg/usr/local/bin/
+ADD --chmod=644 --checksum=sha256:8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903 \
+    https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.1/COPYING.GPLv3 \
+    /ffmpeg/usr/local/share/licenses/ffmpeg/COPYING.GPLv3
+RUN version="$(/ffmpeg/usr/local/bin/ffmpeg -version | sed -n 's/^ffmpeg version \([0-9.]*\).*/\1/p')" && \
+    printf '%s\n' \
+    "FFmpeg is licensed under the GNU General Public License, version 3 or later." \
+    "Source code: https://ffmpeg.org/releases/ffmpeg-${version:?}.tar.xz" \
+    "How this copy was built: https://github.com/wader/static-ffmpeg" \
+    > /ffmpeg/usr/local/share/licenses/ffmpeg/README && \
     find /ffmpeg -exec touch -d @0 {} +
 
 RUN --mount=from=cloudflared,target=/src \
     mkdir -p /cloudflared/usr/local/bin && \
-    cp /src/usr/local/bin/cloudflared /cloudflared/usr/local/bin/ && \
-    find /cloudflared -exec touch -d @0 {} +
+    cp /src/usr/local/bin/cloudflared /cloudflared/usr/local/bin/
+ADD --chmod=644 --checksum=sha256:58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd \
+    https://raw.githubusercontent.com/cloudflare/cloudflared/2026.12.2/LICENSE \
+    /cloudflared/usr/local/share/licenses/cloudflared/LICENSE
+RUN find /cloudflared -exec touch -d @0 {} +
 
 ADD --chmod=755 --checksum=sha256:64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf \
     https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp \
