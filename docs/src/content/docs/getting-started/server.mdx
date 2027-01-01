@@ -44,6 +44,7 @@ On a server with a public address, passwords and the setup link travel unencrypt
 | `aurral serve`          | Runs it in this terminal until you press **Ctrl+C**.                         |
 | `aurral update`         | [Updates it](#update).                                                       |
 | `aurral reset-password` | [Resets the admin password](/admin/users/#reset-the-admin-password).         |
+| `aurral uninstall`      | [Removes it](#uninstall), and keeps your data and music.                     |
 
 On Linux, `aurral up` runs a systemd service in your own account. If your system doesn't use systemd, start `aurral serve` from the service manager it has.
 
@@ -96,8 +97,7 @@ aurral update 3.6.0
 ## Uninstall
 
 ```bash
-aurral down
-rm -rf ~/.aurral/versions ~/.aurral/current ~/.local/bin/aurral
+aurral uninstall
 ```
 
-Your data stays in `~/.aurral/data`. Your music stays in your Library folder.
+This stops Aurral and removes it. Your music stays in your Library folder, and your data stays in `~/.aurral/data`. If you install Aurral again, it picks up where you left off. To remove your data and settings too, delete `~/.aurral`.
