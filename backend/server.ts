@@ -31,6 +31,7 @@ import {
   ServerAlreadyRunningError,
   type ServerOwnershipHandle,
 } from "./config/serverOwnership.ts";
+import { startFreezeMonitor } from "./services/freezeMonitor.ts";
 import { startMainLogging } from "./services/logs.ts";
 
 const INTEGRATION_MOVE_WAIT_MS = 30_000;
@@ -133,6 +134,7 @@ process.once("disconnect", () => {
 httpServer.listen({ port: Number(PORT), host: process.env.AURRAL_HOST || undefined }, async () => {
   process.send?.({ type: "aurral:ready" });
   logger.info("system", `Server running on port ${PORT}`);
+  startFreezeMonitor(httpServer);
   syncSchedules();
   // Downloads start after this, so tracks don't fail or go to another source while a plugin
   // takes over for a client that was built in.
