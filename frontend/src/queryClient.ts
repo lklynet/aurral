@@ -319,6 +319,8 @@ export const queryKeys = {
   apiKey: ["auth", "api-key"],
   myApiKey: (userId: MaybeId): QueryKey => ["users", "me", "api-key", userId || null],
   myBlend: (userId: MaybeId): QueryKey => ["users", "me", "blend", userId || null],
+  phoneSignInCode: ["auth", "phone-sign-in-code"],
+  desktopNetworkAddress: ["desktop", "network-address"],
   mySessions: (userId: MaybeId): QueryKey => ["auth", "sessions", userId || null],
   playlistPeople: (playlistId: string, memberIds: number[]): QueryKey => [
     "playlists",

@@ -9243,6 +9243,18 @@ button.playlist-detail__cover {
   padding: 0 1.5rem 1.5rem;
 }
 
+.phone-sign-in {
+  display: grid;
+  place-items: center;
+  min-height: 16rem;
+}
+
+.qr-code {
+  width: 16rem;
+  max-width: 100%;
+  border-radius: var(--aurral-radius-sm);
+}
+
 .playlist-modal__footer {
   display: flex;
   flex-wrap: wrap;

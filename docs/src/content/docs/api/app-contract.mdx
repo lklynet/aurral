@@ -229,6 +229,9 @@ port or null to turn it off. It returns `422` when aurral.org can't reach the se
 With `connectBackups`, admins read and change nightly Connect backups at `/api/backup/connect` and
 restore one through `/api/backup/connect/restore`.
 
+With `pairPage`, the server's own web app signs a browser in at `/pair#<code>`, with a `code` from
+`POST /api/auth/pairing-codes`.
+
 The registry is `lib/apiContract.ts`. A capability change updates that
 registry and this reference. The response checks in `.tests/api/` pin the fields
 below through HTTP requests.

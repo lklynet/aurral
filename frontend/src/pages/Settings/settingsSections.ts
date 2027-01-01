@@ -117,7 +117,10 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
       keywords: "Google SSO OIDC single sign-on connect linked accounts",
       when: (context) => context.signInMethods,
     },
-    Devices: { item: "devices", keywords: "sessions sign out music.aurral.org subsonic connect" },
+    Devices: {
+      item: "devices",
+      keywords: "sessions sign out phone qr code music.aurral.org subsonic connect",
+    },
     "Shared links": {
       item: "shared-links",
       keywords: "share playlist artist album revoke expire",
