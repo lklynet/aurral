@@ -5,6 +5,7 @@ import { asAppError } from "../../../lib/errors.ts";
 import {
   cancelTrackDownload,
   cancelTrackDownloads,
+  stopWatchingTrack,
   retryTrackDownload,
   retryTrackDownloads,
 } from "../albumJobs.ts";
@@ -52,6 +53,7 @@ export const downloadOwnerCommands = {
   denyBlockedJob,
   cancelTrackDownload,
   cancelTrackDownloads,
+  stopWatchingTrack,
   retryTrackDownload,
   retryTrackDownloads,
   linkLibraryFileToJob: runLinkLibraryFile,

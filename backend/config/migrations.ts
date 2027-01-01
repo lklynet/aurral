@@ -2340,6 +2340,14 @@ const storeYoutubeMatches: Migration = (db) => {
   `);
 };
 
+const rememberUnwatchedDownloads: Migration = (db) => {
+  const hasColumn = db
+    .prepare("SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = 'unwatched'")
+    .get();
+  if (!hasColumn)
+    db.exec("ALTER TABLE download_jobs ADD COLUMN unwatched INTEGER NOT NULL DEFAULT 0");
+};
+
 // A database remembers the migrations it ran by these names. Renaming one runs it again on every
 // install. The keys are the names because the build shortens function names.
 export const migrations: NamedMigration[] = Object.entries({
@@ -2440,6 +2448,7 @@ export const migrations: NamedMigration[] = Object.entries({
   storeLibraryReadRollups,
   storePlaylistSourceVideoIds,
   storeYoutubeMatches,
+  rememberUnwatchedDownloads,
 }).map(([name, run]) => ({ name, run }));
 
 const userVersion = (db: Database.Database) => Number(db.pragma("user_version", { simple: true }));

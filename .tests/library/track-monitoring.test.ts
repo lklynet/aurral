@@ -352,7 +352,7 @@ test("only an explicit request starts a standalone track again after Stop watchi
   const first = await requestLibraryTrack(track);
   assert.ok("jobId" in first && first.jobId);
   downloadTracker.setFailed(first.jobId, "No match");
-  assert.ok(downloadTracker.setCancelled(first.jobId));
+  assert.ok(downloadTracker.stopWatching(first.jobId));
   await requestLibraryTrack(track, { automatic: true });
   assert.equal(downloadTracker.getByStatus("pending").length, 0);
   await requestLibraryTrack(track);
