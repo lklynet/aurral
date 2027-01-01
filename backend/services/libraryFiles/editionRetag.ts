@@ -6,12 +6,14 @@ import {
   UnsupportedTagFormatError,
   writeAudioTags,
 } from "../audioTags.ts";
+import { releaseTrackTitles } from "../libraryStore/editions.ts";
 import { logger } from "../logger.ts";
 import type {
   NormalizedAlbum,
   NormalizedRelease,
   NormalizedTrack,
 } from "../providers/metadataMappers.ts";
+import { isSameSongAtPlace } from "../trackMatching/songIdentity.ts";
 import { adoptLibraryFileIdentity } from "./fileIdentity.ts";
 import { musicBrainzTags, resolveCatalogGenresForAlbum } from "./tagFill.ts";
 import { heldRecordings } from "./trackMatch.ts";
@@ -22,13 +24,44 @@ type AlbumFile = {
   track_id: number;
   mbid: string | null;
   title: string;
+  durationMs: number | null;
 };
 
+const albumFilesStmt = db
+  .prepare<[number], number>(
+    "SELECT id FROM library_media_files WHERE album_id = ? AND available = 1 ORDER BY id",
+  )
+  .pluck();
+const albumFileStmt = db.prepare<[number], AlbumFile>(
+  `SELECT file.path, file.source, file.track_id, track.mbid, track.title,
+     file.duration_ms AS durationMs
+   FROM library_media_files AS file
+   JOIN library_tracks AS track ON track.id = file.track_id
+   WHERE file.id = ?`,
+);
+const trackPlacesStmt = db.prepare<[number, number], { disc: number; number: number }>(
+  `SELECT disc_number AS disc, track_number AS number
+   FROM library_album_tracks WHERE album_id = ? AND track_id = ?`,
+);
+
 // The file's recording on the release. When the release lists it more than
-// once, only the file's own tags can tell which position it is.
-async function releaseTrack(release: NormalizedRelease, file: AlbumFile) {
+// once, only the file's own tags can tell which position it is. A file without
+// a recording ID, as on an album just matched by hand, is the song at its place.
+async function releaseTrack(albumId: number, release: NormalizedRelease, file: AlbumFile) {
   const { mbid } = file;
-  if (!mbid) return null;
+  if (!mbid) {
+    const places = trackPlacesStmt.all(albumId, file.track_id);
+    return release.tracks.find(
+      (track) =>
+        places.some(
+          (place) =>
+            place.number === track.trackNumber && (place.disc || 1) === (track.mediumNumber || 1),
+        ) &&
+        releaseTrackTitles(track).some((title) =>
+          isSameSongAtPlace({ title, durationMs: track.durationMs }, file),
+        ),
+    );
+  }
   const found = release.tracks.filter(
     (track) => track.recordingId === mbid || track.oldRecordingIds.includes(mbid),
   );
@@ -96,28 +129,23 @@ export async function retagLibraryAlbum(
   group: NormalizedAlbum,
   release: NormalizedRelease,
 ) {
-  const files = db
-    .prepare<[number], AlbumFile>(
-      `SELECT file.path, file.source, file.track_id, track.mbid, track.title
-       FROM library_media_files AS file
-       JOIN library_tracks AS track ON track.id = file.track_id
-       WHERE file.album_id = ? AND file.available = 1
-       ORDER BY file.id`,
-    )
-    .all(albumId);
   let updated = 0;
   const unchanged: string[] = [];
   const failed: string[] = [];
   const albumFallbackGenres = await resolveCatalogGenresForAlbum(group, null, {
     fetchArtist: true,
   });
-  for (const file of files) {
+  // Retagging one file can move the album's other files to the songs it lists,
+  // so each file is read in its turn.
+  for (const id of albumFilesStmt.all(albumId)) {
+    const file = albumFileStmt.get(id);
+    if (!file) continue;
     if (file.source !== "aurral") {
       unchanged.push(file.title);
       continue;
     }
     try {
-      const track = await releaseTrack(release, file);
+      const track = await releaseTrack(albumId, release, file);
       if (!track || heldRecordings(albumId, file.track_id).has(track.recordingId)) {
         unchanged.push(file.title);
         continue;
