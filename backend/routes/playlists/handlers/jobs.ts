@@ -34,8 +34,14 @@ import {
   getPlaylistsContainingTrack,
 } from "../../../services/playlists/playlistStatusSnapshot.ts";
 import { indexUnmonitoredJobs } from "../../../services/unmonitoredJobs.ts";
+import { stopWatchingMissingTrack } from "../../../services/stopWatching.ts";
 import { noCache } from "../../../middleware/cacheHeaders.ts";
-import { requireAdmin, requireAuth, requireStreamAuth } from "../../../middleware/guards.ts";
+import {
+  requireAdmin,
+  requireAuth,
+  requirePermission,
+  requireStreamAuth,
+} from "../../../middleware/guards.ts";
 import { canAccessCollections, hasPermission } from "../../../../lib/permissions.ts";
 import {
   ACTIVE_JOB_STATUSES,
@@ -327,6 +333,7 @@ function toPublicJob(
     finalPath,
     externalPath: _externalPath,
     cause: _cause,
+    unwatched: _unwatched,
     ...publicJob
   } = decorateJobQuality(job, profile, readOnlyRoots, downloadRoot);
   const streamFormat = finalPath ? path.extname(finalPath).slice(1).toLowerCase() : "";
@@ -1318,6 +1325,29 @@ export default new Hono<AppEnv>()
       );
     }
   })
+  .post(
+    "/jobs/:jobId/stop-watching",
+    requireAuth,
+    requirePermission("changeMonitoring"),
+    async (c) => {
+      const access = getControllableJob(c, c.var.user, c.req.param("jobId"));
+      if (access.failure) return access.failure;
+      try {
+        const failure = await stopWatchingMissingTrack(access.job);
+        if (failure) {
+          const { statusCode, error } = failure;
+          return c.json({ error }, isErrorStatus(statusCode) ? statusCode : 500);
+        }
+        invalidateRequestsCache();
+        return c.json({ success: true }, 200);
+      } catch (error) {
+        return c.json(
+          { error: "Failed to stop watching the track", message: asAppError(error)?.message },
+          500,
+        );
+      }
+    },
+  )
   .post("/jobs/:jobId/retry", requireAuth, requireDownload, async (c) => {
     const access = getControllableJob(c, c.var.user, c.req.param("jobId"));
     if (access.failure) return access.failure;

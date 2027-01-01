@@ -36,6 +36,7 @@ export const API_FEATURES = [
   "smartRepeat",
   "activityActions",
   "trackRetries",
+  "stopWatchingMissing",
   "friendLibraries",
   "streamMp4",
   "historyRetryAll",

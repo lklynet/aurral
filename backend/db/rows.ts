@@ -154,6 +154,7 @@ export interface DownloadJobsRow {
   quality_upgrade_misses: number;
   album_announced: number;
   source_video_id: string | null;
+  unwatched: number;
 }
 
 export interface DownloadJobsRevisionRow {
