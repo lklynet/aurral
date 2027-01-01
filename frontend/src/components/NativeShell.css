@@ -62,7 +62,8 @@
 
   /* Header: controls float, and content dissolves behind them once it scrolls. */
   .app-shell .app-topbar {
-    position: absolute;
+    /* iOS blurs the top of the page unless a fixed element spans it. */
+    position: fixed;
     inset: 0 0 auto;
     z-index: var(--aurral-z-sidebar);
     min-height: var(--header-height);
@@ -280,6 +281,8 @@
       .search-page
     )::before {
     top: calc(-1 * var(--page-wash-top, var(--page-top)));
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 8rem);
+    mask-image: linear-gradient(to bottom, transparent, #000 8rem);
   }
 
   /* Dock */
