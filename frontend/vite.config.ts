@@ -159,6 +159,7 @@ export default defineConfig(({ command, mode }) => {
       outDir: hosted ? HOSTED_SITE_DIR : "dist",
       emptyOutDir: true,
       manifest: !hosted,
+      license: { fileName: "licenses.txt" },
       modulePreload: { polyfill: false },
       rolldownOptions: {
         output: {
