@@ -6,16 +6,18 @@ import { runSharedInflight, type InflightRequests } from "../../backend/services
 test("concurrent consumers share one outbound operation", async () => {
   const inflight: InflightRequests<string> = new Map();
   let calls = 0;
-  const task = async () => {
+  const { promise, resolve } = Promise.withResolvers<string>();
+  const task = () => {
     calls += 1;
-    await new Promise<void>((resolve) => setTimeout(resolve, 5));
-    return "ok";
+    return promise;
   };
 
-  const [left, right] = await Promise.all([
+  const both = Promise.all([
     runSharedInflight(inflight, "same", task),
     runSharedInflight(inflight, "same", task),
   ]);
+  resolve("ok");
+  const [left, right] = await both;
 
   assert.equal(left, "ok");
   assert.equal(right, "ok");

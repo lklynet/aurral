@@ -1141,13 +1141,13 @@ test("ticket refresh skips connect_servers write when lanHints are unchanged and
   });
   assert.equal(reg.status, 201);
 
-  const initialUpdatedAt = await db
-    .prepare("SELECT updated_at FROM connect_servers WHERE instance_id = ?")
-    .bind(inst.instanceId)
-    .first<number>("updated_at");
-  assert.ok(initialUpdatedAt !== null);
+  // Any write during the test sets a later time.
+  const initialUpdatedAt = 1;
+  await db
+    .prepare("UPDATE connect_servers SET updated_at = ? WHERE instance_id = ?")
+    .bind(initialUpdatedAt, inst.instanceId)
+    .run();
 
-  await new Promise((resolve) => setTimeout(resolve, 10));
   const sameHints = await api("/v1/connect/ticket", {
     method: "POST",
     headers: { "content-type": "application/json" },

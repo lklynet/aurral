@@ -188,6 +188,10 @@ export default defineConfig({
         rules: { "import/extensions": ["error", "always", { ignorePackages: true }] },
       },
       {
+        files: [".tests/**", "eden/journeys/**"],
+        rules: { "aurral/no-fixed-wait": "error" },
+      },
+      {
         files: ["backend/**"],
         rules: {
           "aurral/no-direct-metadata-url": "error",
