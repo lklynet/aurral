@@ -30,9 +30,13 @@ import type { useLibraryActions } from "../library/useLibraryActions.tsx";
 import type { PlaylistSelection } from "../../components/TrackPlaylistMenu";
 import { groupMenuItems } from "../../components/LibraryItemMenu";
 import type { MusicMenu } from "../../components/MusicItemMenu";
-import { catalogSong } from "../../utils/catalogSong.ts";
 import { trackCountLabel } from "../../utils/playlistTrackChanges.ts";
-import { releasePlaylistTrack, releaseTrackPayload } from "../../utils/releasePlaylistTracks.ts";
+import {
+  performerMbid,
+  releasePlaylistTrack,
+  releaseTrackFavorite,
+  releaseTrackPayload,
+} from "../../utils/releasePlaylistTracks.ts";
 import { reserveUniquePlaylistName } from "../../utils/staticPlaylists.ts";
 
 function OwnedTrackMark() {
@@ -104,7 +108,7 @@ export function useReleasePreviewQueue({
         {
           album: release?.title || "",
           artwork: artwork || null,
-          artistMbid: artistMbid || undefined,
+          artistMbid: performerMbid(track, artistMbid),
           albumMbid: release?.id || "",
           trackMbid: track.mbid || null,
           durationMs: track.length ?? null,
@@ -320,7 +324,7 @@ export function useReleaseTracks({
       missing: !isOwned,
       ...preview.previewPlayback(track, index),
       downloadStatus: download?.status,
-      favoriteSong: catalogSong({ ...membershipTrack, libraryOwned: isOwned }),
+      favoriteSong: isOwned ? null : releaseTrackFavorite(track, membershipTrack),
       trailing: isOwned ? (
         <OwnedTrackMark />
       ) : (

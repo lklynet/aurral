@@ -1,3 +1,4 @@
+import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
 import type { CatalogFavorite } from "../hooks/useCatalogFavorites";
 
@@ -24,7 +25,7 @@ export function catalogSong(track: {
     id,
     name: track.trackName,
     artistName: track.artistName,
-    artistId: uuid(track.artistMbid),
+    artistId: isVariousArtistsCredit(null, track.artistMbid) ? null : uuid(track.artistMbid),
     albumName: track.albumName || null,
     albumId: uuid(track.albumMbid),
     durationMs: track.durationMs ? Math.round(track.durationMs) : null,
