@@ -434,7 +434,12 @@ const compareDiscoverySeeds = (left: DiscoverySeed, right: DiscoverySeed) =>
 export const buildDiscoverySeedList = ({
   libraryArtists = [],
   historyArtists = [],
-}: { libraryArtists?: SeedArtistInput[]; historyArtists?: SeedArtistInput[] } = {}) => {
+  limit = Infinity,
+}: {
+  libraryArtists?: SeedArtistInput[];
+  historyArtists?: SeedArtistInput[];
+  limit?: number;
+} = {}) => {
   const combined = [
     ...(Array.isArray(historyArtists) ? historyArtists : []),
     ...(Array.isArray(libraryArtists) ? libraryArtists : []),
@@ -442,7 +447,7 @@ export const buildDiscoverySeedList = ({
   const seedsByKey = new Map<string, DiscoverySeed>();
   const seeds: DiscoverySeed[] = [];
 
-  for (let index = 0; index < combined.length; index += 1) {
+  for (let index = 0; index < combined.length && seeds.length < limit; index += 1) {
     const parsed = parseSeedArtist(combined[index], index);
     if (!parsed) continue;
 
@@ -500,20 +505,22 @@ export const selectDiscoverySeeds = ({
       affinityWeight: LIKED_SEED_AFFINITY,
     }));
   const personal = buildDiscoverySeedList({
-    historyArtists: [...liked, ...history].slice(0, limit),
+    historyArtists: [...liked, ...history],
+    limit,
   });
   if (personal.length) return personal;
 
   const library = buildDiscoverySeedList({
-    libraryArtists: getLibraryArtists().filter(isAllowed).slice(0, limit),
+    libraryArtists: getLibraryArtists().filter(isAllowed),
+    limit,
   });
   if (library.length) return library;
 
   return buildDiscoverySeedList({
     historyArtists: getStarterArtists()
       .filter(isAllowed)
-      .slice(0, Math.min(limit, STARTER_SEED_TARGET))
       .map((artist) => ({ ...artist, source: STARTER_SEED_SOURCE, profileBucket: "starter" })),
+    limit: Math.min(limit, STARTER_SEED_TARGET),
   });
 };
 
