@@ -6,6 +6,7 @@ import {
   linksLibraryFileIntoFlow,
   type DownloadJob,
 } from "./downloadJobs/downloadTracker.ts";
+import { isFlowsPath } from "./downloadPaths.ts";
 import { isAurralOwnedPath, type QualityJob } from "./qualityProfile.ts";
 import type { classifyAudioQuality } from "./qualityProfileModel.ts";
 import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
@@ -91,15 +92,15 @@ export async function finalizeQualityUpgradeSuccess(
     qualityTier: original.qualityTier,
   };
   let upgradedPath = finalPath;
-  let replaced = false;
+  let replacedInLibrary = false;
   if (oldPath !== finalPath && isAurralOwnedPath(oldPath)) {
     await fs.rm(oldPath, { force: true }).catch(() => {});
     upgradedPath = await takeReplacedFileName(oldPath, finalPath);
     await keepReplacedSidecars(oldPath, upgradedPath);
-    replaced = true;
+    replacedInLibrary = !isFlowsPath(upgradedPath);
   }
   const changed = downloadTracker.replaceFinalPath(oldPath, upgradedPath, quality, upgradeJob.id);
-  if (replaced) {
+  if (replacedInLibrary) {
     await adoptLibraryFileIdentity(upgradedPath, { previousPath: oldPath }).catch((error) => {
       logger.warn("quality-upgrade", "The Library could not follow an upgraded file", {
         jobId: upgradeJob.id,
