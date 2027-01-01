@@ -421,63 +421,15 @@ type PreparedTitleVariant = {
 
 // Video uploaders often add the release year to a version name, as in
 // "Song (1982 Dub version)" for a 1982 recording whose title says only
-// "(Dub version)". The extra year does not name another version when it is
-// the request's own release year and the rest of the group is a version label.
-// The year stays significant in ordinary title notes such as "(Summer 1982)".
-const VERSION_QUALIFIER_WORDS = new Set([
-  "acoustic",
-  "album",
-  "alternate",
-  "alternative",
-  "bonus",
-  "club",
-  "concert",
-  "cover",
-  "dance",
-  "demo",
-  "dub",
-  "edit",
-  "extended",
-  "hidden",
-  "instrumental",
-  "karaoke",
-  "live",
-  "mix",
-  "mono",
-  "nightcore",
-  "original",
-  "radio",
-  "rehearsal",
-  "remaster",
-  "remastered",
-  "remix",
-  "reverb",
-  "session",
-  "single",
-  "slowed",
-  "sped",
-  "stereo",
-  "track",
-  "unplugged",
-  "up",
-  "version",
-]);
-
-function isVersionQualifier(text: string) {
-  const words = normalizeMatchText(text).split(" ").filter(Boolean);
-  return words.length > 0 && words.every((word) => VERSION_QUALIFIER_WORDS.has(word));
-}
-
+// "(Dub version)". The request's own year names no other version there, but it
+// stays part of an ordinary title note such as "(Summer 1982)".
 function stripVersionYear(title: string | null | undefined, releaseYear: unknown) {
+  const raw = String(title || "");
   const year = String(releaseYear ?? "").trim();
-  if (!/^(?:19|20)\d{2}$/u.test(year)) return String(title || "");
-  const leading = new RegExp(`^${year}\\s*[-–—]?\\s+(.+)$`, "u");
-  const trailing = new RegExp(`^(.+?)\\s+${year}$`, "u");
-  return String(title || "").replace(/[([]([^)\]]*)[)\]]/gu, (group, inner: string) => {
-    const rest = leading.exec(inner)?.[1] ?? trailing.exec(inner)?.[1];
-    if (!rest?.trim() || !isVersionQualifier(rest)) return group;
-    return `${group[0]}${rest.trim()}${group.at(-1)}`;
-  });
+  if (!/^\d{4}$/u.test(year)) return raw;
+  return raw.replace(/(?<=[([])[^()[\]]*\b(?:version|dub)\b[^()[\]]*(?=[)\]])/giu, (group) =>
+    group.replace(new RegExp(`^${year}\\s+|\\s+${year}$`, "u"), ""),
+  );
 }
 
 function toPreparedTitleVariant(
