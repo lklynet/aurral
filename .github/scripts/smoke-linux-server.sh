@@ -81,6 +81,8 @@ curl -fsS -c ~/cookies -o /dev/null "$(grep -o 'http://localhost.*' ~/up)"
 [[ "$(status $api/health/live)" == 200 && ! -e ~/.aurral/data/setup-token ]]
 password=$(~/.local/bin/aurral reset-password | sed -n 's/^Password: //p')
 [[ "$(status -d "{\"username\":\"admin\",\"password\":\"$password\"}" $api/auth/login)" == 200 ]]
+[[ "$(~/.local/bin/aurral status)" == *http://localhost:4000* ]]
+[[ "$(~/.local/bin/aurral logs)" == *"Aurral $AURRAL_VERSION"* ]]
 ~/.local/bin/aurral down
 if curl -fsS http://127.0.0.1:4000/api/health/live 2>/dev/null; then exit 1; fi
 CHECKS
