@@ -111,6 +111,7 @@ export function recordingRequest(
   return {
     title: request.trackName,
     titleAliases: request.titleAliases || [],
+    releaseYear: request.releaseYear,
     artists: request.artistName ? [request.artistName] : [],
     artistAliases: request.artistAliases || [],
     durationMs: request.durationMs,
