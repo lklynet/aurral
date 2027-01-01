@@ -222,7 +222,7 @@ function StageMeta({ track, onLeave }: StageProps) {
             label={favoriteLabel}
             tooltipPlacement="top"
             className={`btn btn-ghost btn-icon fullscreen-player__favorite fullscreen-player__chrome${favorite.active ? " is-active" : ""}`}
-            onClick={() => void favorite.onToggle()}
+            onClick={() => favorite.onToggle()}
             disabled={favorite.pending}
             aria-pressed={favorite.active}
           >

@@ -9,8 +9,9 @@ import {
 } from "../downloadUtils.ts";
 import { recordPipelineJobSuccess, refreshCompletedPipelinePlaylist } from "../pipelineHelpers.ts";
 import { classifyQualityJob } from "../qualityProfileService.ts";
+import { isSameCoreAlbum } from "../trackMatching/nativeMatcher.ts";
+import { pluginIdFromSource } from "../plugins/pluginStore.ts";
 import { parseFile } from "../musicMetadata.ts";
-import { isSameCoreAlbum } from "./deemixSearch.ts";
 import { withDownloadStepLock } from "./downloadLocks.ts";
 import { discardReviewFile } from "./reviewFiles.ts";
 import { logger } from "../logger.ts";
@@ -47,10 +48,10 @@ const publishApprovedImport = (job: DownloadJob, playlistId: string) => {
 const reviewFileExists = async (job: DownloadJob) =>
   Boolean(job.stagingPath && (await fs.stat(job.stagingPath).catch(() => null))?.isFile());
 
-// A deemix fallback track that came from another album is held with that
-// album's tags. Keep them when the held file is approved, as direct finalize does.
-async function keepsReviewedDeemixAlbum(job: DownloadJob, filePath: string) {
-  if (job.downloadSource !== "deemix") return false;
+// A plugin's track that came from another album is held with that album's tags.
+// Keep them when the held file is approved, as direct finalize does.
+async function keepsReviewedAlbum(job: DownloadJob, filePath: string) {
+  if (!pluginIdFromSource(job.downloadSource)) return false;
   const requested = String(job.albumName || "").trim();
   if (!requested) return false;
   const delivered = await parseFile(filePath, { skipCovers: true, duration: false })
@@ -75,7 +76,7 @@ export async function approveBlockedJob(jobId: string) {
     await writeImportedFileMetadata(committedPath, buildResolvedJobTrack(job), {
       source: job.downloadSource || "downloads",
       jobId: job.id,
-      keepSourceAlbum: await keepsReviewedDeemixAlbum(job, committedPath),
+      keepSourceAlbum: await keepsReviewedAlbum(job, committedPath),
     });
     const recorded = await recordPipelineJobSuccess({
       downloadTracker,

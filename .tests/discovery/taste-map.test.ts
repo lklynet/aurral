@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import * as v from "valibot";
 import { afterAll, beforeEach, test, vi } from "vite-plus/test";
 import {
+  discoveryWeights,
   parseTasteMap,
   recommendFromTasteMap,
   songFitFromTasteMap,
@@ -91,6 +92,18 @@ test("picks sit closest to what someone plays most and say which artists led the
 
 test("recent plays outweigh older ones", () => {
   assert.ok(tasteWeight(20, 20) > tasteWeight(2000));
+});
+
+test("recent share balances the whole profile and caps the boost for a sparse month", () => {
+  const recent = { plays: 1, recent: 1 };
+  const old = { plays: 1023, recent: 0 };
+  assert.deepEqual(discoveryWeights([]), []);
+  assert.deepEqual(discoveryWeights([old, { plays: 0, recent: 0 }]), [Math.log(1024), 0]);
+  assert.deepEqual(discoveryWeights([recent]), [tasteWeight(1, 1)]);
+  const [first] = discoveryWeights([recent, old]);
+  assert.ok(Math.abs((first ?? NaN) - 12 * Math.LN2) < 1e-10);
+  const [limited] = discoveryWeights([recent, ...Array.from({ length: 10 }, () => old)]);
+  assert.ok(Math.abs((limited ?? NaN) - 97 * Math.LN2) < 1e-10);
 });
 
 test("an artist played once isn't suggested for being closest to themselves", () => {
@@ -197,6 +210,32 @@ const useMirror = (name: string) => {
   process.env.METADATA_BASE_URL = `https://${name}.example`;
 };
 const storedMap = join(isolatedState.dataDir, "taste-map.json");
+
+test("only maps trained for recent share favor a new interest over a familiar artist", async () => {
+  const firstPick = async (mirror: string, file: unknown) => {
+    useMirror(mirror);
+    respond = () => Response.json(file);
+    const user = userOps.createUser(mirror, "hash");
+    assert.ok(user);
+    const now = Date.now();
+    const older = now - 60 * 24 * 60 * 60 * 1000;
+    db.transaction(() => {
+      for (let i = 0; i < 103; i++) {
+        playEvents.recordPlayEvent(user.id, {
+          trackId: `track:${i}`,
+          title: `Song ${i}`,
+          artist: i < 101 ? "Metal Played" : "Jazz Played",
+          playedAt: i < 100 ? older + i : now - (102 - i),
+          source: "native-player",
+        });
+      }
+    })();
+    await discovery.updateUserDiscoveryCache(user.id);
+    return names(getUserDiscovery(user.id, 0).body.recommendations)?.[0];
+  };
+  assert.equal(await firstPick("original", FILE), "Metal Close");
+  assert.equal(await firstPick("share", { ...FILE, recentShare: true }), "Jazz Close");
+});
 
 test("the map downloads once, then only checks for a newer one after a week", async () => {
   respond = published;

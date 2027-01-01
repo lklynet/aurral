@@ -192,7 +192,7 @@ test("album assignment fills only verified sibling jobs and never reuses a file"
       assignDownloadedAlbumFiles({
         jobs,
         filePaths: [...paths, requireFixture(paths[0]), join(root, "missing.flac")],
-        source: "deemix",
+        source: "plugin:tapes",
         manifest,
         verified,
         parseAudio: parseFrom(parsed),
@@ -248,7 +248,7 @@ test("an unverified album accepts a featured track whose first artist tag is the
     const result = await assignDownloadedAlbumFiles({
       jobs,
       filePaths: paths,
-      source: "tidarr",
+      source: "plugin:tidarr",
       manifest,
       parseAudio: parseFrom(parsed),
     });

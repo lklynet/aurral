@@ -532,7 +532,7 @@ for (const [decision, review] of [
     });
     const { jobId, payload } = await pipelineFixture(t, { durationMs: 15000 });
     vi.spyOn(prowlarrClient, "isConfigured").mockImplementation(() => true);
-    for (const id of ["slskd", "deemix", "ytdlp", "sabnzbd"] as const)
+    for (const id of ["slskd", "ytdlp", "sabnzbd"] as const)
       vi.spyOn(getDownloadClient(id), "isConfigured").mockImplementation(() => false);
     const finalize = await processPipelinePayload(payload);
     assert.ok(isStepFrom(finalize, "usenet"));

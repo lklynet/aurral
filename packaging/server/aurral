@@ -13,13 +13,9 @@ if [ "$(uname -s)" = Darwin ]; then
   # launchd's name for the login session that runs the service.
   session="gui/$(id -u)"
   log="$home/aurral.log"
-  read_log="cat $log"
-  follow_log="tail -f $log"
   starts="when you log in"
 else
   service="$HOME/.config/systemd/user/aurral.service"
-  read_log="journalctl --user -u aurral"
-  follow_log="$read_log -f"
   starts="at boot"
 fi
 # Node needs libatomic, which many servers don't have.
@@ -31,9 +27,12 @@ Usage: aurral <command>
 
   up                    Run Aurral in the background, and start it $starts
   down                  Stop running it in the background
+  status                Show whether it's running in the background, and where to open it
+  logs                  Show its latest messages. Add --follow to keep showing new ones
   serve                 Run it in this terminal until you press Ctrl+C
   update [version]      Install the newest stable version, or the one you name
   reset-password        Give the first admin account a new random password
+  uninstall             Stop Aurral and remove it. Your data and music stay
   --version             Show the installed version
 
 Options for up and serve. "aurral up" remembers them:
@@ -72,8 +71,9 @@ detach() {
 }
 
 command="${1:-}"
+aurral="${AURRAL_COMMAND:-aurral}"
 case "$command" in
-  serve | up | down | reset-password) shift ;;
+  serve | up | down | status | logs | reset-password | uninstall) shift ;;
   update)
     # The update button uses this.
     if [ "${2:-}" = --detach ] && [ $# -eq 3 ]; then
@@ -93,9 +93,11 @@ case "$command" in
 esac
 
 username=
+follow=
 while [ $# -gt 0 ]; do
   case "$1" in -h | --help) usage; exit ;; esac
   case "$command $1" in
+    "logs --follow" | "logs -f") follow=1; shift; continue ;;
     "up --port" | "up --host" | "up --data-dir") ;;
     "serve --port" | "serve --host" | "serve --data-dir") ;;
     "reset-password --username" | "reset-password --data-dir") ;;
@@ -290,6 +292,18 @@ stop_service() {
   fi
 }
 
+remove_service() {
+  if [ -n "$mac" ]; then
+    stop_service
+    rm -f "$service"
+  else
+    reach_systemd
+    services --quiet disable --now aurral
+    rm -f "$service"
+    services daemon-reload
+  fi
+}
+
 start_service() {
   if [ -n "$mac" ]; then
     stop_service
@@ -339,11 +353,11 @@ up() {
     if has_crashed; then
       stop_service
       show_log >&2 2>/dev/null || true
-      fail "Aurral $APP_VERSION stopped while it was starting. To see why: $read_log" 1
+      fail "Aurral $APP_VERSION stopped while it was starting. To see why: $aurral logs" 1
     fi
     tries=$((tries + 1))
     if [ "$tries" -ge 300 ]; then
-      echo "Aurral is still starting. To see what it's doing: $follow_log"
+      echo "Aurral is still starting. To see what it's doing: $aurral logs --follow"
       return
     fi
     sleep 1
@@ -351,7 +365,7 @@ up() {
   echo
   show_addresses
   if [ -n "$stays" ]; then
-    echo "It runs in the background and starts $starts. To stop it: ${AURRAL_COMMAND:-aurral} down"
+    echo "It runs in the background and starts $starts. To stop it: $aurral down"
   else
     echo "It stops when you log out. To keep it running and start it at boot, run:"
     printf '\n  sudo loginctl enable-linger %s\n' "$(id -un)"
@@ -360,18 +374,39 @@ up() {
 
 case "$command" in
   up) up; exit ;;
+  status)
+    [ -f "$service" ] || fail "Aurral isn't running in the background. To start it: $aurral up" 1
+    is_running || fail "Aurral has stopped. To see why: $aurral logs" 1
+    answers || fail "Aurral is running but doesn't answer. To see what it's doing: $aurral logs --follow" 1
+    show_addresses
+    echo "It's running in the background."
+    exit
+    ;;
+  logs)
+    if [ -n "$mac" ]; then
+      [ -f "$log" ] || fail "there are no messages yet. To start Aurral: $aurral up" 1
+      exec tail -n 200 ${follow:+-f} "$log"
+    fi
+    if [ -z "$(journalctl --user -u aurral -n 1 --quiet 2>/dev/null)" ]; then
+      [ -f "$service" ] || fail "there are no messages yet. To start Aurral: $aurral up" 1
+      # Without a saved journal, only admins can read it.
+      fail "this account can't read its messages. Try: sudo journalctl _SYSTEMD_USER_UNIT=aurral.service" 1
+    fi
+    exec journalctl --user -u aurral -n 200 --no-pager ${follow:+-f}
+    ;;
   down)
     [ -f "$service" ] || fail "Aurral isn't running in the background" 1
-    if [ -n "$mac" ]; then
-      stop_service
-      rm -f "$service"
-    else
-      reach_systemd
-      services --quiet disable --now aurral
-      rm -f "$service"
-      services daemon-reload
-    fi
+    remove_service
     echo "Aurral is stopped and won't start $starts. Your data is still in $AURRAL_DATA_DIR"
+    exit
+    ;;
+  uninstall)
+    [ ! -f "$service" ] || remove_service
+    link="$HOME/.local/bin/aurral"
+    [ "$(readlink "$link" || true)" != "$home/current/aurral" ] || rm -f "$link"
+    rm -rf "$home/versions" "$home/current" "$update_log" "$home/aurral.log" "$home/aurral.log.old"
+    echo "Aurral is uninstalled. Your music is untouched, and your data is still in $AURRAL_DATA_DIR"
+    [ ! -f "$settings" ] || echo "Your settings are still in $settings"
     exit
     ;;
   reset-password)

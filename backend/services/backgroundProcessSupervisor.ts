@@ -552,6 +552,10 @@ export function createBackgroundProcessSupervisor({
     start,
     stop,
     getGroups: () => [...children.keys()],
+    isRunningJob: (queue: string) =>
+      [...activeJobs.values()].some((jobs) =>
+        [...jobs.values()].some((job) => job.queue === queue),
+      ),
     getWorkerStatuses: () => [...workerStatuses.values()].flat(),
     getDownloadOwnerStatus: () =>
       downloadOwnerStatuses.get(WORKER_GROUP) ||

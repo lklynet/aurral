@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { isSameCoreAlbum } from "../trackMatching/nativeMatcher.ts";
 import {
   albumDownloadResult,
   albumResults,
@@ -20,7 +21,6 @@ import {
   type SourcePayload,
 } from "../download/sourcePipeline.ts";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
-import { isSameCoreAlbum } from "../downloadJobs/deemixSearch.ts";
 import { callPlugin, PluginError } from "./pluginHost.ts";
 import {
   activePluginWith,

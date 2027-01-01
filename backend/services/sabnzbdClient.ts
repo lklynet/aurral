@@ -8,13 +8,6 @@ import { asAppError } from "../../lib/errors.ts";
 import { lenient, lenientCount, readOne } from "./integrationData.ts";
 import { wholePercent } from "./download/downloadSource.ts";
 
-const SABNZBD_API_CLIENTS = {
-  sabnzbd: { name: "SABnzbd", apiPath: "/api" },
-  tidarr: { name: "Tidarr", apiPath: "/api/sabnzbd/api" },
-} as const;
-
-type SabnzbdApiClientKey = keyof typeof SABNZBD_API_CLIENTS;
-
 type SabnzbdConfig = {
   enabled?: boolean;
   url?: string | null;
@@ -77,10 +70,11 @@ type SabnzbdJob = Partial<Pick<SabnzbdSlot, "nzo_id" | "storage">> & {
 };
 type NzbId = string | number | null | undefined;
 
-const connectionCache = new Map<
-  SabnzbdApiClientKey,
-  { checkedAt: number; result: SabnzbdConnection; settingsKey: string }
->();
+let connectionCache: {
+  checkedAt: number;
+  result: SabnzbdConnection;
+  settingsKey: string;
+} | null = null;
 let folderCleanup: Promise<unknown> = Promise.resolve();
 
 function normalizeStoragePath(value: unknown) {
@@ -91,8 +85,8 @@ function normalizeStoragePath(value: unknown) {
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
-function getSettings(key: SabnzbdApiClientKey, config: SabnzbdConfig | null = null) {
-  const sabnzbd: SabnzbdConfig = config || dbOps.getSettings().integrations[key] || {};
+function getSettings(config: SabnzbdConfig | null = null) {
+  const sabnzbd: SabnzbdConfig = config || dbOps.getSettings().integrations.sabnzbd || {};
   return {
     enabled: sabnzbd.enabled === true,
     url: normalizeBaseUrl(sabnzbd.url),
@@ -106,10 +100,10 @@ function getSettingsKey(settings: { url: string; apiKey: string }) {
   return JSON.stringify([settings.url, settings.apiKey]);
 }
 
-function buildUrl(url: string | null | undefined, apiPath: string, apiKey: string) {
+function buildUrl(url: string | null | undefined, apiKey: string) {
   const base = normalizeBaseUrl(url);
   if (!base) return "";
-  return `${base}${apiPath}?apikey=${encodeURIComponent(apiKey)}&output=json`;
+  return `${base}/api?apikey=${encodeURIComponent(apiKey)}&output=json`;
 }
 
 function buildNzbUpload(fileName: string, content: Buffer) {
@@ -162,15 +156,13 @@ const sharesStorage = (item: SabnzbdJob, others: string[]) => {
 };
 
 export class SabnzbdClient {
-  declare key: SabnzbdApiClientKey;
-  declare name: string;
-  declare apiPath: string;
+  declare key: "sabnzbd";
+  declare name: "SABnzbd";
   declare _config: SabnzbdConfig | null;
 
-  constructor(config: SabnzbdConfig | null = null, key: SabnzbdApiClientKey = "sabnzbd") {
-    this.key = key;
-    this.name = SABNZBD_API_CLIENTS[key].name;
-    this.apiPath = SABNZBD_API_CLIENTS[key].apiPath;
+  constructor(config: SabnzbdConfig | null = null) {
+    this.key = "sabnzbd";
+    this.name = "SABnzbd";
     this._config = config;
   }
 
@@ -179,12 +171,12 @@ export class SabnzbdClient {
   }
 
   _getSettings() {
-    return getSettings(this.key, this._config);
+    return getSettings(this._config);
   }
 
   _apiUrl() {
     const settings = this._getSettings();
-    return buildUrl(settings.url, this.apiPath, settings.apiKey);
+    return buildUrl(settings.url, settings.apiKey);
   }
 
   isConfigured() {
@@ -194,7 +186,7 @@ export class SabnzbdClient {
 
   getStatus() {
     const settings = this._getSettings();
-    const cached = connectionCache.get(this.key);
+    const cached = connectionCache;
     return {
       enabled: settings.enabled,
       configured: this.isConfigured(),
@@ -273,7 +265,7 @@ export class SabnzbdClient {
   // the queue is one of the slot's labels, written in SABnzbd's own language.
   async _lockedIds(slots: SabnzbdSlot[]) {
     const labelled = slots.filter((slot) => slot.status === "Paused" && slot.labels?.length);
-    if (this.key !== "sabnzbd" || labelled.length === 0) return new Set<string>();
+    if (labelled.length === 0) return new Set<string>();
     const translated = await this.api("translate", { value: "ENCRYPTED" }).catch(() => null);
     const names = ["ENCRYPTED", translated?.value];
     return new Set(
@@ -343,7 +335,7 @@ export class SabnzbdClient {
         );
       }
       // Completed files were already handled locally or belong to another job.
-      return removeHistory(this.key !== "sabnzbd" || item.status !== "Completed");
+      return removeHistory(item.status !== "Completed");
     });
     folderCleanup = cleanup.catch(() => {});
     return cleanup;
@@ -358,7 +350,6 @@ export class SabnzbdClient {
 
   deletesFailedFiles(item: SabnzbdJob) {
     return (
-      this.key === "sabnzbd" &&
       item.status === "Failed" &&
       normalizeStoragePath(item.storage) === normalizeStoragePath(item.path)
     );
@@ -442,12 +433,12 @@ export class SabnzbdClient {
       };
     }
     const settingsKey = getSettingsKey(settings);
-    const cached = connectionCache.get(this.key);
+    const cached = connectionCache;
     if (!force && cached?.settingsKey === settingsKey && Date.now() - cached.checkedAt < 30000) {
       return cached.result;
     }
     const result = await this._probeConnection();
-    connectionCache.set(this.key, { checkedAt: Date.now(), result, settingsKey });
+    connectionCache = { checkedAt: Date.now(), result, settingsKey };
     return result;
   }
 }

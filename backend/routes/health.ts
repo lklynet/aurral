@@ -248,7 +248,6 @@ type BootstrapPayload = {
   metadataConfigured?: boolean;
   prowlarrConfigured?: boolean;
   ytdlpConfigured?: boolean;
-  deemixConfigured?: boolean;
   localNetworkBypass?: {
     enabled: boolean;
     eligible: boolean;
@@ -313,7 +312,6 @@ function buildBootstrapPayload(
   payload.metadataConfigured = !!settings.integrations.metadata?.baseUrl;
   payload.prowlarrConfigured = prowlarrClient.isConfigured();
   payload.ytdlpConfigured = getDownloadClient("ytdlp").isConfigured();
-  payload.deemixConfigured = getDownloadClient("deemix").isConfigured();
   payload.localNetworkBypass = getLocalNetworkBypassStatus(req, settings);
   payload.proxyLogoutUrl = process.env.AUTH_PROXY_LOGOUT_URL || null;
   const proxySession = issueProxySession(req);

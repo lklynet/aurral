@@ -34,7 +34,7 @@ import { flowPath } from "../navigation/playlistPaths";
 const previewId = (item: CatalogFavorite) =>
   item.kind === "artist" ? item.id : "preview:" + catalogIdentity(item);
 
-type SampleItem = Exclude<CatalogFavorite, { kind: "playlist" }>;
+type SampleItem = Exclude<CatalogFavorite, { kind: "playlist" | "song" }>;
 type BrowseItem = Extract<CatalogFavorite, { kind: "playlist" }> & { fullTrackCount?: number };
 
 function previewSource(item: SampleItem): QueueSource {

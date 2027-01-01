@@ -20,12 +20,10 @@ const [
   { http },
   { downloadTracker },
   { albumOf, processSourcePipelinePayload, resolveTrack },
-  { usenetSource, tidarrSource },
+  { usenetSource },
   { nzbgetClient },
   { SabnzbdClient, sabnzbdClient },
-  { TidarrClient },
   { getEnabledDownloadSources },
-  { getDownloadClient },
   { logger },
   { newznabQueryText, rankUsenetReleases, selectRankedUsenetCandidates },
   { dbOps },
@@ -39,9 +37,7 @@ const [
   () => import("../../backend/services/usenetSource.ts"),
   () => import("../../backend/services/nzbgetClient.ts"),
   () => import("../../backend/services/sabnzbdClient.ts"),
-  () => import("../../backend/services/tidarrClient.ts"),
   () => import("../../backend/services/downloadSourceService.ts"),
-  () => import("../../backend/services/download/downloadClientSettings.ts"),
   () => import("../../backend/services/logger.ts"),
   () => import("../../backend/services/downloadJobs/usenetReleaseSearch.ts"),
   () => import("../../backend/db/helpers/index.ts"),
@@ -328,8 +324,7 @@ const musicIndexer = {
 
 async function runPipeline(payload: UsenetPayload): Promise<UsenetResult> {
   let failure: UsenetResult | undefined;
-  const source = payload.source === "tidarr" ? tidarrSource : usenetSource;
-  const result = await processSourcePipelinePayload(payload, source, {
+  const result = await processSourcePipelinePayload(payload, usenetSource, {
     failOrTryNextSource: async (_payload, _job, message, details) => {
       failure = { ...payload, phase: "failed", error: message, message, details };
       return null;
@@ -721,126 +716,6 @@ test("SABnzbd client does not claim a failed queue or history deletion succeeded
   assert.equal(await client.deleteHistoryItem("SABnzbd_nzo_history"), false);
 });
 
-const TIDARR_QUALITIES = [
-  ["hires_lossless", "FLAC 24bit", "3040"],
-  ["lossless", "FLAC", "3040"],
-  ["high", "AAC-320", "3010"],
-  ["low", "MP3-96", "3050"],
-] as const;
-
-// Tidarr 1.2.9 lists each album once per quality, as its /api/lidarr search writes it.
-function tidarrFeed(albums: { id: string; artist: string; title: string; tracks: number }[]) {
-  const items = albums.flatMap((album) =>
-    TIDARR_QUALITIES.map(
-      ([quality, name, category]) => `    <item>
-      <title>${album.artist} - ${album.title} (2020)  ${name} [WEB]-Tidarr (${album.tracks} tracks)</title>
-      <guid isPermaLink="false">${album.id}-${quality}</guid>
-      <link>http://tidarr/album/${album.id}</link>
-      <category>Audio &gt; Lossless</category>
-      <enclosure url="http://tidarr/api/lidarr/download/${album.id}/${quality}" length="1000" type="application/x-nzb"/>
-      <newznab:attr name="artist" value="${album.artist}"/>
-      <newznab:attr name="album" value="${album.title}"/>
-      <newznab:attr name="size" value="${album.tracks * 40 * 1024 * 1024}"/>
-      <newznab:attr name="category" value="${category}"/>
-      <newznab:attr name="year" value="2020"/>
-      <newznab:attr name="tracks" value="${album.tracks}"/>
-      <newznab:attr name="type" value="ALBUM"/>
-    </item>`,
-    ),
-  );
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:newznab="http://www.newzbin.com/DTD/2010/feeds/attributes/">
-  <channel>
-    <title>Tidarr</title>
-    <newznab:response offset="0" total="${albums.length}"/>
-${items.join("\n")}
-  </channel>
-</rss>`;
-}
-
-async function fakeTidarr(
-  albums: Parameters<typeof tidarrFeed>[0],
-  { noToken = false, finds }: { noToken?: boolean; finds?: (query: string) => boolean } = {},
-) {
-  const searches: (string | null)[] = [];
-  const server = await createMockHttpServer((req, res) => {
-    const url = new URL(req.url || "/", "http://mock");
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk) => chunks.push(chunk));
-    req.on("end", () => {
-      if (url.searchParams.get("apikey") !== "tidarr-key") return sendJson(res, 403, {});
-      if (url.pathname === "/api/settings") return sendJson(res, 200, { noToken });
-      if (url.pathname === "/api/lidarr") {
-        searches.push(url.searchParams.get("q"));
-        res.writeHead(200, { "Content-Type": "application/xml" });
-        return res.end(tidarrFeed(!finds || finds(url.searchParams.get("q") || "") ? albums : []));
-      }
-      const download = /^\/api\/lidarr\/download\/(\d+)\/(\w+)$/.exec(url.pathname);
-      if (download) {
-        res.writeHead(200, { "Content-Type": "application/x-nzb" });
-        return res.end(
-          `<nzb><head><meta type="title">Tidarr Album ${download[1]}|${download[2]}</meta></head></nzb>`,
-        );
-      }
-      if (url.pathname !== "/api/sabnzbd/api") return sendJson(res, 404, {});
-      const mode = url.searchParams.get("mode");
-      if (mode === "version") return sendJson(res, 200, { version: "3.0.0" });
-      if (mode === "get_config") {
-        return sendJson(res, 200, {
-          config: {
-            categories: [{ name: "music", dir: "/downloads" }],
-            misc: { complete_dir: "/downloads", download_dir: "/downloads", api_key: "" },
-          },
-        });
-      }
-      if (mode === "addfile") {
-        const album = /Tidarr Album (\d+)\|/.exec(Buffer.concat(chunks).toString())?.[1];
-        return sendJson(res, 200, { status: true, nzo_ids: [`tidarr_nzo_${album}`] });
-      }
-      sendJson(res, 400, { error: "Invalid mode" });
-    });
-  });
-  return { ...server, searches };
-}
-
-const useTidarr = (url: string) =>
-  dbOps.updateSettings({
-    integrations: { tidarr: { enabled: true, url, apiKey: "tidarr-key" } },
-  });
-
-test("Tidarr searches Tidal, hands over its NZB, and warns when it is not signed in", async () => {
-  const server = await fakeTidarr(
-    [{ id: "123", artist: "Daft Punk", title: "Discovery", tracks: 14 }],
-    { noToken: true },
-  );
-  try {
-    const client = new TidarrClient({ enabled: true, url: server.url, apiKey: "tidarr-key" });
-    const status = await client.testConnection({ force: true });
-    assert.equal(status.ok, true, status.message);
-    assert.equal(status.downloadPath, "/downloads");
-    assert.equal("warning" in status && status.warning, true);
-    assert.match(status.message, /not signed in to Tidal/);
-
-    const releases = await client.search("Daft Punk Discovery");
-    assert.deepEqual(
-      releases.map((release) => [release.guid, release.tracks, release.categories]),
-      TIDARR_QUALITIES.map(([quality, , category]) => [`123-${quality}`, 14, [Number(category)]]),
-    );
-    assert.equal(
-      releases[0]?.title,
-      "Daft Punk - Discovery (2020)  FLAC 24bit [WEB]-Tidarr (14 tracks)",
-    );
-
-    const appended = await client.appendNzb({
-      name: releases[1]?.title,
-      content: await client.fetchNzb(releases[1]?.guid),
-    });
-    assert.equal(appended.nzbId, "tidarr_nzo_123");
-  } finally {
-    await server.close();
-  }
-});
-
 test("an indexer's download client takes its releases, and other indexers keep the automatic one", async () => {
   const configure = (nzbgetEnabled: boolean) =>
     dbOps.updateSettings({
@@ -927,18 +802,6 @@ test("download source selection orders enabled sources by priority", () => {
   assert.deepEqual(
     getEnabledDownloadSources().map((source) => source.id),
     ["usenet", "slskd"],
-  );
-
-  dbOps.updateSettings({
-    integrations: {
-      prowlarr: { enabled: true, url: "http://prowlarr.local", apiKey: "prowlarr-key" },
-      tidarr: { enabled: true, url: "http://tidarr.local", apiKey: "tidarr-key", priority: 7 },
-      ytdlp: { enabled: false },
-    },
-  });
-  assert.deepEqual(
-    getEnabledDownloadSources().map((source) => [source.id, source.priority]),
-    [["tidarr", 7]],
   );
 });
 
@@ -1137,149 +1000,78 @@ test("release ranking leaves out posts of one helper file from a release", () =>
   assert.equal(grouped?.releaseAdmissible, true);
 });
 
-test("Tidarr tries each album once, at its best allowed quality", async () => {
-  const albumName = "I'm Still Here";
-  const server = await fakeTidarr([
-    { id: "123", artist: "Tidal Band", title: albumName, tracks: 10 },
-    { id: "456", artist: "Tidal Band", title: albumName, tracks: 10 },
-  ]);
-  try {
-    useTidarr(server.url);
-    for (const [denied, expected] of [
-      [null, ["123-hires_lossless", "456-hires_lossless"]],
-      ["album:tidarr:123", ["456-hires_lossless"]],
-    ] as const) {
-      const jobId = createTrackedJob(
-        downloadTracker,
-        { artistName: "Tidal Band", trackName: "First", albumName, durationMs: 180000 },
-        "tidarr-qualities",
-      );
-      assert.ok(jobId != null);
-      if (denied) downloadTracker.recordDeniedSource(jobId, "tidarr", denied);
-      const result = await searchUntilDone({ phase: "search", source: "tidarr", jobId });
-      assert.deepEqual(guids(result).sort(), expected);
-    }
-    assert.equal(server.searches[0], "Tidal Band I'm Still Here");
-  } finally {
-    await server.close();
-  }
-});
-
-test("Tidarr finds an album that Tidal abbreviates from Volume to Vol.", async () => {
-  // Tidal's search returns nothing for "Volume 2" when the album is listed as "Vol. 2".
-  const server = await fakeTidarr(
-    [{ id: "123", artist: "Tidal Strings", title: "Mountain Tracks, Vol. 2", tracks: 10 }],
-    { finds: (query) => !/volume/i.test(query) },
+const findOneRelease = (guid: string, title: string, finds: (query: string) => boolean) => {
+  vi.spyOn(prowlarrClient, "getEnabledUsenetIndexers").mockResolvedValue([]);
+  vi.spyOn(prowlarrClient, "search").mockImplementation(async (query) =>
+    finds(String(query))
+      ? [
+          releaseFixture({
+            guid,
+            title,
+            protocol: "usenet",
+            downloadUrl: `https://nzb.invalid/${guid}`,
+            size: 400 * 1024 * 1024,
+          }),
+        ]
+      : [],
   );
-  try {
-    useTidarr(server.url);
-    const jobId = createTrackedJob(
-      downloadTracker,
-      {
-        artistName: "Tidal Strings",
-        trackName: "First",
-        albumName: "Mountain Tracks Volume 2",
-        durationMs: 180000,
-      },
-      "tidarr-volume",
-    );
-    assert.ok(jobId != null);
-    const result = await searchUntilDone({ phase: "search", source: "tidarr", jobId });
-    assert.deepEqual(guids(result), ["123-hires_lossless"]);
-  } finally {
-    await server.close();
-  }
+};
+
+test("a Usenet search finds an album its release abbreviates from Volume to Vol.", async () => {
+  findOneRelease(
+    "abbreviated",
+    "Tidal Strings - Mountain Tracks, Vol. 2 FLAC",
+    (query) => !/volume/i.test(query),
+  );
+  const jobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Tidal Strings",
+      trackName: "First",
+      albumName: "Mountain Tracks Volume 2",
+      durationMs: 180000,
+    },
+    "usenet-volume",
+  );
+  assert.ok(jobId != null);
+  const result = await searchUntilDone({ phase: "search", source: "usenet", jobId });
+  assert.deepEqual(guids(result), ["abbreviated"]);
 });
 
-test("Tidarr takes a copy labelled live for an album the catalogue lists as live", async (t) => {
-  const server = await fakeTidarr([
-    { id: "123", artist: "Live Strings", title: "Mountain Sets (Live)", tracks: 1 },
+test("a Usenet search takes a copy labelled live for an album the catalogue lists as live", async (t) => {
+  findOneRelease("live-copy", "Live Strings - Mountain Sets (Live) FLAC", () => true);
+  const jobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Live Strings",
+      trackName: "First",
+      trackNumber: 1,
+      albumName: "Mountain Sets",
+      albumMbid: "usenet-live-album",
+      releaseMbid: "usenet-live-release",
+      requestGroupId: "usenet-live-album",
+      durationMs: 180000,
+    },
+    "library",
+  );
+  assert.ok(jobId != null);
+  await serveGroups(t, [
+    brainzmashGroup({
+      id: "usenet-live-album",
+      title: "Mountain Sets",
+      artist: "Live Strings",
+      secondaryTypes: ["Live"],
+      releases: [{ id: "usenet-live-release", tracks: [{ title: "First", durationMs: 180000 }] }],
+    }),
   ]);
-  try {
-    useTidarr(server.url);
-    const jobId = createTrackedJob(
-      downloadTracker,
-      {
-        artistName: "Live Strings",
-        trackName: "First",
-        trackNumber: 1,
-        albumName: "Mountain Sets",
-        albumMbid: "tidarr-live-album",
-        releaseMbid: "tidarr-live-release",
-        requestGroupId: "tidarr-live-album",
-        durationMs: 180000,
-      },
-      "library",
-    );
-    assert.ok(jobId != null);
-    await serveGroups(t, [
-      brainzmashGroup({
-        id: "tidarr-live-album",
-        title: "Mountain Sets",
-        artist: "Live Strings",
-        secondaryTypes: ["Live"],
-        releases: [{ id: "tidarr-live-release", tracks: [{ title: "First", durationMs: 180000 }] }],
-      }),
-    ]);
-    for (const albumGrab of [false, true]) {
-      const result = await searchUntilDone({
-        phase: "search",
-        source: "tidarr",
-        jobId,
-        ...(albumGrab && { albumGrab, releaseMbid: "tidarr-live-release" }),
-      });
-      assert.deepEqual(guids(result), ["123-hires_lossless"], `album grab: ${albumGrab}`);
-    }
-  } finally {
-    await server.close();
-  }
-});
-
-test("a Tidarr album grab skips albums whose track count differs from the release", async (t) => {
-  const server = await fakeTidarr([
-    { id: "123", artist: "Tidal Duo", title: "Album", tracks: 3 },
-    { id: "456", artist: "Tidal Duo", title: "Album", tracks: 2 },
-  ]);
-  try {
-    useTidarr(server.url);
-    const ids = ["First", "Second"].map((trackName, index) =>
-      createTrackedJob(
-        downloadTracker,
-        {
-          artistName: "Tidal Duo",
-          trackName,
-          trackNumber: index + 1,
-          durationMs: 180000,
-          albumName: "Album",
-          albumMbid: "tidarr-album",
-          requestGroupId: "tidarr-album",
-        },
-        "library",
-      ),
-    );
-    await serveGroups(t, [
-      brainzmashGroup({
-        id: "tidarr-album",
-        title: "Album",
-        artist: "Tidal Duo",
-        releases: [
-          {
-            id: "tidarr-album-release",
-            tracks: ["First", "Second"].map((title) => ({ title, durationMs: 180000 })),
-          },
-        ],
-      }),
-    ]);
+  for (const albumGrab of [false, true]) {
     const result = await searchUntilDone({
       phase: "search",
-      source: "tidarr",
-      jobId: requireFixture(ids[0]),
-      albumGrab: true,
-      releaseMbid: "tidarr-album-release",
+      source: "usenet",
+      jobId,
+      ...(albumGrab && { albumGrab, releaseMbid: "usenet-live-release" }),
     });
-    assert.deepEqual(guids(result), ["456-hires_lossless"]);
-  } finally {
-    await server.close();
+    assert.deepEqual(guids(result), ["live-copy"], `album grab: ${albumGrab}`);
   }
 });
 
@@ -1909,7 +1701,7 @@ test("a broken NZB and a Newznab error do not use up a track's downloads", async
   assert.equal(result.error, "download failed: The indexer did not return an NZB file");
 });
 
-test("Usenet and Tidarr name the downloads their client's queue lists, listing each client once", async () => {
+test("Usenet names the downloads its clients' queues list, listing each client once", async () => {
   const sabnzbd = vi.spyOn(sabnzbdClient, "queued").mockResolvedValue(
     new Map([
       ["SABnzbd_nzo_1", 42],
@@ -1922,9 +1714,6 @@ test("Usenet and Tidarr name the downloads their client's queue lists, listing e
       ["9", null],
     ]),
   );
-  const tidarr = vi
-    .spyOn(getDownloadClient("tidarr"), "queued")
-    .mockResolvedValue(new Map([["album-2", 80]]));
   const ids = [
     "sabnzbd:SABnzbd_nzo_1",
     "sabnzbd:SABnzbd_nzo_2",
@@ -1944,13 +1733,8 @@ test("Usenet and Tidarr name the downloads their client's queue lists, listing e
       ["nzbget:9", null],
     ]),
   );
-  assert.deepEqual(
-    await tidarrSource.inFlight(["tidarr:album-2", "tidarr:album-3"]),
-    new Map([["tidarr:album-2", 80]]),
-  );
   assert.equal(sabnzbd.mock.calls.length, 1);
   assert.equal(nzbget.mock.calls.length, 1);
-  assert.equal(tidarr.mock.calls.length, 1);
 });
 
 test("a Usenet client that can't be listed names none of its downloads and leaves the others", async () => {
@@ -1998,18 +1782,5 @@ test("manual Usenet search sends typed text as is, and artist and album without 
     ["VA Der Leuchtturm (Live) Übersee", { limit: 100 }],
     ["Erika Beispiel Nordwind", { limit: 100 }],
   ]);
-  search.mockRestore();
-});
-
-test("manual Tidarr search sends typed text as is, and artist and album without it", async () => {
-  const search = vi.spyOn(getDownloadClient("tidarr"), "search").mockResolvedValue([]);
-
-  await manualSearchOf(tidarrSource, LIGHTHOUSE)();
-  await manualSearchOf(tidarrSource, LIGHTHOUSE)("Der Leuchtturm");
-
-  assert.deepEqual(
-    search.mock.calls.map(([query]) => query),
-    ["Erika Beispiel Der Leuchtturm", "Der Leuchtturm"],
-  );
   search.mockRestore();
 });

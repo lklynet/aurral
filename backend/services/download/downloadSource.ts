@@ -106,7 +106,7 @@ export const wholePercent = (done: number, total: number) =>
     ? Math.min(100, Math.max(0, Math.floor((100 * done) / total)))
     : null;
 
-export const NATIVE_SOURCE_IDS = ["deemix", "qbittorrent", "tidarr", "usenet", "ytdlp"] as const;
+export const NATIVE_SOURCE_IDS = ["qbittorrent", "usenet", "ytdlp"] as const;
 
 // Plugins and native sources implement this. Aurral matches, judges, stages,
 // and files what a source returns, so a source only finds and fetches. A

@@ -367,6 +367,15 @@ const SYSTEM_TASKS = {
       await checkManagedSlskdUpdate();
     },
   },
+  "integration-moves": {
+    queue: "maintenance",
+    schedule: { everyMs: 15 * MINUTE },
+    startup: { delayMs: 60_000, priority: 0 },
+    async run() {
+      const { moveIntegrationsToPlugins } = await import("../plugins/integrationMoves.ts");
+      await moveIntegrationsToPlugins();
+    },
+  },
   "plugin-schedules": {
     queue: "maintenance",
     schedule: { everyMs: 15 * MINUTE },

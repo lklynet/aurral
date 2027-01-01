@@ -49,6 +49,11 @@ yt-dlp --version
 ffmpeg -version
 cloudflared --version
 
+licenses=/usr/local/share/licenses
+grep -q "ffmpeg-$(ffmpeg -version | sed -n 's/^ffmpeg version \([0-9.]*\).*/\1/p').tar.xz" "$licenses/ffmpeg/README"
+[[ -s "$licenses/ffmpeg/COPYING.GPLv3" && -s "$licenses/cloudflared/LICENSE" ]]
+grep -q '^## react ' frontend/dist/licenses.txt
+
 for font in 'DejaVu Sans' 'Noto Sans CJK JP' 'Noto Color Emoji'; do
   [[ -n "$(fc-list "$font")" ]]
 done

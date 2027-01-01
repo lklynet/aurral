@@ -1,0 +1,30 @@
+name: Close unanswered issues
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  close:
+    if: github.repository == 'lklynet/aurral'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Close issues that waited a week for their author
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MESSAGE: >-
+            Closing this because we asked for more information a week ago and haven't heard back.
+            Reply here with the details and it will reopen.
+        run: |
+          before="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+          issues="$(gh issue list --search "is:open label:waiting-on-user updated:<${before}" --limit 100 --json number --jq '.[].number')"
+          for issue in $issues; do
+            gh issue close "$issue" --reason "not planned" --comment "$MESSAGE"
+          done

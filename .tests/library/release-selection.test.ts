@@ -112,3 +112,25 @@ test("a release that lists no length for a track is not counted against it", () 
   // The missing length is filled from the pressings, so it is no contradiction.
   assert.equal(selectAlbumRelease({ releases: [twoDisc, withGap] })?.id, "with-gap");
 });
+
+test("translated editions with a local bonus song do not outvote the album's own title", () => {
+  const release = (id: string, title: string, trackCount: number) => ({
+    ...fixtureRelease({
+      id,
+      format: "Digital Media",
+      discs: 1,
+      lengths: AGREEING_LENGTHS.slice(0, trackCount),
+    }),
+    title,
+  });
+  const title = "Turning Red: Original Motion Picture Soundtrack";
+  const releases = [
+    release("chinese", "青春養成記", 4),
+    release("japanese-hires", "私ときどきレッサーパンダ", 4),
+    release("japanese", "私ときどきレッサーパンダ", 4),
+    release("original-hires", title, 3),
+    release("original", title, 3),
+  ];
+  assert.equal(selectAlbumRelease({ title, releases })?.title, title);
+  assert.equal(selectAlbumRelease({ title: "Another title", releases })?.tracks.length, 4);
+});

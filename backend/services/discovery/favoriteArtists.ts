@@ -17,9 +17,11 @@ export const FAVORITE_CREDITS_SQL = `
   LEFT JOIN library_artists AS artist ON artist.id = album.artist_id
   WHERE star.user_id = @userId AND star.entity_kind = 'album'
   UNION ALL
-  SELECT artist.name, artist.mbid, track.artist_name
+  SELECT coalesce(artist.name,json_extract(star.catalog_json,'$.artistName')),
+         coalesce(artist.mbid,json_extract(star.catalog_json,'$.artistId')),
+         coalesce(track.artist_name,json_extract(star.catalog_json,'$.artistName'))
   FROM subsonic_stars AS star
-  JOIN library_tracks AS track ON track.identity_key = star.entity_key
+  LEFT JOIN library_tracks AS track ON track.identity_key = star.entity_key
   LEFT JOIN library_artists AS artist ON artist.id = (
     SELECT album.artist_id
     FROM library_album_tracks AS link

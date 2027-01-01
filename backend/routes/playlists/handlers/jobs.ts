@@ -34,8 +34,14 @@ import {
   getPlaylistsContainingTrack,
 } from "../../../services/playlists/playlistStatusSnapshot.ts";
 import { indexUnmonitoredJobs } from "../../../services/unmonitoredJobs.ts";
+import { stopWatchingMissingTrack } from "../../../services/stopWatching.ts";
 import { noCache } from "../../../middleware/cacheHeaders.ts";
-import { requireAdmin, requireAuth, requireStreamAuth } from "../../../middleware/guards.ts";
+import {
+  requireAdmin,
+  requireAuth,
+  requirePermission,
+  requireStreamAuth,
+} from "../../../middleware/guards.ts";
 import { canAccessCollections, hasPermission } from "../../../../lib/permissions.ts";
 import {
   ACTIVE_JOB_STATUSES,
@@ -108,7 +114,6 @@ import {
   validateDiskFilePath,
 } from "../../../services/downloadJobs/importDiskFile.ts";
 import { AUDIO_EXTENSIONS } from "../../../services/libraryFileScanner.ts";
-import { getDeezerPreviewLink } from "../../../services/apiClients/deezer.ts";
 import { previewYoutubeUrlStream } from "../../../services/previewStream.ts";
 import { streamLibraryAudioPath } from "../../../services/friendLibraries/peerClient.ts";
 import { streamQuery } from "../../../services/subsonicTranscodeService.ts";
@@ -174,7 +179,6 @@ function canPickReviewDownload(user: RequestUser, job: DownloadJob) {
 }
 
 const MAX_MANUAL_UPLOAD_BYTES = 250 * 1024 * 1024;
-const DEEZER_NUMERIC_ID = /^\d{1,20}$/u;
 
 class UploadSizeLimitError extends Error {}
 
@@ -327,6 +331,7 @@ function toPublicJob(
     finalPath,
     externalPath: _externalPath,
     cause: _cause,
+    unwatched: _unwatched,
     ...publicJob
   } = decorateJobQuality(job, profile, readOnlyRoots, downloadRoot);
   const streamFormat = finalPath ? path.extname(finalPath).slice(1).toLowerCase() : "";
@@ -805,12 +810,6 @@ export default new Hono<AppEnv>()
         const videoUrl = "url" in raw ? String(raw.url ?? "").trim() : "";
         const stream = await previewYoutubeUrlStream(videoUrl, c.req.raw).catch(() => null);
         return stream || c.body(null, 404);
-      }
-      if (selection.source === "deemix") {
-        const trackId = String(selection.candidate.raw.id).trim();
-        if (!DEEZER_NUMERIC_ID.test(trackId)) return c.json({ error: "Preview not found" }, 404);
-        const link = await getDeezerPreviewLink(trackId).catch(() => null);
-        return link ? c.redirect(link, 302) : c.json({ error: "Preview not found" }, 404);
       }
       return c.json({ error: "Preview is not available for this source" }, 404);
     },
@@ -1318,6 +1317,29 @@ export default new Hono<AppEnv>()
       );
     }
   })
+  .post(
+    "/jobs/:jobId/stop-watching",
+    requireAuth,
+    requirePermission("changeMonitoring"),
+    async (c) => {
+      const access = getControllableJob(c, c.var.user, c.req.param("jobId"));
+      if (access.failure) return access.failure;
+      try {
+        const failure = await stopWatchingMissingTrack(access.job);
+        if (failure) {
+          const { statusCode, error } = failure;
+          return c.json({ error }, isErrorStatus(statusCode) ? statusCode : 500);
+        }
+        invalidateRequestsCache();
+        return c.json({ success: true }, 200);
+      } catch (error) {
+        return c.json(
+          { error: "Failed to stop watching the track", message: asAppError(error)?.message },
+          500,
+        );
+      }
+    },
+  )
   .post("/jobs/:jobId/retry", requireAuth, requireDownload, async (c) => {
     const access = getControllableJob(c, c.var.user, c.req.param("jobId"));
     if (access.failure) return access.failure;

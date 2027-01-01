@@ -16,6 +16,11 @@ if (process.platform === "win32") {
   process.exit(1);
 }
 
+if (command[0] === "uninstall" && !fs.existsSync(installed)) {
+  console.error("Aurral isn't installed.");
+  process.exit(1);
+}
+
 if (process.env.AURRAL_VERSION || !fs.existsSync(installed)) {
   const { version } = JSON.parse(fs.readFileSync(new URL("package.json", import.meta.url), "utf8"));
   const install = spawnSync("sh", [fileURLToPath(new URL("install.sh", import.meta.url))], {

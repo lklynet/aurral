@@ -37,7 +37,7 @@ async function decisionFor(
 }
 
 test("non-Latin title identity is enforced through every source's candidate entry point", async () => {
-  for (const source of ["soulseek", "deemix", "ytdlp", "usenet"]) {
+  for (const source of ["soulseek", "plugin", "ytdlp", "usenet"]) {
     for (const [trackName, different] of [
       ["Мой", "Мои"],
       ["かみ", "がみ"],
@@ -69,8 +69,8 @@ test("non-Latin title identity is enforced through every source's candidate entr
 });
 
 test("the same wrong-artist truth is rejected through every provider shape", async () => {
-  // deemix: structured artist field
-  const deemix = await decisionFor("deemix", [
+  // plugin: structured artist field
+  const plugin = await decisionFor("plugin", [
     { id: "x", title: "Get Lucky", artist: "Karaoke Party Band", durationSec: 248 },
   ]);
   // ytdlp: artist only appears inside the video title/channel
@@ -91,13 +91,13 @@ test("the same wrong-artist truth is rejected through every provider shape", asy
       length: 248,
     },
   ]);
-  assert.equal(deemix.best, null, "structured wrong artist must not be usable");
+  assert.equal(plugin.best, null, "structured wrong artist must not be usable");
   assert.equal(ytdlp.best, null, "karaoke-titled video must not be usable");
   assert.equal(soulseek.best, null, "wrong-artist folder must not be usable");
 });
 
 test("correct track expressed in provider-native shapes is accepted everywhere", async () => {
-  const deemix = await decisionFor("deemix", [
+  const plugin = await decisionFor("plugin", [
     {
       id: "d1",
       title: "Get Lucky",
@@ -123,13 +123,13 @@ test("correct track expressed in provider-native shapes is accepted everywhere",
     },
   ]);
 
-  assert.ok(deemix.best, "deemix must produce a usable candidate");
+  assert.ok(plugin.best, "plugin must produce a usable candidate");
   assert.ok(ytdlp.best, "ytdlp must produce a usable candidate");
   assert.ok(soulseek.best, "soulseek must produce a usable candidate");
-  assert.equal(deemix.best.decision, "accept");
+  assert.equal(plugin.best.decision, "accept");
   assert.ok(["accept", "verify"].includes(ytdlp.best.decision));
   assert.ok(["accept", "verify"].includes(soulseek.best.decision));
-  assert.equal(deemix.best.distance, 0);
+  assert.equal(plugin.best.distance, 0);
   assert.ok(soulseek.best.distance < 0.1);
 });
 
@@ -139,17 +139,17 @@ test("live variant truth: live requests accept live files and reject studio ever
     trackName: "Get Lucky (Live)",
     durationMs: 260000,
   };
-  const deemix = await decisionFor(
-    "deemix",
+  const plugin = await decisionFor(
+    "plugin",
     [
       { id: "live", title: "Get Lucky (Live)", artist: "Daft Punk", durationSec: 260 },
       { id: "studio", title: "Get Lucky", artist: "Daft Punk", durationSec: 248 },
     ],
     liveRequest,
   );
-  assert.equal(deemix.best?.candidate?.provider.id, "live");
-  assert.equal(deemix.best?.decision, "accept");
-  const studioEvaluation = deemix.evaluation.evaluations.find(
+  assert.equal(plugin.best?.candidate?.provider.id, "live");
+  assert.equal(plugin.best?.decision, "accept");
+  const studioEvaluation = plugin.evaluation.evaluations.find(
     (entry) => requireFixture(entry.candidate).provider?.id === "studio",
   );
   assert.ok(studioEvaluation != null);
@@ -158,13 +158,13 @@ test("live variant truth: live requests accept live files and reject studio ever
 });
 
 test("radio edit vs album version is rejected unless requested", async () => {
-  const studio = await decisionFor("deemix", [
+  const studio = await decisionFor("plugin", [
     { id: "radio", title: "Get Lucky (Radio Edit)", artist: "Daft Punk", durationSec: 190 },
   ]);
   assert.equal(studio.best, null, "a radio edit must not stand in for the album version");
 
   const requested = await decisionFor(
-    "deemix",
+    "plugin",
     [{ id: "radio", title: "Get Lucky (Radio Edit)", artist: "Daft Punk", durationSec: 190 }],
     { ...TRUTH, trackName: "Get Lucky (Radio Edit)", durationMs: 190000 },
   );
@@ -172,7 +172,7 @@ test("radio edit vs album version is rejected unless requested", async () => {
 });
 
 test("remaster of the same recording stays acceptable (same-recording policy)", async () => {
-  const { best, evaluation } = await decisionFor("deemix", [
+  const { best, evaluation } = await decisionFor("plugin", [
     {
       id: "remaster",
       title: "Get Lucky (2013 Remaster)",
@@ -255,7 +255,7 @@ test("post-download: the same truth through actual file tags converges with pre-
 });
 
 test("featured-artist naming does not break cross-source identity", async () => {
-  const deemix = await decisionFor("deemix", [
+  const plugin = await decisionFor("plugin", [
     {
       id: "feat",
       title: "Get Lucky (feat. Pharrell Williams)",
@@ -272,7 +272,7 @@ test("featured-artist naming does not break cross-source identity", async () => 
       durationSec: 248,
     },
   ]);
-  assert.equal(deemix.best?.decision, "accept");
+  assert.equal(plugin.best?.decision, "accept");
   assert.equal(ytdlp.best?.decision, "accept");
 });
 
@@ -283,8 +283,8 @@ test("diacritics and punctuation fold consistently across sources", async () => 
     albumName: "Takk...",
     durationMs: 275000,
   };
-  const deemix = await decisionFor(
-    "deemix",
+  const plugin = await decisionFor(
+    "plugin",
     [{ id: "d", title: "Hoppipolla", artist: "Sigur Ros", album: "Takk", durationSec: 275 }],
     request,
   );
@@ -300,12 +300,12 @@ test("diacritics and punctuation fold consistently across sources", async () => 
     ],
     request,
   );
-  assert.equal(deemix.best?.decision, "accept");
+  assert.equal(plugin.best?.decision, "accept");
   assert.equal(soulseek.best?.decision, "accept");
 });
 
 test("early eligibility rejects unrelated titles while keeping weaker valid titles", async () => {
-  for (const source of ["deemix", "ytdlp", "soulseek"]) {
+  for (const source of ["plugin", "ytdlp", "soulseek"]) {
     const request = { artistName: "The Band", trackName: "First", durationMs: 180000 };
     const raw = (title: string) =>
       source === "soulseek"

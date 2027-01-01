@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useToast } from "../../../contexts/ToastContext";
-import { queryKeys } from "../../../queryClient.ts";
 import { authClient } from "../../../utils/api/clients/auth.ts";
 import { readApiError } from "../../../utils/api/errors.ts";
 import { formatRelativeTime } from "../../../utils/dateTime.ts";
@@ -10,6 +9,8 @@ import { HOSTED, serverUrl } from "../../../utils/server.ts";
 import { SettingsLink } from "../../../navigation/settingsRoute";
 import { SettingsGroup, SettingsRow } from "../SettingsLayout";
 import { AddressRow } from "./AddressRow";
+import { mySessionsQuery } from "./mySessionsQuery.ts";
+import { PhoneSignInRow } from "./PhoneSignInRow";
 import { useMyIdentities } from "./ConnectedAccountsSection";
 
 const HTTPS_DOCS = "https://docs.aurral.org/using/music-aurral-org/";
@@ -143,7 +144,9 @@ function DeviceSessionRows({
 }
 
 function resolvePairingDetails(
-  sessionsData: { appOrigin?: string | null; connectUrl?: string | null } | undefined,
+  sessionsData:
+    | { appOrigin?: string | null; connectUrl?: string | null; sessions: { current: boolean }[] }
+    | undefined,
 ) {
   const appOrigin = sessionsData?.appOrigin;
   const connectUrl = sessionsData?.connectUrl ?? null;
@@ -152,7 +155,9 @@ function resolvePairingDetails(
   const reachable = [onHttps, Boolean(connectUrl), Boolean(appOrigin?.startsWith("http:"))].some(
     Boolean,
   );
-  return { appOrigin, connectUrl, pairAddress, reachable };
+  // Codes come from a signed-in session, which a server with sign-in turned off doesn't have.
+  const canPair = sessionsData?.sessions.some((session) => session.current) ?? false;
+  return { appOrigin, connectUrl, pairAddress, reachable, canPair };
 }
 
 export function DevicesGroup(rawProps: { userId: number; showTitle?: boolean }) {
@@ -162,20 +167,18 @@ export function DevicesGroup(rawProps: { userId: number; showTitle?: boolean }) 
   const identities = useMyIdentities();
   const hasLocalPassword = identities.data?.hasLocalPassword !== false;
   const queryClient = useQueryClient();
-  const queryKey = queryKeys.mySessions(userId);
-  const sessions = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => parseResponse(authClient.sessions.$get({}, { init: { signal } })),
-  });
+  const sessions = useQuery(mySessionsQuery(userId));
   const signOut = useMutation({
     mutationFn: (id: number) =>
       parseResponse(authClient.sessions[":id"].$delete({ param: { id: String(id) } })),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey }),
+    onSuccess: () => queryClient.invalidateQueries(mySessionsQuery(userId)),
     onError: (error) => showError(readApiError(error).error || "Couldn't sign that device out"),
   });
   const issueCode = () => parseResponse(authClient["pairing-codes"].$post());
   const rows = sessions.data?.sessions ?? [];
-  const { appOrigin, connectUrl, pairAddress, reachable } = resolvePairingDetails(sessions.data);
+  const { appOrigin, connectUrl, pairAddress, reachable, canPair } = resolvePairingDetails(
+    sessions.data,
+  );
   const openHosted = (origin: string) => {
     const popup = window.open("", "_blank");
     issueCode().then(
@@ -192,6 +195,9 @@ export function DevicesGroup(rawProps: { userId: number; showTitle?: boolean }) 
   };
   return (
     <SettingsGroup title={showTitle ? "Devices" : undefined}>
+      {canPair ? (
+        <PhoneSignInRow userId={userId} appOrigin={appOrigin} connectUrl={connectUrl} />
+      ) : null}
       {appOrigin && !HOSTED ? (
         <HostedAppRow appOrigin={appOrigin} reachable={reachable} onOpen={openHosted} />
       ) : null}

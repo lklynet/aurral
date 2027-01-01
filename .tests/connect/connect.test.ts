@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { EventEmitter, once } from "node:events";
 import http from "node:http";
 import * as v from "valibot";
 import { afterAll, afterEach, beforeAll, beforeEach, test, vi } from "vite-plus/test";
 import { WebSocket, WebSocketServer } from "ws";
 import { generateEd25519KeyPair, signConnectToken } from "../../lib/connectTokens.ts";
 import {
+  FRAME_PING,
+  FRAME_PONG,
   FRAME_REQ_END,
   FRAME_REQ_HEAD,
   FRAME_REQ_HEAD_END,
@@ -16,6 +19,10 @@ import {
   FRAME_STREAM_PAUSE,
   FRAME_STREAM_RESUME,
   FRAME_WINDOW_UPDATE,
+  FRAME_WS_ACCEPTED,
+  FRAME_WS_CLOSE,
+  FRAME_WS_DATA_BIN,
+  FRAME_WS_OPEN,
   TUNNEL_STREAM_WINDOW_BYTES,
   TUNNEL_CLOSE_REPLACED,
   decodeFrame,
@@ -1142,5 +1149,68 @@ test("a shaped single-frame response finishes when bandwidth frees up while it i
   } finally {
     ws.terminate();
     await shapedRelay.close();
+  }
+});
+
+test("a WebSocket that outpaces the other side is slowed down or closed instead of filling the relay's memory", async () => {
+  const boundedRelay = createRelayServer({
+    connectDomain: "aurral.dev",
+    hubOrigin: SHARE_ORIGIN,
+    publicKeys: [keyPair.publicJwk],
+    maxBufferedBytes: 64 * 1024,
+  });
+  const port = await boundedRelay.listen(0, "127.0.0.1");
+  const tunnel = new WebSocket(`ws://127.0.0.1:${port}/tunnel`, {
+    headers: { authorization: `Bearer ${await signTicket("ws-box")}` },
+  });
+  const frames = new EventEmitter();
+  tunnel.on("message", (raw) => {
+    assert.ok(Buffer.isBuffer(raw));
+    const frame = decodeFrame(new Uint8Array(raw));
+    if (frame) frames.emit(String(frame.type), frame);
+  });
+  await once(tunnel, "open");
+  const client = new WebSocket(`ws://127.0.0.1:${port}/ws`, {
+    headers: { host: "ws-box.aurral.dev" },
+  });
+  client.on("error", () => {});
+  try {
+    const [opened] = await once(frames, String(FRAME_WS_OPEN));
+    tunnel.send(encodeJsonFrame(FRAME_WS_ACCEPTED, opened.streamId, {}));
+    if (client.readyState !== WebSocket.OPEN) await once(client, "open");
+
+    const total = 80;
+    let received = 0;
+    const allReceived = new Promise<void>((resolve) => {
+      frames.on(String(FRAME_WS_DATA_BIN), () => ++received === total && resolve());
+    });
+    tunnel.pause();
+    for (let i = 0; i < total; i++) client.send(Buffer.alloc(1024 * 1024));
+    let waiting = -1;
+    while (client.bufferedAmount !== waiting) {
+      waiting = client.bufferedAmount;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    assert.ok(waiting > 20 * 1024 * 1024, `the relay took all but ${waiting} bytes`);
+    tunnel.resume();
+    await allReceived;
+
+    client.pause();
+    const closed = once(frames, String(FRAME_WS_CLOSE)).then(() => true);
+    const sendAll = async () => {
+      for (let i = 0; i < total; i++) {
+        const frame = encodeFrame(FRAME_WS_DATA_BIN, opened.streamId, new Uint8Array(1024 * 1024));
+        await new Promise((resolve) => tunnel.send(frame, resolve));
+      }
+      const pong = once(frames, String(FRAME_PONG));
+      tunnel.send(encodeFrame(FRAME_PING, 0));
+      await pong;
+      return false;
+    };
+    assert.equal(await Promise.race([closed, sendAll()]), true);
+  } finally {
+    client.terminate();
+    tunnel.terminate();
+    await boundedRelay.close();
   }
 });

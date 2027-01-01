@@ -74,6 +74,7 @@ test("startup only queues bootstrap work once", () => {
     "qbittorrent-cleanup",
     "ytdlp-update",
     "managed-slskd-update-check",
+    "integration-moves",
   ]);
 });
 

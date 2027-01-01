@@ -338,7 +338,7 @@ export async function cancelTrackDownload(jobId: string) {
   return withPlaylistMutationLock(job.playlistId || job.playlistType, async () => {
     const current = downloadTracker.getJob(jobId);
     if (!current) return { statusCode: 404, error: "Track not found" };
-    if (isFailedTrackRequest(current) && downloadTracker.setCancelled(jobId)) {
+    if (isFailedTrackRequest(current) && downloadTracker.stopWatching(jobId)) {
       recordTrackJobCancelled(downloadTracker.getJob(jobId));
       return { jobId, status: "cancelled", cleanupFailed: false };
     }
@@ -380,6 +380,18 @@ export async function cancelTrackDownload(jobId: string) {
     const cancelled = downloadTracker.getJob(jobId);
     if (!cancelled) return { statusCode: 404, error: "Track not found" };
     return { jobId, status: cancelled.status, cleanupFailed };
+  });
+}
+
+export async function stopWatchingTrack(jobId: string) {
+  const job = downloadTracker.getJob(jobId);
+  if (!job) return { statusCode: 404, error: "Track not found" };
+  return withPlaylistMutationLock(job.playlistId || job.playlistType, async () => {
+    if (!downloadTracker.stopWatching(jobId)) {
+      return { statusCode: 409, error: "This track is no longer missing" };
+    }
+    recordTrackJobCancelled(downloadTracker.getJob(jobId));
+    return { jobId, status: "cancelled" };
   });
 }
 

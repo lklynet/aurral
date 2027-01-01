@@ -117,7 +117,10 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
       keywords: "Google SSO OIDC single sign-on connect linked accounts",
       when: (context) => context.signInMethods,
     },
-    Devices: { item: "devices", keywords: "sessions sign out music.aurral.org subsonic connect" },
+    Devices: {
+      item: "devices",
+      keywords: "sessions sign out phone qr code music.aurral.org subsonic connect",
+    },
     "Shared links": {
       item: "shared-links",
       keywords: "share playlist artist album revoke expire",
@@ -213,10 +216,8 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     slskd: { item: "slskd", keywords: "Soulseek download client" },
     NZBGet: { item: "nzbget", keywords: "Usenet download client completed download path category" },
     SABnzbd: { item: "sabnzbd", keywords: "Usenet download client category" },
-    Tidarr: { item: "tidarr", keywords: "Tidal download client" },
     qBittorrent: { item: "qbittorrent", keywords: "torrent download client category" },
     "yt-dlp": { item: "ytdlp", keywords: "YouTube download client staging cookies" },
-    deemix: { item: "deemix", keywords: "Deezer download client bitrate" },
     Prowlarr: {
       item: "prowlarr",
       keywords: "indexers indexer manager search usenet torrent routing priority connections",

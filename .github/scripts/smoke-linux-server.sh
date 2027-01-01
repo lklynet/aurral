@@ -38,6 +38,7 @@ curl -fsS http://127.0.0.1:3001/ | grep -q '<title>'
 [[ -s ~/.aurral/data/aurral.db ]]
 
 app=$(readlink -f ~/.aurral/current)
+for tool in ffmpeg node yt-dlp dejavu-fonts noto-fonts; do [[ -s "$app/licenses/$tool.txt" ]]; done
 LD_LIBRARY_PATH="$app/lib" FONTCONFIG_FILE="$app/fonts/fonts.conf" "$app/bin/node" --input-type=module -e '
   import { createRequire } from "node:module";
   const [require, fontfile] = [createRequire(process.argv[1]), process.argv[2]];
@@ -80,6 +81,12 @@ curl -fsS -c ~/cookies -o /dev/null "$(grep -o 'http://localhost.*' ~/up)"
 [[ "$(status $api/health/live)" == 200 && ! -e ~/.aurral/data/setup-token ]]
 password=$(~/.local/bin/aurral reset-password | sed -n 's/^Password: //p')
 [[ "$(status -d "{\"username\":\"admin\",\"password\":\"$password\"}" $api/auth/login)" == 200 ]]
+[[ "$(~/.local/bin/aurral status)" == *http://localhost:4000* ]]
+[[ "$(~/.local/bin/aurral logs)" == *"Aurral $AURRAL_VERSION"* ]]
 ~/.local/bin/aurral down
 if curl -fsS http://127.0.0.1:4000/api/health/live 2>/dev/null; then exit 1; fi
+~/.local/bin/aurral up
+~/.local/bin/aurral uninstall
+if curl -fsS http://127.0.0.1:4000/api/health/live 2>/dev/null; then exit 1; fi
+[[ ! -e ~/.local/bin/aurral && ! -e ~/.aurral/versions && -s ~/.aurral/data/aurral.db ]]
 CHECKS
