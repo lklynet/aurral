@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import path from "path";
 import Database from "better-sqlite3";
 import * as v from "valibot";
@@ -478,11 +479,41 @@ async function findPlacedFile(sourcePath: string, targetPath: string, job: Impor
   }
 }
 
+// A shared mount can briefly hide an entry written moments ago. Recheck a few
+// times before treating a missing path as a real failure.
+const SHARE_WAITS_MS = [25, 100, 250, 500, 1000];
+
+function errorCode(error: unknown): string | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
+    const code = asAppError(current)?.code;
+    if (typeof code === "string") return code;
+    current = current.cause;
+  }
+  return undefined;
+}
+
+async function retryMissing<T>(
+  operation: () => Promise<T>,
+  isReady: (result: T) => boolean = () => true,
+): Promise<T> {
+  for (const waitMs of SHARE_WAITS_MS) {
+    try {
+      const result = await operation();
+      if (isReady(result)) return result;
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw error;
+    }
+    await delay(waitMs);
+  }
+  return operation();
+}
+
 async function publishReadyFile(readyPath: string, targetPath: string) {
   for (const candidate of candidateTargetPaths(targetPath)) {
     const placed = await withExclusivePublish(async () => {
       try {
-        await fs.link(readyPath, candidate);
+        await retryMissing(() => fs.link(readyPath, candidate));
       } catch (error) {
         const code = asAppError(error)?.code;
         if (code === "EEXIST") return null;
@@ -515,7 +546,11 @@ async function copyAndPublish(sourcePath: string, targetPath: string) {
   const tempTarget = buildImportTempPath(targetPath);
   try {
     await copyDownloadedFile(sourcePath, tempTarget);
-    const [sourceStat, tempStat] = await Promise.all([fs.stat(sourcePath), fs.stat(tempTarget)]);
+    const sourceStat = await fs.stat(sourcePath);
+    const tempStat = await retryMissing(
+      () => fs.stat(tempTarget),
+      (copy) => copy.size >= sourceStat.size,
+    );
     if (sourceStat.size !== tempStat.size) {
       throw new Error("Imported file copy did not match source size");
     }
@@ -594,7 +629,7 @@ export async function writeImportedFileMetadata(
   }: { source?: string; jobId?: string | number | null; keepSourceAlbum?: boolean } = {},
 ) {
   try {
-    await writeAudioMetadata(filePath, metadata, { keepSourceAlbum });
+    await retryMissing(() => writeAudioMetadata(filePath, metadata, { keepSourceAlbum }));
   } catch (error) {
     logger.warn(source, "Failed to write audio metadata after import", {
       jobId,

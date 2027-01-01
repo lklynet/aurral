@@ -7,6 +7,7 @@ import { parseFile } from "music-metadata";
 
 const writer = vi.hoisted(() => ({
   copyFails: false,
+  hideWriteOnce: false,
   syscall: "chown",
   code: "EPERM",
   groupFails: false,
@@ -31,6 +32,15 @@ vi.mock("music-metadata/node", async (importOriginal) => {
     ...actual,
     updateFile: vi.fn(async (...args: Parameters<typeof actual.updateFile>) => {
       const owned = args[0].toString().endsWith(".tmp");
+      if (writer.hideWriteOnce) {
+        writer.hideWriteOnce = false;
+        throw new Error(`Failed to write '${args[0].toString()}'`, {
+          cause: Object.assign(new Error("not visible yet"), {
+            code: "ENOENT",
+            syscall: "fstat",
+          }),
+        });
+      }
       if (!owned || writer.copyFails) {
         const cause = Object.assign(new Error("chown failed"), {
           code: writer.code,
@@ -49,7 +59,13 @@ const { logger } = await import("../../backend/services/logger.ts");
 
 let dir = "";
 afterEach(async () => {
-  Object.assign(writer, { copyFails: false, syscall: "chown", code: "EPERM", groupFails: false });
+  Object.assign(writer, {
+    copyFails: false,
+    hideWriteOnce: false,
+    syscall: "chown",
+    code: "EPERM",
+    groupFails: false,
+  });
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -131,6 +147,23 @@ test("logs the underlying error code and cause when post-import tagging fails", 
     const reason = meta && "reason" in meta ? meta.reason : undefined;
     expect(reason).toContain("EROFS");
     expect(reason).toContain("chown failed");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("retries a tag write the share briefly hides", async () => {
+  const file = await makeSong();
+  writer.hideWriteOnce = true;
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  try {
+    await writeImportedFileMetadata(
+      file,
+      { trackName: "New title" },
+      { source: "slskd", jobId: 8 },
+    );
+    expect(warn).not.toHaveBeenCalled();
+    expect((await parseFile(file)).common.title).toBe("New title");
   } finally {
     warn.mockRestore();
   }
