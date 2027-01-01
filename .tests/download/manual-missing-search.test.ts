@@ -9,6 +9,7 @@ import {
   resetDatabase,
 } from "../helpers/backendTestHarness.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
+import type { PipelinePayload } from "../../backend/services/downloadPipeline.ts";
 
 const [
   isolatedState,
@@ -114,8 +115,15 @@ test("manual search exposes opaque result ids and binds the selection to its use
   );
 });
 
+// The real queue would start yt-dlp on any computer that has it.
+const queuedBy = () => {
+  const queued: PipelinePayload[] = [];
+  const tracker = new DownloadTracker({ enqueuePipeline: (payload) => queued.push(payload) });
+  return { tracker, queued };
+};
+
 test("manual selection queues only the exact selected candidate", async () => {
-  const tracker = new DownloadTracker();
+  const { tracker, queued } = queuedBy();
   const jobId = createTrackedJob(
     tracker,
     { artistName: "An Artist", trackName: "A Song" },
@@ -133,14 +141,14 @@ test("manual selection queues only the exact selected candidate", async () => {
   };
 
   assert.equal(await tracker.enqueueManualSelection(jobId, { source: "ytdlp", candidate }), true);
-  const { downloadPipelineQueue } = await import("../../backend/services/jobs/queues.ts");
-  const queued = downloadPipelineQueue.list().find((entry) => entry.payload?.jobId === jobId);
-  assert.ok(queued?.payload != null);
-  assert.equal(queued.payload.phase, "download");
-  assert.equal(queued.payload.source, "ytdlp");
-  assert.equal(queued.payload.manualSelection, true);
-  assert.deepEqual(queued.payload.allowedSources, ["ytdlp"]);
-  assert.deepEqual(queued.payload.candidates, [candidate]);
+  assert.equal(queued.length, 1);
+  const payload = requireFixture(queued[0]);
+  assert.equal(payload.jobId, jobId);
+  assert.equal(payload.phase, "download");
+  assert.equal(payload.source, "ytdlp");
+  assert.equal(payload.manualSelection, true);
+  assert.deepEqual(payload.allowedSources, ["ytdlp"]);
+  assert.deepEqual("candidates" in payload && payload.candidates, [candidate]);
 });
 
 test("failed manual queue handoff keeps the job failed and available to retry", async () => {
@@ -168,8 +176,8 @@ test("failed manual queue handoff keeps the job failed and available to retry", 
   assert.equal(tracker.isSlskdDispatched(jobId), false);
 });
 
-test("manual replacement queues the exact candidate without changing the current track first", async () => {
-  const tracker = new DownloadTracker();
+test("manual replacement queues the exact candidate without changing the current track first", () => {
+  const { tracker, queued } = queuedBy();
   const sourceJobId = createTrackedJob(
     tracker,
     {
@@ -197,14 +205,12 @@ test("manual replacement queues the exact candidate without changing the current
   const replacement = tracker.findActiveUpgradeJob(trackedJob(tracker, sourceJobId));
   assert.ok(replacement);
   assert.equal(replacement.manualReplacementSearch, true);
-  const { downloadPipelineQueue } = await import("../../backend/services/jobs/queues.ts");
-  const queued = downloadPipelineQueue
-    .list()
-    .find((entry) => entry.payload?.jobId === replacement.id);
-  assert.ok(queued?.payload != null);
-  assert.equal(queued.payload.manualSelection, true);
-  assert.deepEqual(queued.payload.allowedSources, ["ytdlp"]);
-  assert.deepEqual(queued.payload.candidates, [candidate]);
+  assert.equal(queued.length, 1);
+  const payload = requireFixture(queued[0]);
+  assert.equal(payload.jobId, replacement.id);
+  assert.equal(payload.manualSelection, true);
+  assert.deepEqual(payload.allowedSources, ["ytdlp"]);
+  assert.deepEqual("candidates" in payload && payload.candidates, [candidate]);
 });
 
 test("failed manual replacement handoff leaves the current track intact", () => {
@@ -255,7 +261,7 @@ test("manual pipeline failures cannot fall back to another source", () => {
 
 test("unexpected manual download errors fail once instead of entering worker retry", async () => {
   const failures: {
-    failedPayload: import("../../backend/services/downloadPipeline.ts").PipelinePayload;
+    failedPayload: PipelinePayload;
     message: string;
   }[] = [];
   const payload = {
