@@ -249,6 +249,20 @@ test("a version named at the end of a title is another recording", () => {
   }
 });
 
+test("a release year in an ordinary title note stays part of the title", () => {
+  const wanted = {
+    title: "Love (Summer)",
+    artists: ["X"],
+    durationMs: 200000,
+    releaseYear: 1982,
+  };
+  const result = verifyDownloadedRecording(wanted, {
+    ...wanted,
+    title: "Love (Summer 1982)",
+  });
+  assert.ok(result.titleSimilarity < 1, `${result.titleSimilarity}`);
+});
+
 test("matching live versions compare the song core while retaining variant identity", () => {
   const result = decideRecording(
     {
