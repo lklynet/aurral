@@ -10,7 +10,7 @@ import {
   pruneFinishedJobs,
   recoverAbandonedJobs,
 } from "./jobs/queue.ts";
-import "./jobs/queues.ts";
+import { downloadPipelineQueue } from "./jobs/queues.ts";
 import { runDueSchedules } from "./jobs/schedules.ts";
 import { enqueueStartupTasks } from "./jobs/startup.ts";
 import { getWorkerStatuses, isShuttingDown, registerShutdownHandler } from "./jobs/worker.ts";
@@ -21,6 +21,7 @@ import {
   requestDownloadOwner,
 } from "./downloadJobs/downloadOwnerClient.ts";
 import { runYtdlpCommand, ytdlpClient } from "./ytdlpClient.ts";
+import { keepAwake, keepAwakeDuringPlayback } from "./keepAwake.ts";
 import { configureMediaWorkerClient } from "./mediaWorkerClient.ts";
 import { createMediaWorkerRelay } from "./mediaWorkerRelay.ts";
 import type { WorkerMessage } from "./backgroundProcessSupervisor.ts";
@@ -225,6 +226,7 @@ function startBackgroundWorkers({ logger = console }: { logger?: RuntimeLogger }
     return false;
   }
   backgroundWorkersStarted = true;
+  keepAwakeDuringPlayback();
   import("./aurralHistoryRequests.ts")
     .then(({ syncProcessingActivityHistory }) => syncProcessingActivityHistory())
     .catch((error) => {
@@ -251,6 +253,10 @@ function startBackgroundWorkers({ logger = console }: { logger?: RuntimeLogger }
     onMessage(message, _group, child) {
       if (message.type === "log") {
         writeLogEntry(message.entry);
+        return;
+      }
+      if (message.type === "job-started") {
+        if (message.queue === downloadPipelineQueue.name) keepAwake();
         return;
       }
       if (message.type === "queue-wake") {
