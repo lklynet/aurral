@@ -33,6 +33,15 @@ const providerUnavailable = { error: "Could not reach the metadata provider. Try
 const matchQuery = v.object({ q: v.optional(v.pipe(v.string(), v.trim())) });
 const mbidInput = v.object({ mbid: v.optional(v.nullable(v.string())) });
 
+// Matching can replace the original name of a row with its English one.
+const nameNow = (table: "library_artists" | "library_albums", id: number) =>
+  db
+    .prepare<[number], string>(
+      `SELECT ${table === "library_artists" ? "name" : "title"} FROM ${table} WHERE id = ?`,
+    )
+    .pluck()
+    .get(id) ?? "";
+
 const readMbid = (raw: string | null | undefined) =>
   typeof raw === "string" ? raw.trim().toLowerCase() : null;
 
@@ -175,7 +184,7 @@ export default new Hono<AppEnv>()
         {
           id: artist.id,
           mbid: artist.mbid,
-          name: artist.name,
+          name: nameNow("library_artists", artist.id),
           musicbrainzName,
           merged: Boolean(result.mergedArtistId),
         },
@@ -251,7 +260,7 @@ export default new Hono<AppEnv>()
       return c.json(
         {
           id: result.album.id,
-          title: result.album.title,
+          title: nameNow("library_albums", result.album.id),
           releaseGroupMbid: result.album.release_group_mbid,
           musicbrainzTitle,
           merged: result.merged,

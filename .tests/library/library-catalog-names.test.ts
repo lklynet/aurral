@@ -200,6 +200,22 @@ test("either name finds the same artist, album and song", () => {
   }
 });
 
+test("a song without a recording ID is found by both names of its album", () => {
+  const { album } = addJapaneseAlbum();
+  const untagged = store.upsertLibraryTrack({ identityKey: "file:bonus", title: "Bonus" });
+  store.linkLibraryAlbumTrack({ albumId: album.id, trackId: untagged.id, trackNumber: 2 });
+  store.upsertLibraryMediaFile({
+    source: "aurral",
+    path: "/music/bonus.flac",
+    trackId: untagged.id,
+    albumId: album.id,
+  });
+  names.recordAlbumNames(GROUP, translatedAlbum());
+  for (const search of ["Bonus First Love", "Bonus 初恋"]) {
+    assert.equal(found("tracks", search), 1, search);
+  }
+});
+
 test("scanning files tagged with the original names again keeps both names", () => {
   addJapaneseAlbum();
   names.recordAlbumNames(GROUP, translatedAlbum());

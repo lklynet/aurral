@@ -6,17 +6,14 @@ import { getJSONSetting, setJSONSetting } from "../db/helpers/rawSettings.ts";
 import type { LibraryAlbumsRow, LibraryArtistsRow, LibraryTracksRow } from "../db/rows.ts";
 import { PLACEHOLDER_ARTIST_MBIDS } from "./genrePolicy.ts";
 import { readRawLibraryMetadata } from "./libraryMetadata.ts";
-import {
-  syncLibrarySearchAlbum,
-  syncLibrarySearchArtist,
-  syncLibrarySearchTrack,
-} from "./librarySearchIndex.ts";
+import { syncLibrarySearchArtist, syncLibrarySearchTrack } from "./librarySearchIndex.ts";
 import {
   indexScanResolvedArtist,
   invalidateLibraryCache,
   isSameLibraryName,
   now,
 } from "./libraryStore/core.ts";
+import { syncLibrarySearchAlbumAndTracks } from "./libraryStore/entities.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import {
   getAlbumByMbid,
@@ -177,8 +174,7 @@ function nameAlbum(releaseGroupMbid: string, group: NormalizedAlbum) {
     const title = matching ? rename(album.title, matching) : album.title;
     if (matching && (title !== album.title || metadata.nativeTitle !== matching.nativeName)) {
       nameAlbumStmt.run(title, matching.nativeName, now(), album.id);
-      syncLibrarySearchAlbum(album.id);
-      for (const track of albumTracksStmt.all(album.id)) syncLibrarySearchTrack(track.id);
+      syncLibrarySearchAlbumAndTracks(album.id);
       changed = true;
     }
     const releases = listed ? [listed, ...group.releases] : group.releases;

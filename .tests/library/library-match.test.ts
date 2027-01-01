@@ -49,6 +49,8 @@ const LINKED_MBID = "55555555-5555-4555-8555-555555555555";
 const PICKED_GROUP = "66666666-6666-4666-8666-666666666661";
 const OTHER_GROUP = "66666666-6666-4666-8666-666666666662";
 const TAGGED_RELEASE = "66666666-6666-4666-8666-666666666670";
+const JAPANESE_MBID = "55555555-5555-4555-8555-55555555555a";
+const JAPANESE_GROUP = "66666666-6666-4666-8666-66666666666c";
 const MISSING_GROUP = "66666666-6666-4666-8666-666666666663";
 const ALBUM_ARTIST_MBID = "55555555-5555-4555-8555-555555555557";
 const TRACK_GROUP = "66666666-6666-4666-8666-666666666664";
@@ -116,11 +118,18 @@ beforeAll(async () => {
         ],
       },
       [OTHER_MBID]: { id: OTHER_MBID, name: "Other Artist" },
+      [JAPANESE_MBID]: { id: JAPANESE_MBID, name: "Hikaru Utada", nativeName: "宇多田ヒカル" },
       [REMATCHED_MBID]: { id: REMATCHED_MBID, name: "Rematched Artist" },
     };
     const groups: Record<string, object> = {
       [PICKED_GROUP]: { id: PICKED_GROUP, title: "Picked Album", releases: [] },
       [OTHER_GROUP]: { id: OTHER_GROUP, title: "Picked Album Live", releases: [] },
+      [JAPANESE_GROUP]: {
+        id: JAPANESE_GROUP,
+        title: "First Love",
+        nativeTitle: "初恋",
+        releases: [],
+      },
       [REMATCHED_GROUP]: { id: REMATCHED_GROUP, title: "Rematched Album", releases: [] },
       [TRACK_GROUP]: {
         id: TRACK_GROUP,
@@ -314,6 +323,8 @@ const app = signedInAs(testUser(1, { role: "admin" })).route("/", api);
 const matchResult = v.looseObject({
   id: v.optional(v.number()),
   merged: v.optional(v.boolean()),
+  name: v.optional(v.string()),
+  title: v.optional(v.string()),
   musicbrainzName: v.optional(v.nullable(v.string())),
 });
 
@@ -382,6 +393,13 @@ test("a user can link an unmatched artist to a MusicBrainz ID", async () => {
   const marks = (table: string) =>
     db.prepare(`SELECT COUNT(*) FROM ${table} WHERE entity_key = ?`).pluck().get(key);
   assert.deepEqual([marks("subsonic_stars"), marks("subsonic_ratings")], [1, 1]);
+});
+
+test("matching music under its original name answers with the English one", async () => {
+  const { artist, album } = createArtist("宇多田ヒカル");
+  db.prepare("UPDATE library_albums SET title = '初恋' WHERE id = ?").run(album.id);
+  assert.equal((await updateMbid(artist.id, JAPANESE_MBID)).body.name, "Hikaru Utada");
+  assert.equal((await updateReleaseGroup(album.id, JAPANESE_GROUP)).body.title, "First Love");
 });
 
 test("linking to an MBID already in the library merges the albums into that artist", async () => {
