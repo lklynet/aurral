@@ -1,6 +1,7 @@
 import "./config/restoreOnBoot.ts";
 import dns from "node:dns";
 import { createServer } from "node:http";
+import { setTimeout } from "node:timers/promises";
 import { getRequestListener } from "@hono/node-server";
 
 dns.setDefaultResultOrder("ipv4first");
@@ -19,6 +20,7 @@ import { stopConnect, syncConnect } from "./services/connect/connectClient.ts";
 import { stopManagedSlskd, syncManagedSlskd } from "./services/managedSlskd.ts";
 import { stopShareListener, syncShareListener } from "./services/shareLinks/shareListener.ts";
 import { loungeService } from "./services/loungeService.ts";
+import { moveIntegrationsToPlugins } from "./services/plugins/integrationMoves.ts";
 import { stopAllPlugins } from "./services/plugins/pluginHost.ts";
 import { refreshInstalledPlugins } from "./services/plugins/pluginService.ts";
 import { asAppError } from "../lib/errors.ts";
@@ -30,6 +32,8 @@ import {
   type ServerOwnershipHandle,
 } from "./config/serverOwnership.ts";
 import { startMainLogging } from "./services/logs.ts";
+
+const INTEGRATION_MOVE_WAIT_MS = 30_000;
 
 startMainLogging();
 
@@ -125,6 +129,13 @@ httpServer.listen({ port: Number(PORT), host: process.env.AURRAL_HOST || undefin
   process.send?.({ type: "aurral:ready" });
   logger.info("system", `Server running on port ${PORT}`);
   syncSchedules();
+  // Downloads start after this, so tracks don't fail or go to another source while a plugin
+  // takes over for a client that was built in.
+  await Promise.race([
+    moveIntegrationsToPlugins(),
+    setTimeout(INTEGRATION_MOVE_WAIT_MS, undefined, { ref: false }),
+  ]);
+  if (shuttingDown) return;
   initializeAppRuntime();
   void syncConnect();
   void syncShareListener();

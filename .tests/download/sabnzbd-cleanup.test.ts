@@ -242,12 +242,11 @@ test("keeps history when cleanup is unsafe", async () => {
 });
 
 const serveHistory = (
-  key: "sabnzbd" | "tidarr",
   job: { nzo_id: string; status: string; storage: string; path: string; category?: string },
   categories: { name: string; dir: string }[] = [],
   others: { nzo_id: string; storage: string }[] = [],
 ) => {
-  const client = new SabnzbdClient({ category: "aurral" }, key);
+  const client = new SabnzbdClient({ category: "aurral" });
   let slots: { nzo_id: string; storage: string; status?: string; path?: string }[] = [
     job,
     ...others,
@@ -262,7 +261,7 @@ const serveHistory = (
     if (params.name === "delete") {
       const removed = slots.filter((slot) => slot.nzo_id === params.value);
       slots = slots.filter((slot) => !removed.includes(slot));
-      if (key === "sabnzbd" && params.del_files === 1) {
+      if (params.del_files === 1) {
         for (const slot of removed) {
           if (slot.status === "Failed" && slot.path) {
             await fs.rm(slot.path, { recursive: true, force: true });
@@ -285,7 +284,7 @@ test("keeps history while the completed category is unavailable", async () => {
     path: path.join(root, "incomplete", "release"),
     category: "aurral",
   };
-  const { client, listed } = serveHistory("sabnzbd", job, [{ name: "aurral", dir: categoryDir }]);
+  const { client, listed } = serveHistory(job, [{ name: "aurral", dir: categoryDir }]);
 
   await assert.rejects(client.deleteHistoryItem("job", { deleteFiles: true }), /unavailable/);
   assert.equal(listed(), true);
@@ -302,7 +301,7 @@ test("removes history for an absent download in the old destination", async () =
     path: path.join(root, "incomplete", "release"),
     category: "aurral",
   };
-  const { client, listed } = serveHistory("sabnzbd", job, [
+  const { client, listed } = serveHistory(job, [
     { name: "aurral", dir: path.join(root, "new-category") },
   ]);
 
@@ -321,7 +320,7 @@ test("removes history for an absent download when the completed folder is a link
     path: path.join(link, "incomplete", "release"),
     category: "aurral",
   };
-  const { client, listed } = serveHistory("sabnzbd", job, [{ name: "aurral", dir: categoryDir }]);
+  const { client, listed } = serveHistory(job, [{ name: "aurral", dir: categoryDir }]);
 
   await assert.rejects(client.deleteHistoryItem("job", { deleteFiles: true }), /unavailable/);
   await fs.mkdir(categoryDir);
@@ -342,7 +341,7 @@ test.each([
     path: temporary,
   };
   for (const dir of [temporary, sibling, job.storage]) await fs.mkdir(dir, { recursive: true });
-  const { client, listed } = serveHistory("sabnzbd", job);
+  const { client, listed } = serveHistory(job);
 
   assert.equal(await client.deleteHistoryItem("job", { deleteFiles: true }), true);
 
@@ -355,18 +354,15 @@ test.each([
 test.each([
   {
     name: "a completed job in the temporary folder",
-    key: "sabnzbd",
     status: "Completed",
     storage: "incomplete/release",
   },
   {
     name: "a failed job SABnzbd moved",
-    key: "sabnzbd",
     status: "Failed",
     storage: "elsewhere/_FAILED_release",
   },
-  { name: "a failed Tidarr job", key: "tidarr", status: "Failed", storage: "incomplete/release" },
-] as const)("refuses $name outside the completed folders", async ({ key, status, storage }) => {
+] as const)("refuses $name outside the completed folders", async ({ status, storage }) => {
   const job = {
     nzo_id: "job",
     status,
@@ -374,7 +370,7 @@ test.each([
     path: path.join(root, "incomplete", "release"),
   };
   await fs.mkdir(job.storage, { recursive: true });
-  const { client, listed } = serveHistory(key, job);
+  const { client, listed } = serveHistory(job);
 
   await assert.rejects(client.deleteHistoryItem("job", { deleteFiles: true }), /not inside/);
 
@@ -397,7 +393,7 @@ test.each([
     storage: reported,
     path: path.join(root, "incomplete", "release"),
   };
-  const { client, listed } = serveHistory("sabnzbd", job, categories);
+  const { client, listed } = serveHistory(job, categories);
 
   await assert.rejects(
     client.deleteHistoryItem("job", { deleteFiles: true }),
@@ -421,7 +417,6 @@ test("keeps a folder that another job reports a file in", async () => {
     path: path.join(root, "incomplete", "release"),
   };
   const { client, listed } = serveHistory(
-    "sabnzbd",
     job,
     [{ name: "aurral", dir: "music" }],
     [{ nzo_id: "booklet", storage: path.join(album, "booklet.pdf") }],

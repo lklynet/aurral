@@ -48,13 +48,6 @@ function normalizeDownloadIntegrations(raw: StoredIntegrations | undefined) {
       priority: 20,
       ...raw?.sabnzbd,
     },
-    tidarr: {
-      enabled: false,
-      url: "",
-      apiKey: "",
-      priority: 20,
-      ...raw?.tidarr,
-    },
     qbittorrent: {
       enabled: false,
       url: "",

@@ -9,9 +9,10 @@ export function stripSearchApostrophes(value: string) {
 export const isUsenetClientKey = (key: unknown): key is UsenetClientKey =>
   USENET_CLIENT_KEYS.some((entry) => entry === key);
 
+// Downloads from the Tidarr that was built in are still on record.
 const NZB_SOURCE_IDS = ["usenet", "tidarr"] as const;
 
-export type NzbSourceId = (typeof NZB_SOURCE_IDS)[number];
+type NzbSourceId = (typeof NZB_SOURCE_IDS)[number];
 
 export const isNzbSource = (source: unknown): source is NzbSourceId =>
   NZB_SOURCE_IDS.some((entry) => entry === source);

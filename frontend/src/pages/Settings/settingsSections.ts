@@ -213,7 +213,6 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     slskd: { item: "slskd", keywords: "Soulseek download client" },
     NZBGet: { item: "nzbget", keywords: "Usenet download client completed download path category" },
     SABnzbd: { item: "sabnzbd", keywords: "Usenet download client category" },
-    Tidarr: { item: "tidarr", keywords: "Tidal download client" },
     qBittorrent: { item: "qbittorrent", keywords: "torrent download client category" },
     "yt-dlp": { item: "ytdlp", keywords: "YouTube download client staging cookies" },
     deemix: { item: "deemix", keywords: "Deezer download client bitrate" },

@@ -56,12 +56,6 @@ export const defaultData = {
         category: "aurral",
         priority: 20,
       },
-      tidarr: {
-        enabled: false,
-        url: "",
-        apiKey: "",
-        priority: 20,
-      },
       qbittorrent: {
         enabled: false,
         url: "",

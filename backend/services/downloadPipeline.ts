@@ -50,7 +50,9 @@ import { deferForInactiveOwner } from "./downloadJobs/playlistOwnerStatus.ts";
 import { enqueueSlskdWait, mustWaitForSlskd } from "./downloadJobs/slskdSearchSlots.ts";
 import { discardHeldFile } from "./downloadJobs/reviewFiles.ts";
 import { processShareDownload } from "./shareLinks/download.ts";
+import { isMovedIntegration } from "./plugins/integrationMoves.ts";
 import { processPluginPipelinePayload } from "./plugins/pluginDownloadSource.ts";
+import { PLUGIN_SOURCE_PREFIX } from "./plugins/pluginStore.ts";
 import {
   discardSourceWork as discardContractSourceWork,
   isSourceContractStep,
@@ -790,7 +792,15 @@ async function handleMissingAlbumReleaseMbid(
   };
 }
 
-async function processSourcePayload(payload: PipelinePayload): Promise<PipelinePayload | null> {
+// A step queued while its source was built in searches again with the plugin that replaced it.
+function searchWithMovedSource(queued: PipelinePayload): PipelinePayload {
+  return isMovedIntegration(queued.source)
+    ? { ...queued, ...sourceSearchReset(), source: `${PLUGIN_SOURCE_PREFIX}${queued.source}` }
+    : queued;
+}
+
+async function processSourcePayload(queued: PipelinePayload): Promise<PipelinePayload | null> {
+  const payload = searchWithMovedSource(queued);
   if (!isPipelinePayloadActive(payload)) return cleanupInactivePipelinePayload(payload);
   if ((payload.workerExits ?? 0) >= MAX_WORKER_EXITS) {
     logger.warn("downloads", WORKER_EXITS_REASON, {

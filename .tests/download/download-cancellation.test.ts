@@ -27,7 +27,6 @@ const [
   dbHelpersModule,
   downloadFolderConfigModule,
   sabnzbdModule,
-  tidarrModule,
   nzbgetModule,
   { processSourcePipelinePayload, stagingDir },
   { ytdlpSource },
@@ -46,7 +45,6 @@ const [
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/services/downloadFolderConfig.ts"),
   () => import("../../backend/services/sabnzbdClient.ts"),
-  () => import("../../backend/services/tidarrClient.ts"),
   () => import("../../backend/services/nzbgetClient.ts"),
   () => import("../../backend/services/download/sourcePipeline.ts"),
   () => import("../../backend/services/ytdlpSource.ts"),
@@ -73,7 +71,6 @@ const { markPlaylistDownloadWorkCancelled } = cancellationServiceModule;
 const { dbOps } = dbHelpersModule;
 const { resolveYtdlpStagingRoot } = downloadFolderConfigModule;
 const { sabnzbdClient } = sabnzbdModule;
-const { tidarrClient } = tidarrModule;
 const { nzbgetClient } = nzbgetModule;
 
 beforeEach(async () => {
@@ -631,35 +628,6 @@ test("NZBGet cancellation deletes the tracked queue and history items", async ()
       ["editqueue", ["HistoryFinalDelete", "", [42]]],
     ],
   );
-});
-
-test("Tidarr cancellation deletes the tracked download", async () => {
-  const playlistId = "tidarr-cancelled-playlist";
-  const jobId = createTrackedJob(
-    downloadTracker,
-    { artistName: "Artist", trackName: "Queued Song" },
-    playlistId,
-  );
-  assert.ok(jobId != null);
-  downloadTracker.updateDownloadMetadata(jobId, {
-    downloadSource: "tidarr",
-    downloadClientId: "tidarr:tidarr_nzo_77777",
-  });
-  const deleted: string[] = [];
-  vi.spyOn(tidarrClient, "isConfigured").mockImplementation(() => true);
-  vi.spyOn(tidarrClient, "deleteQueueItem").mockImplementation(async (id) => {
-    deleted.push(String(id));
-    return true;
-  });
-  vi.spyOn(tidarrClient, "deleteHistoryItem").mockImplementation(async () => false);
-  vi.spyOn(tidarrClient, "getHistoryItem").mockImplementation(async () => null);
-
-  await cancellationServiceModule.cancelPlaylistDownloadWork(
-    playlistId,
-    downloadTracker.getByPlaylistId(playlistId),
-  );
-
-  assert.deepEqual(deleted, ["tidarr_nzo_77777"]);
 });
 
 test("playlist cancellation finishes when its providers are not configured", async () => {

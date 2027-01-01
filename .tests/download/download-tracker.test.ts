@@ -283,12 +283,7 @@ test("an upgrade tries its pinned release alone, no attempt for its album takes 
       requireFixture(queued[1]).releaseMbid,
       requireFixture(queued[1]).allowedSources,
     ],
-    [
-      true,
-      [upgradeId],
-      "upgrade-album-release",
-      ["slskd", "usenet", "tidarr", "deemix", "qbittorrent"],
-    ],
+    [true, [upgradeId], "upgrade-album-release", ["slskd", "usenet", "deemix", "qbittorrent"]],
   );
 
   tracker.releaseFromAlbumGrab(

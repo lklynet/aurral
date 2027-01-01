@@ -1466,7 +1466,7 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
   const imported = await validateDownloadedTrackFile({
     request,
     filePath,
-    source: "tidarr",
+    source: "plugin:tidarr",
     options: {
       isrcRecordingMbid: recording,
       parseFile: stubParseFile(
@@ -1499,7 +1499,7 @@ test("an unambiguous ISRC uses the full duration window, and an unresolved ISRC 
         recordingMbid: recording,
       },
       filePath: "/staging/01 First Song.flac",
-      source: "tidarr",
+      source: "plugin:tidarr",
       options: {
         release,
         isrcRecordingMbid,
@@ -1680,7 +1680,7 @@ test("one track of an album verifies from its ISRC without a whole-album import"
       albumTrackCount: 2,
     },
     filePaths: [filePath],
-    source: "tidarr",
+    source: "plugin:tidarr",
     options: {
       release: twoTrackRelease,
       parseFile: stubParseFile(
@@ -1714,7 +1714,7 @@ test("one track of an album verifies from its ISRC without a whole-album import"
       recordingMbid: ISRC_SECOND,
     },
     filePath,
-    source: "tidarr",
+    source: "plugin:tidarr",
     options: {
       isrcRecordingMbid: selection.isrcRecordingMbid,
       parseFile: stubParseFile(

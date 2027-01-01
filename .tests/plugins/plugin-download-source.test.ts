@@ -38,6 +38,7 @@ const [
   { processPlaylistOperation },
   { resolveDownloadRoot },
   { approveBlockedJob },
+  { activePlugin, pluginInput },
 ] = await setupIsolatedBackend(
   "plugin-download-source",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -58,6 +59,7 @@ const [
   () => import("../../backend/services/playlists/playlistOperations.ts"),
   () => import("../../backend/services/downloadPaths.ts"),
   () => import("../../backend/services/downloadJobs/blockedJobReview.ts"),
+  () => import("../../backend/services/plugins/pluginStore.ts"),
 );
 
 const SOURCE = `let polls = 0;
@@ -260,6 +262,29 @@ test("a plugin source joins the download sources by its priority and name, upgra
   ];
   assert.deepEqual(served(track), [undefined, false, false]);
   assert.deepEqual(served(album), ["plugin:tapes", true, false]);
+});
+
+test("a plugin's album priority orders it for albums only, and the plugin never sees it", async (t) => {
+  const settings = dbOps.getSettings();
+  t.onTestFinished(() => dbOps.updateSettings(settings));
+  dbOps.updateSettings({
+    ...settings,
+    integrations: { slskd: { enabled: true, url: "http://127.0.0.1:9", priority: 10 } },
+  });
+  await installSource({}, { albums: true });
+  updatePlugin("tapes", { priority: 20, settings: { "aurral.albumPriority": 3 } });
+  const order = (kind: "track" | "album") =>
+    getEnabledDownloadSources(kind)
+      .map((source) => source.id)
+      .filter((id) => id !== "ytdlp");
+  assert.deepEqual(order("track"), ["slskd", "plugin:tapes"]);
+  assert.deepEqual(order("album"), ["plugin:tapes", "slskd"]);
+  const plugin = activePlugin("tapes");
+  assert.ok(plugin);
+  assert.equal("aurral.albumPriority" in pluginInput(plugin).settings, false);
+
+  updatePlugin("tapes", { settings: { "aurral.albumPriority": "" } });
+  assert.deepEqual(order("album"), ["slskd", "plugin:tapes"]);
 });
 
 test("exclusive albums bypass higher priorities without changing track sources", async (t) => {
