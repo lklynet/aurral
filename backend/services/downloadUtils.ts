@@ -493,41 +493,27 @@ function errorCode(error: unknown): string | undefined {
   return undefined;
 }
 
-async function retryMissing<T>(operation: () => Promise<T>): Promise<T> {
+async function retryMissing<T>(
+  operation: () => Promise<T>,
+  isReady: (result: T) => boolean = () => true,
+): Promise<T> {
   for (const waitMs of SHARE_WAITS_MS) {
     try {
-      return await operation();
-    } catch (error) {
-      if (errorCode(error) !== "ENOENT") throw error;
-      await delay(waitMs);
-    }
-  }
-  return operation();
-}
-
-async function statNewCopy(file: string, expectedSize: number) {
-  for (const waitMs of SHARE_WAITS_MS) {
-    try {
-      const current = await fs.stat(file);
-      if (current.size >= expectedSize) return current;
+      const result = await operation();
+      if (isReady(result)) return result;
     } catch (error) {
       if (errorCode(error) !== "ENOENT") throw error;
     }
     await delay(waitMs);
   }
-  return fs.stat(file);
+  return operation();
 }
 
-async function publishReadyFile(
-  readyPath: string,
-  targetPath: string,
-  { waitForReady = false }: { waitForReady?: boolean } = {},
-) {
+async function publishReadyFile(readyPath: string, targetPath: string) {
   for (const candidate of candidateTargetPaths(targetPath)) {
     const placed = await withExclusivePublish(async () => {
       try {
-        const link = () => fs.link(readyPath, candidate);
-        await (waitForReady ? retryMissing(link) : link());
+        await retryMissing(() => fs.link(readyPath, candidate));
       } catch (error) {
         const code = asAppError(error)?.code;
         if (code === "EEXIST") return null;
@@ -561,11 +547,14 @@ async function copyAndPublish(sourcePath: string, targetPath: string) {
   try {
     await copyDownloadedFile(sourcePath, tempTarget);
     const sourceStat = await fs.stat(sourcePath);
-    const tempStat = await statNewCopy(tempTarget, sourceStat.size);
+    const tempStat = await retryMissing(
+      () => fs.stat(tempTarget),
+      (copy) => copy.size >= sourceStat.size,
+    );
     if (sourceStat.size !== tempStat.size) {
       throw new Error("Imported file copy did not match source size");
     }
-    return await publishReadyFile(tempTarget, targetPath, { waitForReady: true });
+    return await publishReadyFile(tempTarget, targetPath);
   } finally {
     await fs.rm(tempTarget, { force: true }).catch(() => {});
   }
