@@ -25,6 +25,7 @@ test("rate limiter spaces concurrent and sequential request starts", async () =>
   const request = () =>
     limiter.schedule(async () => {
       starts.push(Date.now());
+      // oxlint-disable-next-line aurral/no-fixed-wait -- The fake clock runs this timer.
       await new Promise<void>((resolve) => setTimeout(resolve, 5));
     });
   await settleWithFakeTimers(Promise.all([request(), request(), request()]));

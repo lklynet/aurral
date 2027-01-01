@@ -1,4 +1,5 @@
 import { noChainedTypeAssertion, noEmptyConditionalSpread } from "./anti-slop-rules.js";
+import { noFixedWait } from "./fixed-wait-rule.js";
 import { noDirectMetadataUrl } from "./metadata-url-rule.js";
 import { noNativeTooltipRules } from "./native-tooltip-rules.js";
 import { sharedControlRules } from "./shared-control-rules.js";
@@ -23,5 +24,6 @@ export default {
     "no-empty-conditional-spread": noEmptyConditionalSpread,
     "no-chained-type-assertion": noChainedTypeAssertion,
     "no-direct-metadata-url": noDirectMetadataUrl,
+    "no-fixed-wait": noFixedWait,
   },
 };
