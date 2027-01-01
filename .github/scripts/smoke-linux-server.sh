@@ -38,6 +38,7 @@ curl -fsS http://127.0.0.1:3001/ | grep -q '<title>'
 [[ -s ~/.aurral/data/aurral.db ]]
 
 app=$(readlink -f ~/.aurral/current)
+for tool in ffmpeg node yt-dlp dejavu-fonts noto-fonts; do [[ -s "$app/licenses/$tool.txt" ]]; done
 LD_LIBRARY_PATH="$app/lib" FONTCONFIG_FILE="$app/fonts/fonts.conf" "$app/bin/node" --input-type=module -e '
   import { createRequire } from "node:module";
   const [require, fontfile] = [createRequire(process.argv[1]), process.argv[2]];
