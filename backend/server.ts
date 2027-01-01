@@ -34,6 +34,7 @@ import {
 import { startMainLogging } from "./services/logs.ts";
 
 const INTEGRATION_MOVE_WAIT_MS = 30_000;
+const OPEN_CONNECTIONS_WAIT_MS = 1000;
 
 startMainLogging();
 
@@ -104,9 +105,13 @@ const gracefulShutdown = async (signal: NodeJS.Signals | "disconnect") => {
   await Promise.all([shutdownJobWorkers({ timeoutMs: 5000 }), stopManagedSlskd()]);
   await stopConnect();
   await stopShareListener();
-  await new Promise<void>((resolve) => {
-    httpServer.close(() => resolve());
-  });
+  // Waiting for every connection would never end while someone has a song open.
+  await Promise.race([
+    new Promise<void>((resolve) => {
+      httpServer.close(() => resolve());
+    }),
+    setTimeout(OPEN_CONNECTIONS_WAIT_MS),
+  ]);
   serverOwnership.release();
   process.exit(0);
 };
