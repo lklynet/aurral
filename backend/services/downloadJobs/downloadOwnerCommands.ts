@@ -1,10 +1,11 @@
-import { pauseYoutube } from "../apiClients/youtubeLimit.ts";
+import { pauseYoutubeHere } from "../apiClients/youtubeLimit.ts";
 import { runLinkLibraryFile } from "./linkLibraryFile.ts";
 import { importDiskFileToJob, importUploadedFileToJob } from "./importDiskFile.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import {
   cancelTrackDownload,
   cancelTrackDownloads,
+  stopWatchingTrack,
   retryTrackDownload,
   retryTrackDownloads,
 } from "../albumJobs.ts";
@@ -14,12 +15,6 @@ import { approveBlockedJob, denyBlockedJob } from "./blockedJobReview.ts";
 import { downloadTracker } from "./downloadTracker.ts";
 import { followChangedLibraryFiles } from "./fileReuse.ts";
 import { DownloadWorker, downloadWorker, startWorkerIfPending } from "./downloadWorker.ts";
-import {
-  prepareFastYtdlpTrackHere,
-  resolvePreviewHere,
-  resolvePreviewUrlHere,
-  type FastYtdlpPrepareTrack,
-} from "../ytdlpPrepare.ts";
 
 if (!(downloadWorker instanceof DownloadWorker)) {
   throw new Error("Download worker process requires the download owner");
@@ -53,14 +48,12 @@ export const downloadOwnerCommands = {
   enqueueManualReplacementSelection:
     downloadTracker.enqueueManualReplacementSelection.bind(downloadTracker),
   followChangedLibraryFiles,
-  resolvePreview: resolvePreviewHere,
-  resolvePreviewUrl: resolvePreviewUrlHere,
-  pauseYoutube,
-  prepareFastYtdlpTrack: (track: FastYtdlpPrepareTrack) => prepareFastYtdlpTrackHere(track),
+  pauseYoutube: pauseYoutubeHere,
   approveBlockedJob,
   denyBlockedJob,
   cancelTrackDownload,
   cancelTrackDownloads,
+  stopWatchingTrack,
   retryTrackDownload,
   retryTrackDownloads,
   linkLibraryFileToJob: runLinkLibraryFile,

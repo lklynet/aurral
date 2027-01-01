@@ -1,9 +1,5 @@
-import {
-  getInstance,
-  INSTANCE_ID_PATTERN,
-  saveInstance,
-  TUNNEL_URL_PATTERN,
-} from "../../_shareInstances.js";
+import { getInstance, INSTANCE_ID_PATTERN, saveInstance } from "../../_shareInstances.js";
+import { isShareOrigin } from "../../../../lib/shareOrigin.ts";
 
 const SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const MAX_BODY_BYTES = 1024;
@@ -75,7 +71,7 @@ export async function onRequestPut(context) {
   const auth = await authorize(context);
   if (auth.response) return auth.response;
   const tunnelUrl = String(auth.body.url || "");
-  if (!TUNNEL_URL_PATTERN.test(tunnelUrl)) return reply(400, "invalid_tunnel_url");
+  if (!isShareOrigin(tunnelUrl)) return reply(400, "invalid_tunnel_url");
   if (!(await tunnelAnswersFor(tunnelUrl, auth.id))) return reply(422, "tunnel_not_verified");
   const saved = await saveInstance(auth.db, {
     id: auth.id,

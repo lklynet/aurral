@@ -2,16 +2,18 @@ name: CI
 
 on:
   pull_request:
+  push:
+    branches: [main]
   merge_group:
 
 env:
-  BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+  BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.number || github.ref }}
+  group: ci-${{ github.event.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -124,6 +126,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       image: ${{ steps.diff.outputs.image }}
+      player: ${{ steps.diff.outputs.player }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -133,11 +136,36 @@ jobs:
       - id: diff
         run: bash .github/scripts/changes.sh "$BASE_SHA" ci >> "$GITHUB_OUTPUT"
 
+  player:
+    name: Player journey
+    needs: changes
+    if: needs.changes.outputs.player == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/install-ffmpeg
+
+      - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
+        with:
+          node-version-file: .nvmrc
+          cache: true
+          cache-toolchain: true
+          run-install: |
+            - args: ["--frozen-lockfile"]
+
+      - run: pnpm exec playwright install --only-shell chromium
+
+      - run: vp run eden test --core --grep 'a refresh never acts|a listener keeps control'
+
   container:
     name: Production container
     needs: changes
     concurrency:
-      group: preview-${{ github.event.number || github.ref }}
+      group: preview-${{ github.event.number || github.sha }}
     if: needs.changes.outputs.image == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -274,7 +302,7 @@ jobs:
 
   validate:
     if: ${{ !cancelled() }}
-    needs: [checks, unit-tests, integration-tests, changes, container]
+    needs: [checks, unit-tests, integration-tests, changes, player, container]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -284,7 +312,7 @@ jobs:
         run: |
           jq -r 'to_entries[] | "\(.key) = \(.value.result)"' <<< "$JOBS" | tee -a "$GITHUB_STEP_SUMMARY"
           jq -e '
-            .changes.outputs.image as $image |
-            ($image == "true" or $image == "false") and
-            all(to_entries[]; .value.result == (if .key == "container" and $image == "false" then "skipped" else "success" end))
+            {container: .changes.outputs.image, player: .changes.outputs.player} as $needed |
+            all($needed[]; . == "true" or . == "false") and
+            all(to_entries[]; .value.result == (if $needed[.key] == "false" then "skipped" else "success" end))
           ' <<< "$JOBS"

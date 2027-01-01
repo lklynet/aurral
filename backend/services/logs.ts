@@ -23,7 +23,7 @@ const AUTH_FAILURE_STATUSES = new Set([401, 403, 407]);
 const TOKEN_SEGMENT = /^[\w:.-]{20,}$/;
 const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 
-const safePath = (pathname: string) =>
+export const safePath = (pathname: string) =>
   pathname
     .split("/")
     .map((segment) => (TOKEN_SEGMENT.test(segment) && !UUID.test(segment) ? "***" : segment))

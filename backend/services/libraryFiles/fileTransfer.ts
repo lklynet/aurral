@@ -3,19 +3,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { asAppError } from "../../../lib/errors.ts";
-import { withExclusivePublish } from "../downloadUtils.ts";
+import { LINK_UNSUPPORTED, withExclusivePublish } from "../downloadUtils.ts";
 
 export const TRANSFER_MODES = new Set<unknown>(["move", "copy", "hardlink"]);
 
 type TransferMode = "move" | "copy" | "hardlink";
 
-const LINK_UNSUPPORTED = new Set<string | undefined>([
-  "EPERM",
-  "ENOTSUP",
-  "EOPNOTSUPP",
-  "ENOSYS",
-  "EMLINK",
-]);
 const SIDECAR_EXTENSIONS = [".lrc"];
 export const ALBUM_IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif"]);
 

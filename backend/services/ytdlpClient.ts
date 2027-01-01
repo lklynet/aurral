@@ -11,19 +11,26 @@ import type { StoredIntegrations } from "../db/helpers/settings.ts";
 import {
   assertYoutubeReady,
   handleYoutubeRateLimit,
+  pauseYoutubeHere,
   youtubeLimited,
 } from "./apiClients/youtubeLimit.ts";
 import { resolveYtdlpStagingRoot } from "./downloadFolderConfig.ts";
-import { youtubeWebVideoSearch } from "./apiClients/youtube.ts";
 import {
-  downloadAudioFast,
-  type ExtractedDirectAudio,
-  isPythonZipapp,
-  prefetchYtdlpExtract,
-  toYoutubeSourceMetadata,
-  warmUpYtdlpFast,
+  takeStartedSongSearch,
+  takeStartedVideoSearch,
+  youtubeWebVideoSearch,
+} from "./apiClients/youtube.ts";
+import { sendWorkerClientRequest } from "./downloadJobs/downloadOwnerClient.ts";
+import { downloadAudioFast, toYoutubeSourceMetadata } from "./ytdlpFast.ts";
+import {
+  canKeepYtdlpRunning,
+  directAudioSchema,
+  type DirectAudio,
+  extractAudio,
+  keepYtdlpRunning,
+  stopYtdlpProcesses,
   ytdlpInfoSchema,
-} from "./ytdlpFast.ts";
+} from "./ytdlpProcess.ts";
 import { updatedYtdlp } from "./ytdlpUpdate.ts";
 import type { SourceAudioMetadata } from "./trackMatching/postDownloadValidator.ts";
 
@@ -149,8 +156,10 @@ function resolveBinaryExists(binary: string) {
 
 const JS_RUNTIME_ARGS = ["--no-js-runtimes", "--js-runtimes", `node:${process.execPath}`];
 
+const isYtdlpInstalled = () => resolveBinaryExists(getBinaryPath());
+
 function isConfiguredFor(config: YtdlpSettings | null = null) {
-  return isEnabledFor(config) && resolveBinaryExists(getBinaryPath());
+  return isEnabledFor(config) && isYtdlpInstalled();
 }
 
 type RunOptions = {
@@ -427,6 +436,24 @@ async function searchFor(
   return mapSearchEntries(readJsonLines(stdout));
 }
 
+const setupFor = (config: YtdlpSettings | null) => ({
+  binary: getBinaryPath(),
+  cookiesPath: String(getSettings(config).cookiesPath || "").trim(),
+});
+
+// The main server keeps one yt-dlp running. Its worker processes ask it for links.
+async function runningYtdlpAudio(
+  config: YtdlpSettings | null,
+  url: string,
+  { refresh = false }: { refresh?: boolean } = {},
+) {
+  if (!process.env.AURRAL_BACKGROUND_WORKER_GROUP) {
+    return extractAudio(setupFor(config), url, { refresh });
+  }
+  const reply = await sendWorkerClientRequest("ytdlp:audio", [url, refresh], 40_000, "yt-dlp");
+  return v.parse(v.nullable(directAudioSchema), reply);
+}
+
 async function findDownloadedAudio(dir: string) {
   const entries = await fsPromises.readdir(dir).catch(() => []);
   const audioExt = new Set([".m4a", ".mp3", ".opus", ".flac", ".ogg", ".webm", ".wav"]);
@@ -460,11 +487,10 @@ async function downloadAudioFor(
   if (!url) throw new Error("Missing yt-dlp download URL");
   assertYoutubeReady();
   const isSong = isSongUrl(url);
-  const cookiesPath = String(getSettings(config).cookiesPath || "").trim();
-  if (!cookiesPath) {
+  if (parseYoutubeVideoUrl(url)) {
     try {
       const fast = await downloadAudioFast({
-        binary: getBinaryPath(),
+        getAudio: (options) => runningYtdlpAudio(config, url, options),
         url,
         directory,
         isSong,
@@ -533,6 +559,11 @@ export class YtdlpClient {
     return isEnabledFor(this._config);
   }
 
+  // Playing a song only needs yt-dlp itself. The enabled setting is about downloads.
+  canStream() {
+    return isYtdlpInstalled();
+  }
+
   isConfigured() {
     return isConfiguredFor(this._config);
   }
@@ -560,26 +591,22 @@ export class YtdlpClient {
     return path.join(resolveYtdlpStagingRoot(getSettings(this._config).stagingPath), "ytdlp");
   }
 
-  warmUp() {
-    if (youtubeLimited() || !this.isConfigured()) return;
-    if (String(getSettings(this._config).cookiesPath || "").trim()) return;
-    warmUpYtdlpFast(getBinaryPath());
+  // Costs about 60 MB and no work until someone plays or downloads a song.
+  keepRunning() {
+    if (process.env.AURRAL_BACKGROUND_WORKER_GROUP) return;
+    if (this.canStream()) keepYtdlpRunning(setupFor(this._config));
+    else stopYtdlpProcesses();
   }
 
-  prefetchAudio(videoUrl: string) {
-    if (youtubeLimited() || !this.isConfigured()) return null;
-    if (String(getSettings(this._config).cookiesPath || "").trim()) return null;
-    return prefetchYtdlpExtract(getBinaryPath(), videoUrl);
+  audio(videoUrl: string, options?: { refresh?: boolean }) {
+    if (youtubeLimited() || !this.canStream()) return Promise.resolve(null);
+    return runningYtdlpAudio(this._config, videoUrl, options);
   }
 
-  async previewAudio(
-    videoUrl: string,
-    { refresh = false } = {},
-  ): Promise<ExtractedDirectAudio | null> {
-    if (youtubeLimited() || !this.isConfigured()) return null;
-    if (!getSettings(this._config).cookiesPath && isPythonZipapp(getBinaryPath()).zipapp) {
-      return prefetchYtdlpExtract(getBinaryPath(), videoUrl, { refresh });
-    }
+  async previewAudio(videoUrl: string, { refresh = false } = {}): Promise<DirectAudio | null> {
+    const audio = await this.audio(videoUrl, { refresh });
+    if (audio || youtubeLimited() || !this.canStream()) return audio;
+    if (canKeepYtdlpRunning(setupFor(this._config))) return null;
     const { stdout } = await runYtdlp(
       [
         "--no-playlist",
@@ -594,22 +621,16 @@ export class YtdlpClient {
       // Signed-in YouTube sessions can take several seconds to solve the JS challenge.
       { config: this._config, timeoutMs: 20_000 },
     );
-    const info = v.parse(
-      v.object({
-        url: v.string(),
-        id: v.string(),
-        ext: v.string(),
-        filesize: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100 * 1024 * 1024)),
-        http_headers: v.optional(v.record(v.string(), v.string()), {}),
-      }),
-      JSON.parse(stdout),
+    const info: unknown = JSON.parse(stdout);
+    const links = v.parse(
+      v.looseObject({ http_headers: v.nullish(v.record(v.string(), v.string())) }),
+      info,
     );
-    return {
-      url: info.url,
-      httpHeaders: info.http_headers,
-      filesize: info.filesize,
-      info: { id: info.id, ext: info.ext },
-    };
+    return v.parse(directAudioSchema, {
+      ...links,
+      httpHeaders: links.http_headers,
+      info: v.parse(ytdlpInfoSchema, info),
+    });
   }
 
   downloadAudio(videoUrl: string, options: Parameters<typeof downloadAudioFor>[2]) {
@@ -618,3 +639,24 @@ export class YtdlpClient {
 }
 
 export const ytdlpClient = new YtdlpClient();
+
+const audioArgs = v.tuple([v.string(), v.boolean()]);
+const songSearchArgs = v.tuple([v.string()]);
+const videoSearchArgs = v.tuple([v.string(), v.number()]);
+
+// What the worker processes ask of the main server, which keeps yt-dlp running.
+export async function runYtdlpCommand(method: string, args: unknown[]) {
+  if (method === "ytdlp:audio") {
+    const [url, refresh] = v.parse(audioArgs, args);
+    return ytdlpClient.audio(url, { refresh });
+  }
+  if (method === "ytdlp:songSearch") {
+    return takeStartedSongSearch(...v.parse(songSearchArgs, args));
+  }
+  if (method === "ytdlp:videoSearch") {
+    return takeStartedVideoSearch(...v.parse(videoSearchArgs, args));
+  }
+  if (method === "ytdlp:limited") return pauseYoutubeHere();
+  if (method === "ytdlp:updated") return ytdlpClient.keepRunning();
+  throw new Error(`Unsupported yt-dlp command: ${method}`);
+}

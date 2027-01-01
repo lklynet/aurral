@@ -468,6 +468,7 @@ function buildAlbumMenuItems(params: {
   title: string;
   artistName: string;
   releaseTracks: ReleaseGroupTrack[];
+  addToPlaylistItem: LibraryMenuItem | null;
 }): LibraryMenuItem[] {
   if (params.libraryAlbum) {
     return params.actions.albumMenuItems(params.libraryAlbum, params.libraryArtist, {
@@ -488,6 +489,7 @@ function buildAlbumMenuItems(params: {
   }
   return [
     ...params.getQueueItems(params.preview.getQueueTracks(), { source: params.playbackSource }),
+    ...(params.addToPlaylistItem ? [params.addToPlaylistItem] : []),
     {
       id: "share",
       label: "Share",
@@ -876,7 +878,7 @@ function AlbumHeaderActions({
       ) : null}
       <LibraryItemMenu
         label={title || "Album"}
-        onMenuOpen={libraryAlbum ? actions.loadStaticPlaylists : undefined}
+        onMenuOpen={actions.loadStaticPlaylists}
         items={menuItems}
       />
     </>
@@ -1566,6 +1568,7 @@ function useAlbumPresentation(params: {
     friendCtx,
     rows,
     selectionMenu: releaseRows.selectionMenu(entries),
+    addToPlaylistItem: releaseRows.albumPlaylistItem(entries),
     groupTabs: albumGroups.tabs,
     highlightKey: findHighlightKey(entries, params.trackParam),
   };
@@ -1758,6 +1761,7 @@ function AlbumPage() {
               title: rel.title,
               artistName: rel.artistName,
               releaseTracks: view.releaseTracks,
+              addToPlaylistItem: view.addToPlaylistItem,
             })}
           />
         }

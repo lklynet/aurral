@@ -23,7 +23,7 @@ Admins can [disable background analysis](/admin/environment/#resource-tuning) wi
 
 ## Review a download
 
-A dot on Activity means a track needs your decision. If the length or artist credit looks off, Aurral tries other results first. Select **Review** to see why each track needs attention and **Preview** the file.
+A dot on Activity means a track needs your decision. If the length or artist credit looks off, Aurral tries other results first. Select **Review** to see why each track needs attention and **Preview** the file. To link to one song from another app, add its name to the address, like `/activity/review?track=Song%20Name`.
 
 - **Keep** adds the file to your Library.
 - **Find another** discards this file and searches again.
@@ -37,17 +37,19 @@ On **Queue**, choose **Cancel all** to stop active downloads or **Retry cancelle
 
 Admins can use **Missing** to find tracks without a file and **Upgrades** to find higher quality versions of music you can already play. Your existing file stays playable until its upgrade finishes. Both lists skip [tracks you stopped watching](/using/library/#albums-and-tracks).
 
+If you no longer want a missing track, open its menu and choose **Stop watching track**. Aurral takes it off the list and stops searching for it. To get it back, download it from its album. If it isn’t in your Library, choose **Retry** in **History**.
+
 Select a track to start a search for it, or use **Search all** to search for the entire list in the background.
 
 ### Choose a download yourself
 
 1. Select a missing, failed, review, or cutoff-unmet track and choose **Choose a download**. You can also use **Re-search > Manual** from a track’s menu.
-2. Pick a configured download client (Soulseek, Tidarr, deemix, yt-dlp, qBittorrent, Usenet, or a plugin). Every built-in client pre-fills a search text you can edit before clicking **Search** — for example, a title on its own, an alternate spelling, or a release name. With **yt-dlp** you can also paste a single YouTube or YouTube Music video link, and with **deemix** a single Deezer track link.
-3. Filter or sort the returned results by quality, length match, seeders, peer speed, or size. Results from **yt-dlp**, **deemix**, and your **Library** can be previewed before you choose them, and YouTube or Deezer results include a link to open the source.
+2. Pick a configured download client (Soulseek, yt-dlp, qBittorrent, Usenet, or a plugin). Every built-in client pre-fills a search text you can edit before clicking **Search** — for example, a title on its own, an alternate spelling, or a release name. With **yt-dlp** you can also paste a single YouTube or YouTube Music video link. Some plugins take a link too, such as **deemix** with a Deezer track.
+3. Filter or sort the returned results by quality, length match, seeders, peer speed, or size. Results from **yt-dlp** and your **Library** can be previewed before you choose them, and YouTube results include a link to open the source.
 4. Instead of downloading, switch to **Upload file** to upload an audio file straight from your computer (up to 250 MB), **Library** to link a file Aurral already indexed, or (for admins) **File on disk** to copy an audio file from the server into the Library. All three work for missing tracks, replacements, and tracks waiting for review.
 
 Manual picks skip Aurral's title/duration/quality-profile filters (as long as the file is valid audio) and don't fall back to other sources if that specific download fails. Picking an album result for a track of an album request also fills the album's other failed tracks of that request from the same download. Those tracks still pass Aurral's checks, and any the download doesn't fill stay failed. A picked release that lacks some of the album's tracks, such as a bonus track only the CD edition has, still fills the tracks it has. Search results expire after 10 minutes.
 
 ## Download client setup
 
-See [slskd](/integrations/slskd/), [yt-dlp](/integrations/ytdlp/), [qBittorrent](/integrations/qbittorrent/), [Usenet](/integrations/usenet/), [Tidarr](/integrations/tidarr/), and [deemix](/integrations/deemix/).
+See [slskd](/integrations/slskd/), [yt-dlp](/integrations/ytdlp/), [qBittorrent](/integrations/qbittorrent/), and [Usenet](/integrations/usenet/).

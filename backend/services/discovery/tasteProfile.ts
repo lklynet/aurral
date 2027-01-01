@@ -4,7 +4,7 @@ import {
   type ArtistMatchFields,
 } from "../../../lib/artistMatch.ts";
 import type { DiscoveryBasedOn } from "../../db/helpers/discovery.ts";
-import { tasteWeight, type TasteArtist } from "../../../lib/tasteMap.ts";
+import { discoveryWeights, tasteWeight, type TasteArtist } from "../../../lib/tasteMap.ts";
 import { getLibraryArtistNames } from "../libraryQueryService.ts";
 import { getTopPlayedArtists } from "../playEventService.ts";
 import { getTopSpotifyImportArtists } from "../spotify/spotifyImport.ts";
@@ -150,6 +150,7 @@ type StoredTaste = {
 function weighArtists(
   userId: number,
   { externalHistory, allTimeHistory, likedArtists, excludedKeys }: StoredTaste,
+  recentShare = false,
 ): TasteArtist[] {
   const artists = new Map<
     string,
@@ -193,16 +194,22 @@ function weighArtists(
     })),
     thisMonth,
   );
-  return [...artists.values()].map(({ plays, recent, ...artist }) => ({
+  const entries = [...artists.values()];
+  const weights = recentShare ? discoveryWeights(entries) : null;
+  return entries.map(({ plays, recent, ...artist }, i) => ({
     ...artist,
-    weight: tasteWeight(plays, recent),
+    weight: weights?.[i] ?? tasteWeight(plays, recent),
   }));
 }
 
 /** Everything that says what someone likes, and the artists they already know. */
 export function collectTasteArtists(
   userId: number,
-  { seeds, ...stored }: StoredTaste & { seeds: DiscoverySeed[] },
+  {
+    seeds,
+    recentShare,
+    ...stored
+  }: StoredTaste & { seeds: DiscoverySeed[]; recentShare?: boolean },
 ) {
   if (!hasPersonalSeeds(seeds)) {
     const owned = seeds.some(({ source }) => source === "library") ? getLibraryArtistNames() : [];
@@ -215,7 +222,7 @@ export function collectTasteArtists(
     return { artists, known: artists };
   }
   return {
-    artists: weighArtists(userId, stored),
+    artists: weighArtists(userId, stored, recentShare),
     known: [
       ...seeds,
       ...stored.externalHistory,
@@ -226,7 +233,7 @@ export function collectTasteArtists(
 
 /** The artists someone listens to and how much, from what this server has stored. */
 export function getListeningArtists(userId: number, basedOn: DiscoveryBasedOn[]): TasteArtist[] {
-  // Stands in for plays on a linked account, which a refresh reads but doesn't keep.
+  // Stands in for plays on a linked account, whose saved history is too big to read every time.
   const externalHistory = basedOn.flatMap(({ name, artistName = name, id = null, source = "" }) =>
     artistName && hasPersonalSeeds([{ source }])
       ? [{ artistName, mbid: id, source, playcount: LIKED_PLAYS }]

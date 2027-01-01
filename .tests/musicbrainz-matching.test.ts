@@ -371,3 +371,24 @@ test("an untagged album no release group holds is looked up again when asked or 
 
   assert.equal(albumRow(albumId)?.release_group_mbid, NEVERMIND);
 });
+
+test("an album title matches with its number written in Roman numerals", async (t) => {
+  const { albums } = grunge;
+  t.onTestFinished(() => {
+    grunge.albums = albums;
+  });
+  grunge.albums = [...albums, "Chapter III", "Chapter II"];
+  const chapterTwo = "66666666-6666-4666-8666-666666666613";
+  albumIds.set("Chapter II", chapterTwo);
+  const find = (albumTitle: string) =>
+    provider.resolveAlbumByArtistAndTitle({
+      artistName: "Nirvana",
+      artistMbid: GRUNGE,
+      albumTitle,
+    });
+
+  assert.equal(
+    await find("Chapter 2 (Original Motion Picture Soundtrack/Deluxe Edition)"),
+    chapterTwo,
+  );
+});

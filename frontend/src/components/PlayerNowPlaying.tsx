@@ -120,7 +120,7 @@ function TrackHero({
             <TooltipButton
               label={favoriteActionLabel(favorite.active)}
               className={`btn btn-ghost btn-icon btn-xs player-now__like${favorite.active ? " is-active" : ""}`}
-              onClick={() => void favorite.onToggle()}
+              onClick={() => favorite.onToggle()}
               disabled={favorite.pending}
               aria-pressed={favorite.active}
             >

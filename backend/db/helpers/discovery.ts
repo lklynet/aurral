@@ -43,10 +43,28 @@ const basedOnSchema = v.looseObject({
 
 export type DiscoveryBasedOn = v.InferOutput<typeof basedOnSchema>;
 
+const listenHistoryArtistSchema = v.object({
+  artistName: v.string(),
+  mbid: v.nullable(v.string()),
+  playcount: v.number(),
+});
+const linkedHistorySchema = v.object({
+  provider: v.picklist(["listenbrainz", "koito"]),
+  account: v.string(),
+  month: listOf(listenHistoryArtistSchema),
+  allTime: listOf(listenHistoryArtistSchema),
+});
+
+export type ListenHistoryArtist = v.InferOutput<typeof listenHistoryArtistSchema>;
+/** What a linked account last said someone played. */
+export type LinkedHistory = v.InferOutput<typeof linkedHistorySchema>;
+
 const recommendationsSchema = listOf(discoveryRecommendationSchema);
 
 export interface DiscoveryCache {
   recommendations: DiscoveryRecommendation[];
+  /** Only a listener's own picks have these. */
+  recentPicks?: DiscoveryRecommendation[];
   globalTop: DiscoveryRecommendation[];
   basedOn: DiscoveryBasedOn[];
   topTags: unknown[];
@@ -64,6 +82,7 @@ export interface DiscoveryCache {
 
 export interface DiscoveryCacheUpdate extends DiscoveryMetadata {
   recommendations?: DiscoveryRecommendation[] | null;
+  recentPicks?: DiscoveryRecommendation[] | null;
   globalTop?: DiscoveryRecommendation[] | null;
   basedOn?: DiscoveryBasedOn[] | null;
   topTags?: unknown[] | null;
@@ -83,6 +102,8 @@ export interface DiscoveryCacheOps {
   getDiscoveryRefreshSource: (cacheNamespace?: string | null) => DiscoveryRefreshSource;
   getDiscoveryCache: (cacheNamespace?: string | null) => DiscoveryCache;
   updateDiscoveryCache: (discovery: DiscoveryCacheUpdate, cacheNamespace?: string | null) => void;
+  getLinkedHistory: (cacheNamespace: string) => LinkedHistory[];
+  saveLinkedHistory: (cacheNamespace: string, history: LinkedHistory[]) => void;
   invalidateDiscoveryCache: (cacheNamespace: string) => void;
   deleteDiscoveryCacheByPrefix: (prefix: string) => Database.RunResult;
 }
@@ -195,7 +216,7 @@ export const discoveryOps: DiscoveryCacheOps = {
       `${prefix}topTags`,
       `${prefix}topGenres`,
       `${prefix}provider`,
-      ...(cacheNamespace ? [`${prefix}lastUpdated`] : []),
+      ...(cacheNamespace ? [`${prefix}lastUpdated`, `${prefix}recentPicks`] : []),
     ];
     const entries = readCacheBatch(keys);
     const readEntry = <Schema extends v.GenericSchema>(field: string, schema: Schema) => {
@@ -214,6 +235,7 @@ export const discoveryOps: DiscoveryCacheOps = {
     });
     const result = {
       recommendations: orEmpty(readEntry("recommendations", recommendationsSchema)),
+      recentPicks: orEmpty(readEntry("recentPicks", recommendationsSchema)),
       globalTop: orEmpty(readEntry("globalTop", recommendationsSchema)),
       basedOn: orEmpty(readEntry("basedOn", listOf(basedOnSchema))),
       topTags: orEmpty(readEntry("topTags", v.array(v.unknown()))),
@@ -237,6 +259,7 @@ export const discoveryOps: DiscoveryCacheOps = {
     if (cacheNamespace) discoveryUserCache.delete(cacheNamespace);
     const jsonFields = [
       ["recommendations", discovery.recommendations],
+      ["recentPicks", discovery.recentPicks],
       ["globalTop", discovery.globalTop],
       ["basedOn", discovery.basedOn],
       ["topTags", discovery.topTags],
@@ -271,6 +294,18 @@ export const discoveryOps: DiscoveryCacheOps = {
       }
     });
     updateFn();
+  },
+
+  getLinkedHistory(cacheNamespace) {
+    return readCached(`${cacheNamespace}:linkedHistory`, listOf(linkedHistorySchema)) ?? [];
+  },
+
+  saveLinkedHistory(cacheNamespace, history) {
+    upsertDiscoveryCacheStmt.run(
+      `${cacheNamespace}:linkedHistory`,
+      dbHelpers.stringifyJSON(history),
+      new Date().toISOString(),
+    );
   },
 
   invalidateDiscoveryCache(cacheNamespace) {

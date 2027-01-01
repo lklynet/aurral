@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
@@ -12,7 +13,9 @@ import {
   type Upgrade,
 } from "./download/downloadSource.ts";
 import { getDownloadClient, getUsenetClient } from "./download/downloadClientSettings.ts";
+import { enqueueSystemTask } from "./jobs/systemTasks.ts";
 import { createSearchResultCache } from "./downloadJobs/searchResultCache.ts";
+import type { ReleaseManifest } from "./releaseManifest.ts";
 import {
   buildUsenetSearchQueries,
   isAudioFile,
@@ -31,8 +34,7 @@ import {
   orderAdvertisedQualityCandidates,
 } from "./qualityProfileModel.ts";
 import { getQualityProfile } from "./qualityProfile.ts";
-import { releaseIdentity } from "./tidarrClient.ts";
-import { isUsenetClientKey, type NzbSourceId } from "./usenetClientCommon.ts";
+import { isUsenetClientKey } from "./usenetClientCommon.ts";
 
 const MIN_CANDIDATES = 2;
 const MAX_CANDIDATES = 5;
@@ -63,6 +65,12 @@ type HistoryItem = {
 
 const failure = (error: unknown) => asAppError(error)?.message || String(error);
 
+function missingDownloadPath(error: unknown) {
+  const code = asAppError(error)?.code;
+  if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+  return null;
+}
+
 const releaseKey = (release: UsenetRelease) =>
   [release.guid, release.downloadUrl, release.indexerId, release.title]
     .map((entry) =>
@@ -82,7 +90,8 @@ function historyState(item: HistoryItem) {
 
 async function audioFilesUnder(root: string, depth = 0): Promise<string[]> {
   if (depth > 7) return [];
-  const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
+  const entries =
+    (await fs.readdir(root, { withFileTypes: true }).catch(missingDownloadPath)) ?? [];
   const files = entries
     .filter((entry) => entry.isFile() && isAudioFile(entry.name))
     .map((entry) => path.join(root, entry.name));
@@ -91,6 +100,12 @@ async function audioFilesUnder(root: string, depth = 0): Promise<string[]> {
       files.push(...(await audioFilesUnder(path.join(root, entry.name), depth + 1)));
   }
   return files;
+}
+
+async function audioFilesAt(root: string) {
+  const stat = await fs.stat(root).catch(missingDownloadPath);
+  if (stat?.isDirectory()) return audioFilesUnder(root);
+  return stat?.isFile() && isAudioFile(root) ? [root] : [];
 }
 
 // The audio files of a finished download, each with its place under the
@@ -104,13 +119,16 @@ export async function downloadedAudioFiles(item: HistoryItem, clientKey: string)
       .map((value) => path.resolve(resolveLocalPath(value, mappings))),
   );
   const found = new Map<string, string>();
+  let unreadable: unknown;
   for (const root of roots) {
-    const stat = await fs.stat(root).catch(() => null);
-    if (stat?.isFile() && isAudioFile(root)) found.set(root, path.basename(root));
-    if (!stat?.isDirectory()) continue;
-    for (const file of await audioFilesUnder(root))
-      if (!found.has(file)) found.set(file, path.relative(root, file));
+    const files = await audioFilesAt(root).catch((error: unknown) => {
+      unreadable ??= error;
+      return [];
+    });
+    for (const file of files)
+      if (!found.has(file)) found.set(file, path.relative(root, file) || path.basename(file));
   }
+  if (!found.size && unreadable) throw unreadable;
   return [...found].map(([file, name]) => ({ file, name }));
 }
 
@@ -118,6 +136,11 @@ export async function downloadedAudioFiles(item: HistoryItem, clientKey: string)
 // download, or copies them across disks, and the client lets go of its copy.
 async function handOver(item: HistoryItem, clientKey: string, directory: string) {
   const files = await downloadedAudioFiles(item, clientKey);
+  if (files.length === 0 && clientKey === "sabnzbd") {
+    const storage = item.storage && resolveLocalPath(item.storage, getPathMappings(clientKey));
+    if (!storage || !(await fs.stat(storage).catch(missingDownloadPath)))
+      throw new Error("SABnzbd completed download path is unavailable");
+  }
   for (const { file, name } of files) {
     const target = path.join(directory, name);
     await fs.mkdir(path.dirname(target), { recursive: true });
@@ -132,39 +155,94 @@ function pendingDownload(id: string) {
   const at = id.indexOf(":");
   const key = id.slice(0, at);
   const nzbId = id.slice(at + 1);
-  if (at < 1 || !nzbId || !(key === "tidarr" || isUsenetClientKey(key)))
+  if (at < 1 || !nzbId || !isUsenetClientKey(key))
     throw new DownloadSourceError("this isn't one of its downloads");
   return { client: getUsenetClient(key), nzbId };
 }
 
-function nzbSource(id: NzbSourceId) {
-  const tidarr = id === "tidarr";
-  const label = tidarr ? "Tidarr" : "Usenet";
-  const searchLabel = tidarr ? "Tidarr" : "Prowlarr";
-  const Failed = tidarr ? DownloadSourceError : DownloadFailedError;
+async function queueState({ client, nzbId }: ReturnType<typeof pendingDownload>) {
+  if (client.key === "nzbget") return (await client.getQueueItem(nzbId)) ? "waiting" : null;
+  const slot = await client.getQueueItem(nzbId);
+  if (!slot) return null;
+  return (await client.needsPassword(slot)) ? "locked" : "waiting";
+}
 
+const cleanupFingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
+
+export async function retrySabnzbdCleanup(nzbId: string, server: string, storage: string) {
+  const client = getDownloadClient("sabnzbd");
+  if (cleanupFingerprint(client._getSettings().url) !== server) return;
+  if (!client.isConfigured()) throw new Error("SABnzbd is not configured");
+  const item = await client.getHistoryItem(nzbId);
+  if (
+    !item ||
+    historyState(item) !== "success" ||
+    cleanupFingerprint(item.storage ?? "") !== storage
+  )
+    return;
+  if (!(await client.deleteHistoryItem(nzbId, { deleteFiles: true, historyItem: item }))) {
+    throw new Error("SABnzbd did not confirm removal of the completed download");
+  }
+}
+
+async function cleanHandedOverDownload(
+  { client, nzbId }: ReturnType<typeof pendingDownload>,
+  item: HistoryItem,
+) {
+  const server = client.key === "sabnzbd" ? cleanupFingerprint(client._getSettings().url) : null;
+  const removed = await client
+    .deleteHistoryItem(nzbId, { deleteFiles: true, historyItem: item })
+    .catch((error: unknown) => {
+      logger.warn("usenet", `Could not remove the ${client.key} history item`, {
+        nzbId,
+        reason: failure(error),
+      });
+      return false;
+    });
+  if (removed || !server || !item.storage) return;
+  enqueueSystemTask(
+    { kind: "sabnzbd-cleanup", nzbId, server, storage: cleanupFingerprint(item.storage) },
+    { dedupeKey: `sabnzbd-cleanup:${server}:${nzbId}`, delayMs: 120_000 },
+  );
+}
+
+const releaseTypes = (manifest: ReleaseManifest | null) => manifest?.secondaryTypes;
+
+const releaseIdentity = (guid: string | null | undefined) =>
+  String(guid || "")
+    .trim()
+    .toLowerCase();
+
+function createUsenetSource() {
   async function search(
     album: AlbumQuery,
     {
       upgrade,
       track,
       denied,
-    }: { upgrade: Upgrade; track: ResolvedTrack | null; denied: ReadonlySet<string> },
+      release: manifest,
+    }: {
+      upgrade: Upgrade;
+      track: ResolvedTrack | null;
+      denied: ReadonlySet<string>;
+      release: ReleaseManifest | null;
+    },
   ) {
     const albumGrab = !track;
-    const context: UsenetSearchContext = track ?? {
-      artistName: album.artist,
-      albumName: album.title,
-      albumTrackCount: album.tracks.length || null,
-      releaseTracks: album.tracks,
+    // A live album's releases say "(Live)"; only the release record says the album is live.
+    const context: UsenetSearchContext = {
+      ...(track ?? {
+        artistName: album.artist,
+        albumName: album.title,
+        albumTrackCount: album.tracks.length || null,
+        releaseTracks: album.tracks,
+      }),
+      secondaryTypes: releaseTypes(manifest),
     };
-    const indexers = tidarr
-      ? []
-      : (await prowlarrClient.getEnabledUsenetIndexers().catch(() => [])).filter(
-          (indexer) => indexer.musicSearch,
-        );
+    const indexers = (await prowlarrClient.getEnabledUsenetIndexers().catch(() => [])).filter(
+      (indexer) => indexer.musicSearch,
+    );
     const run = (query: string) => {
-      if (tidarr) return getDownloadClient("tidarr").search(query);
       if (isProwlarrMusicQuery(query)) {
         return prowlarrClient.search(query, { type: "music", indexers });
       }
@@ -176,15 +254,10 @@ function nzbSource(id: NzbSourceId) {
       upgrade: upgrade !== null,
       readName: (entry: { raw: { release: UsenetRelease } }) => entry.raw.release.title,
     };
-    // A release is the exact tracklist, so an album with another track count cannot fill it.
-    const trackCount = albumGrab ? album.tracks.length : 0;
-    const allowed = (release: UsenetRelease) =>
-      !denied.has(releaseIdentity(release.guid)) &&
-      (!trackCount || release.tracks == null || release.tracks === trackCount);
+    const allowed = (release: UsenetRelease) => !denied.has(releaseIdentity(release.guid));
     const found: UsenetRelease[] = [];
     const seen = new Set<string>();
     let lastError = "";
-    // Tidarr lists an album once per quality, and every listing downloads as the same item.
     const ordered = () => {
       const identities = new Set<string>();
       return orderAdvertisedQualityCandidates(
@@ -200,16 +273,11 @@ function nzbSource(id: NzbSourceId) {
       });
     };
     const fetchQueryReleases = async (query: string) => {
-      const key = `${id}\0${query}`;
-      const cached = searchResults.get(key);
-      if (cached) return cached;
       try {
-        const fetched = await run(query);
-        searchResults.set(key, fetched);
-        return fetched;
+        return await searchResults.load(query, () => run(query));
       } catch (error) {
         lastError = failure(error);
-        logger.warn("usenet", `${searchLabel} search failed`, { query, error: lastError });
+        logger.warn("usenet", "Prowlarr search failed", { query, error: lastError });
         return [];
       }
     };
@@ -223,24 +291,22 @@ function nzbSource(id: NzbSourceId) {
     }
     const candidates = selectRankedUsenetCandidates(ordered(), MAX_CANDIDATES);
     if (candidates.length === 0 && lastError && found.length === 0)
-      throw new DownloadSourceError(`${searchLabel} search failed: ${lastError}`);
+      throw new DownloadSourceError(`Prowlarr search failed: ${lastError}`);
     return candidates.map(({ raw, score, resolvedAlbumName }) =>
       albumResult(raw.release, resolvedAlbumName, album.artist || context.artistName, score),
     );
   }
 
   return {
-    id,
-    staging: id,
+    id: "usenet",
+    staging: "usenet",
     manualInput: { label: "Search text", placeholder: "Artist and album" },
     albums: {
       search,
       async manualSearch(album, track, input?: string) {
         const query = input || buildUsenetSearchQueries(track)[0];
         if (!query) throw new DownloadSourceError("Type a search text for this track");
-        const releases = tidarr
-          ? await getDownloadClient("tidarr").search(query)
-          : await prowlarrClient.search(query, { limit: MANUAL_RESULTS });
+        const releases = await prowlarrClient.search(query, { limit: MANUAL_RESULTS });
         return releases.map((release) =>
           albumResult(release, null, album.artist || track.artistName, 0),
         );
@@ -249,16 +315,12 @@ function nzbSource(id: NzbSourceId) {
         const parsed = v.safeParse(releaseData, result.data);
         if (!parsed.success) throw new DownloadSourceError("No Usenet release URL available");
         const release = parsed.output;
-        const indexerClient = tidarr
-          ? null
-          : prowlarrClient.getIndexerDownloadClient(release.indexerId);
-        const client = tidarr ? getDownloadClient("tidarr") : getUsenetClient(indexerClient);
+        const indexerClient = prowlarrClient.getIndexerDownloadClient(release.indexerId);
+        const client = getUsenetClient(indexerClient);
         if (indexerClient && !client.isConfigured())
           throw new DownloadSourceError(`${client.name} is not set up`);
         try {
-          const nzb = tidarr
-            ? await getDownloadClient("tidarr").fetchNzb(release.guid)
-            : await prowlarrClient.downloadNzb(release.downloadUrl, release);
+          const nzb = await prowlarrClient.downloadNzb(release.downloadUrl, release);
           const { nzbId } = await client.appendNzb({
             name: release.title,
             content: nzb,
@@ -277,32 +339,30 @@ function nzbSource(id: NzbSourceId) {
       },
     },
     // A queued, paused, slow, or post-processing download keeps waiting like
-    // it would in Lidarr. One that left both the queue and the history is
-    // gone, read twice because a download moves from one to the other.
+    // it would in Lidarr, unless SABnzbd paused it for a password. One that
+    // left both the queue and the history is gone, read twice because a
+    // download moves from one to the other.
     async status({ id: pendingId, directory }) {
       const { client, nzbId } = pendingDownload(pendingId);
       let item: HistoryItem | null = await client.getHistoryItem(nzbId);
       if (!item) {
-        if (await client.getQueueItem(nzbId)) return { done: false };
+        const queued = await queueState({ client, nzbId });
+        if (queued === "locked")
+          throw new DownloadFailedError("Usenet download failed: the release needs a password");
+        if (queued) return { done: false };
         item = await client.getHistoryItem(nzbId);
-        if (!item)
-          throw new DownloadUnlistedError(`The ${label} download left the download client`);
+        if (!item) throw new DownloadUnlistedError("The Usenet download left the download client");
       }
       const state = historyState(item);
       if (state === "pending") return { done: false };
       if (state === "failed")
-        throw new Failed(`${label} download failed: ${item.Status || item.status || "failed"}`);
-      const files = await handOver(item, client.key, directory);
-      await client
-        .deleteHistoryItem(nzbId, { deleteFiles: true, historyItem: item })
-        .catch((error: unknown) =>
-          logger.warn("usenet", `Could not remove the ${client.key} history item`, {
-            nzbId,
-            reason: failure(error),
-          }),
+        throw new DownloadFailedError(
+          `Usenet download failed: ${item.Status || item.status || "failed"}`,
         );
+      const files = await handOver(item, client.key, directory);
+      await cleanHandedOverDownload({ client, nzbId }, item);
       if (files === 0)
-        throw new DownloadSourceError(`${label} download completed without audio files`);
+        throw new DownloadSourceError("Usenet download completed without audio files");
       return { done: true };
     },
     // A download is in flight while its client's queue lists it. One that
@@ -311,7 +371,7 @@ function nzbSource(id: NzbSourceId) {
     async inFlight(ids) {
       const clientKey = (id: string) => id.slice(0, Math.max(0, id.indexOf(":")));
       const byClient = Map.groupBy(
-        ids.filter((id) => clientKey(id) === "tidarr" || isUsenetClientKey(clientKey(id))),
+        ids.filter((id) => isUsenetClientKey(clientKey(id))),
         clientKey,
       );
       const named = await Promise.all(
@@ -350,7 +410,7 @@ type UsenetAlbumResult = {
   id: string;
   title: string;
   artist: string;
-  trackCount: number | null;
+  trackCount?: number | null;
   size?: number | null;
   indexer?: string | null;
   format?: string | null;
@@ -393,7 +453,6 @@ function albumResult(
     id: releaseIdentity(release.guid) || data.downloadUrl || title,
     title: album || title,
     artist: String(artist || "").trim() || title,
-    trackCount: release.tracks ?? null,
     size: release.size ?? null,
     indexer: data.indexer,
     format: tierFormatName(tier),
@@ -402,8 +461,7 @@ function albumResult(
   };
 }
 
-export const usenetSource = nzbSource("usenet");
-export const tidarrSource = nzbSource("tidarr");
+export const usenetSource = createUsenetSource();
 
 const legacyStep = v.looseObject({
   phase: v.string(),

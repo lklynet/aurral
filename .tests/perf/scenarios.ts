@@ -154,6 +154,10 @@ const pages: HttpScenario[] = [
     requests: () => [library({ kind: "albums", page: 1, pageSize: 100, sort: "newest" })],
   },
   {
+    name: "discover jump back in",
+    requests: () => [library({ kind: "albums", page: 1, pageSize: 6, sort: "played" })],
+  },
+  {
     name: "library artists",
     requests: () => [library({ kind: "artists", page: 1, pageSize: 100, sort: "name" })],
   },
@@ -449,6 +453,7 @@ const pages: HttpScenario[] = [
     ],
   },
   { name: "friend library settings", requests: () => ["/api/friend-libraries"] },
+  { name: "own share address", requests: () => ["/api/share-links/origin"] },
   { name: "nightly backup status", requests: () => ["/api/backup/connect"] },
   { name: "playlist file settings", requests: () => ["/api/settings/playlist-files"] },
   {
@@ -574,7 +579,7 @@ const pages: HttpScenario[] = [
   {
     name: "ListenBrainz discovery",
     listenBrainz: true,
-    requests: () => ["/api/discover/playlists/listenbrainz", "/api/discover/music-neighbor"],
+    requests: () => ["/api/discover/playlists/listenbrainz"],
   },
   { name: "native playlists", requests: () => ["/api/discover/playlists?catalog=aurral"] },
   {
@@ -649,6 +654,17 @@ const pages: HttpScenario[] = [
     random: true,
     requests: () => ["/api/library/radio"],
     json: { trackIds: ["perf:track:1"] },
+  },
+  {
+    name: "song radio with new songs",
+    method: "POST",
+    random: true,
+    requests: () => ["/api/library/radio"],
+    json: { trackIds: ["perf:track:1"], newSongs: true },
+    check: (body) => {
+      if (!isRecord(body) || !Array.isArray(body.newSongs) || body.newSongs.length !== 5)
+        throw new Error("Radio answered without new songs");
+    },
   },
   {
     name: "playlist radio",

@@ -14,7 +14,7 @@
   display: flex;
   overflow: clip;
   gap: 0.5rem;
-  margin-block: -0.625rem 0.875rem;
+  margin-block: 0.75rem -0.25rem;
   padding-block: 0.25rem;
 }
 
@@ -42,6 +42,7 @@
   margin-bottom: 1.25rem;
 }
 
+.discover-home__genre-title,
 .discover-home__artists .music-card__detail {
   text-transform: capitalize;
 }
@@ -52,9 +53,63 @@
   }
 }
 
+.jump-back-in > .artist-section-title--discover {
+  margin-bottom: 0.75rem;
+}
+
+.jump-back-in__tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.jump-back-in .music-card {
+  --art-size: 3.5rem;
+  min-height: var(--art-size);
+  padding: 0;
+  background: var(--aurral-surface-raised);
+  overflow: hidden;
+}
+
+.jump-back-in .music-card .music-card__cover {
+  border-radius: 0;
+}
+
+.jump-back-in .music-card__body {
+  margin-inline: 0.625rem;
+}
+
+.jump-back-in .music-card__heading .library-check {
+  display: none;
+}
+
+.jump-back-in .music-card .music-card__name {
+  display: -webkit-box;
+  font-size: var(--aurral-font-sm);
+  line-height: 1.25;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 @media (max-width: 767px) {
   .discover-home {
-    gap: 1.5rem;
+    gap: 1.75rem;
+  }
+
+  .discover-home__genres {
+    overflow-x: auto;
+    margin-inline: calc(-1 * var(--page-gutter));
+    padding-inline: var(--page-gutter);
+    scrollbar-width: none;
+  }
+
+  .discover-home__genres a:not([data-fits]) {
+    visibility: visible;
+  }
+
+  .catalog-grid.discover-home__artists {
+    --card-min: 5.5rem;
   }
 }
 
@@ -65,49 +120,6 @@
 .listenbrainz-mark {
   display: inline;
   vertical-align: middle;
-}
-.music-neighbor__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin-block: 0.875rem 0.375rem;
-}
-.music-neighbor .artist-section-title--discover,
-.music-neighbor p {
-  margin: 0;
-}
-.music-neighbor__row a,
-.music-neighbor p {
-  font-size: var(--aurral-font-sm);
-  color: var(--aurral-text-muted);
-}
-.music-neighbor__row a {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-}
-.music-neighbor__profile {
-  display: flex;
-  gap: 0.75rem;
-  align-items: center;
-  overflow-wrap: anywhere;
-}
-.music-neighbor__avatar {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 2.625rem;
-  height: 2.625rem;
-
-  border-radius: var(--aurral-radius-round);
-  background: linear-gradient(
-    135deg,
-    var(--aurral-surface-raised),
-    color-mix(in srgb, var(--aurral-accent) 40%, var(--aurral-surface))
-  );
-  color: var(--aurral-text);
-  font-weight: 700;
 }
 
 .explore-songs {
@@ -178,9 +190,23 @@
   }
 }
 
-@media (max-width: 600px) {
+/* Three songs to a page, with the edge of the next page in view. */
+@media (max-width: 767px) {
   .explore-songs {
-    grid-template-columns: 1fr;
-    gap: 0.4375rem;
+    grid-template-columns: none;
+    grid-template-rows: repeat(3, auto);
+    grid-auto-columns: min(86%, 22rem);
+    grid-auto-flow: column;
+    gap: 0.5rem;
+    overflow-x: auto;
+    margin-inline: calc(-1 * var(--page-gutter));
+    padding-inline: var(--page-gutter);
+    scroll-padding-inline: var(--page-gutter);
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+
+  .explore-songs button {
+    scroll-snap-align: start;
   }
 }

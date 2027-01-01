@@ -1,9 +1,5 @@
-import {
-  getInstance,
-  INSTANCE_ID_PATTERN,
-  SHARE_TOKEN_PATTERN,
-  TUNNEL_URL_PATTERN,
-} from "../_shareInstances.js";
+import { getInstance, INSTANCE_ID_PATTERN, SHARE_TOKEN_PATTERN } from "../_shareInstances.js";
+import { isShareOrigin } from "../../../lib/shareOrigin.ts";
 
 const LOUNGE_TIMEOUT_MS = 5000;
 
@@ -229,7 +225,7 @@ async function fetchPublicLoungeInfo(db, instanceId, token) {
   try {
     const instance = await getInstance(db, instanceId);
     const tunnelUrl = instance?.tunnel_url;
-    if (!tunnelUrl || !TUNNEL_URL_PATTERN.test(tunnelUrl)) return null;
+    if (!tunnelUrl || !isShareOrigin(tunnelUrl)) return null;
     const base = `${tunnelUrl}/share/lounge/${token}`;
     const response = await fetch(base, {
       headers: { Accept: "application/json" },

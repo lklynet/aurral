@@ -6,6 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { asAppError } from "../../lib/errors.ts";
 import { resolveAurralDataDir } from "../config/data-dir.ts";
+import { sendWorkerClientRequest } from "./downloadJobs/downloadOwnerClient.ts";
 import { logger } from "./logger.ts";
 import { extractZipEntry, readZipEntries } from "./zip.ts";
 
@@ -144,6 +145,12 @@ async function install(version: string, asset: string) {
   }
 }
 
+// The main server keeps yt-dlp running, so it switches to the new one before the next song.
+function startNewYtdlp() {
+  if (!process.env.AURRAL_BACKGROUND_WORKER_GROUP) return;
+  void sendWorkerClientRequest("ytdlp:updated", [], 5000).catch(() => undefined);
+}
+
 // YouTube changes break yt-dlp between Aurral releases. A running yt-dlp reads
 // its own file as it goes, so each version gets its own folder, and the last one
 // replaced stays, where new runs cannot use it.
@@ -168,6 +175,7 @@ export async function updateYtdlp() {
     if (compareVersions(latest, current) <= 0) return;
     await install(latest, asset);
     logger.info("ytdlp", "Updated yt-dlp", { from: current, to: latest });
+    startNewYtdlp();
   } catch (error) {
     logger.info("ytdlp", "Could not update yt-dlp", {
       current,

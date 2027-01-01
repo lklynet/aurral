@@ -26,6 +26,7 @@ import {
   type ServiceStatus,
 } from "../../SettingsLayout";
 import { StatusLine } from "./StatusLine";
+import { Tabs } from "../../../../components/Tabs";
 
 type Tab = "problems" | "all";
 type Entry = InferResponseType<typeof logsClient.$get, 200>["entries"][number];
@@ -507,23 +508,15 @@ export function LogsPage() {
     <SettingsPage title="Logs" back="System">
       <div className="logs-view">
         <div className="logs-toolbar">
-          <div className="artist-segmented" role="tablist" aria-label="Log views">
-            {TABS.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === entry.id}
-                className={`artist-segmented-button${tab === entry.id ? " is-active" : ""}`}
-                onClick={() => {
-                  setTab(entry.id);
-                  setFp(null);
-                }}
-              >
-                {entry.label}
-              </button>
-            ))}
-          </div>
+          <Tabs
+            label="Log views"
+            tabs={TABS}
+            value={tab}
+            onChange={(next) => {
+              setTab(next);
+              setFp(null);
+            }}
+          />
           <div className="logs-toolbar__actions">
             <TooltipButton label="Refresh" className="btn btn-ghost btn-icon" onClick={refresh}>
               <RefreshCw aria-hidden="true" />

@@ -28,6 +28,7 @@ const RESET_TABLES = [
   "slskd_transfer_history",
   "download_jobs",
   "rejected_download_sources",
+  "youtube_matches",
   "download_cancellations",
   "download_provider_work",
   "share_links",
@@ -239,7 +240,7 @@ export async function startServerProcess({
     port: chosenPort,
     logs: () => logs,
     async stop() {
-      if (child.exitCode != null) return;
+      if (child.exitCode != null || child.signalCode != null) return;
       child.kill("SIGTERM");
       await new Promise<void>((resolve) => {
         const timeout = setTimeout(() => {

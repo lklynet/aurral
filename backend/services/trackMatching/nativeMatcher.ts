@@ -7,6 +7,7 @@ import {
 } from "./semanticPolicy.ts";
 import { foldDiacritics, hasNonAscii, symbolText } from "../providers/metadataRanking.ts";
 import {
+  coreAlbumTitle,
   discFolderNumber,
   dualScriptRenditions,
   hasNonLatinLetter,
@@ -124,6 +125,21 @@ export function normalizeMatchText(value: string | null | undefined) {
 
 export function titleMatchText(title: string | null | undefined) {
   return normalizeMatchText(title) || symbolText(title);
+}
+
+// Text that may name an album, with "Volume 2" read as "Vol. 2".
+export const albumLabelText = (label: string | null | undefined) =>
+  normalizeMatchText(label).replace(/\bvolume\b/gu, "vol");
+
+export const albumMatchText = (title: string | null | undefined) =>
+  albumLabelText(coreAlbumTitle(title));
+
+const albumKey = (title: string | null | undefined) =>
+  albumMatchText(title) || titleMatchText(coreAlbumTitle(title));
+
+export function isSameCoreAlbum(left: string | null | undefined, right: string | null | undefined) {
+  const key = albumKey(left);
+  return Boolean(key) && key === albumKey(right);
 }
 
 // Titles such as "/" and "..." have only punctuation to compare. File names

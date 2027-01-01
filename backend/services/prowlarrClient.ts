@@ -207,7 +207,7 @@ const hasMusicCategory = (supported: number[]) =>
   supported.length === 0 ||
   supported.some((id) => id >= MUSIC_CATEGORY && id < MUSIC_CATEGORY + 1000);
 
-// Aurral searches Tidarr itself, so a Tidarr indexer in Prowlarr is left out.
+// The Tidarr plugin searches Tidarr itself, so a Tidarr indexer in Prowlarr is left out.
 const isTidarrIndexer = (indexer: ProwlarrIndexer) =>
   indexer.fields?.some(
     (field) => field.name === "apiPath" && /\/api\/lidarr\/*$/u.test(String(field.value ?? "")),

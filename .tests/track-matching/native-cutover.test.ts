@@ -41,7 +41,7 @@ test("a Soulseek filename naming another artist stays rejected despite matching 
 });
 
 test("all source adapters reject a visible wrong recording before download", async () => {
-  for (const source of ["soulseek", "usenet", "ytdlp", "deemix"]) {
+  for (const source of ["soulseek", "usenet", "ytdlp", "plugin"]) {
     const result = await evaluateTrackCandidates({
       source,
       request: {

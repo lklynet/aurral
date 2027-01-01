@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { isUnreleased } from "../../../lib/releaseDate.ts";
+import { useCatalogAlbumPlaylistItem } from "../hooks/useCatalogCollection";
 import type { CatalogPlayback } from "../hooks/useCatalogPlayback";
 import { useShareMenuItem } from "../hooks/useShareAction";
 import { resolveArtistPath } from "../navigation/resolveLinks";
@@ -99,11 +100,15 @@ function albumAddItem({ onAdd, libraryId, partial, waiting, releaseDate, busy }:
 
 export function useAlbumMenu(props: AlbumMenuProps, action: ReturnType<CatalogPlayback>) {
   const share = useShareMenuItem();
-  const { name, artistId, artistName, libraryId, mbid, onMenuOpen, openLink } = props;
+  const playlistItem = useCatalogAlbumPlaylistItem();
+  const { name, artistId, artistName, libraryId, mbid, releaseDate, onMenuOpen, openLink } = props;
+  const catalogItem =
+    Number(libraryId) > 0 ? null : catalogAlbum({ id: mbid, name, artistId, artistName });
   const items = groupMenuItems(
     action?.items ?? [],
     [
       albumAddItem(props),
+      playlistItem(catalogItem, releaseDate),
       openLink && { id: "album", label: "Open album", icon: Music, ...openLink },
       openArtistItem(artistId, artistName),
       (Number(libraryId) > 0 || Boolean(mbid && artistName)) &&

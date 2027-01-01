@@ -27,6 +27,7 @@ const [
   { db },
   { dbOps, userOps },
   backups,
+  { isBackupDue },
   { setConnectConfig },
   store,
   { default: routes },
@@ -35,6 +36,7 @@ const [
   () => import("../../backend/config/db-sqlite.ts"),
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/services/connect/connectBackup.ts"),
+  () => import("../../backend/services/appBackup.ts"),
   () => import("../../backend/services/connect/connectStore.ts"),
   () => import("../../backend/services/shareLinks/store.ts"),
   () => import("../../backend/routes/backup.ts"),
@@ -151,7 +153,7 @@ test("a nightly backup comes back after its owner approves the restore", async (
       /connect-backup/,
     );
     // Waiting for the next night keeps the restored server from replacing today's copy.
-    assert.ok(typeof config === "number" && !backups.isBackupDue(config));
+    assert.ok(typeof config === "number" && !isBackupDue(config));
   } finally {
     restored.close();
   }
@@ -271,9 +273,9 @@ test("backups are for admins with Connect on, and turning them on needs a recent
 test("backups run at night, or as soon as the server is awake again", () => {
   const at = (hour: number) => new Date(2026, 5, 10, hour);
   const hoursBefore = (date: Date, hours: number) => date.getTime() - hours * HOUR;
-  assert.equal(backups.isBackupDue(0, at(15)), true);
-  assert.equal(backups.isBackupDue(hoursBefore(at(3), 24), at(3)), true);
-  assert.equal(backups.isBackupDue(hoursBefore(at(3), 1), at(3)), false);
-  assert.equal(backups.isBackupDue(hoursBefore(at(15), 12), at(15)), false);
-  assert.equal(backups.isBackupDue(hoursBefore(at(15), 36), at(15)), true);
+  assert.equal(isBackupDue(0, at(15)), true);
+  assert.equal(isBackupDue(hoursBefore(at(3), 24), at(3)), true);
+  assert.equal(isBackupDue(hoursBefore(at(3), 1), at(3)), false);
+  assert.equal(isBackupDue(hoursBefore(at(15), 12), at(15)), false);
+  assert.equal(isBackupDue(hoursBefore(at(15), 36), at(15)), true);
 });

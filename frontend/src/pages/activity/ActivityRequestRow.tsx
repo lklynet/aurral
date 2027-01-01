@@ -317,6 +317,7 @@ export default function ActivityRequestRow({
 
 export function WantedRow({ job }: { job: Wanted }) {
   const [modal, setModal] = useState<Modal>(null);
+  const { hasPermission, hasFeature } = useAuth();
   const { showError, showSuccess } = useToast();
   const upgrade = job.status === "done";
   const search = useMutation({
@@ -332,6 +333,22 @@ export function WantedRow({ job }: { job: Wanted }) {
       refreshActivity();
     },
     onError: (error) => showError(getApiErrorMessage(error, "Couldn’t start the search.")),
+  });
+  const canStopWatching =
+    !upgrade && hasPermission("changeMonitoring") && hasFeature("stopWatchingMissing");
+  const stopWatching = useMutation({
+    mutationFn: () =>
+      parseResponse(
+        playlistJobsClient.jobs[":jobId"]["stop-watching"].$post({
+          param: { jobId: encodeURIComponent(job.id) },
+        }),
+      ),
+    onSuccess: () => {
+      setModal(null);
+      showSuccess(`Stopped watching ${job.trackName}`);
+      refreshActivity();
+    },
+    onError: (error) => showError(getApiErrorMessage(error, "Couldn’t stop watching the track.")),
   });
   return (
     <>
@@ -358,6 +375,14 @@ export function WantedRow({ job }: { job: Wanted }) {
               label: "Choose a download",
               onSelect: () => setModal("manual"),
             },
+            canStopWatching
+              ? {
+                  id: "stop-watching",
+                  label: "Stop watching track",
+                  disabled: stopWatching.isPending,
+                  onSelect: () => stopWatching.mutate(),
+                }
+              : null,
           ])}
         />
       </div>
@@ -374,6 +399,15 @@ export function WantedRow({ job }: { job: Wanted }) {
             <button className="btn btn-secondary" onClick={() => setModal("manual")}>
               Choose a download
             </button>
+            {canStopWatching && (
+              <button
+                className="btn btn-ghost"
+                disabled={stopWatching.isPending}
+                onClick={() => stopWatching.mutate()}
+              >
+                Stop watching track
+              </button>
+            )}
           </div>
         </ActivityInfoModal>
       )}

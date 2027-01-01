@@ -24,20 +24,6 @@ const FFMPEG: Record<string, Download[]> = {
       files: ["ffmpeg"],
     },
   ],
-  "linux-x64": [
-    {
-      url: `${RIEDL}/linux/amd64/1795205506_9.1/ffmpeg.zip`,
-      sha256: "707d4fa675932cc310e39e1506ac9224049786119689e345fed1c453a8a0896e",
-      files: ["ffmpeg"],
-    },
-  ],
-  "linux-arm64": [
-    {
-      url: `${RIEDL}/linux/arm64/1795204341_9.1/ffmpeg.zip`,
-      sha256: "e42242dd20b01cf9fe6cff1902b6e5e72be07c2b551d95abc8f332cdb0ff7d86",
-      files: ["ffmpeg"],
-    },
-  ],
   "win32-x64": [
     {
       url: `${GYAN}/ffmpeg-9.1-essentials_build.zip`,
@@ -58,10 +44,50 @@ const YTDLP: Record<string, { asset: string; onedir?: string }> = {
 const NODE_ARCHIVES: Record<string, string> = {
   "linux-x64": "linux-x64.tar.xz",
   "linux-arm64": "linux-arm64.tar.xz",
+  "darwin-arm64": "darwin-arm64.tar.xz",
+  "darwin-x64": "darwin-x64.tar.xz",
 };
 
 const LIPO_ARCHS: Record<string, string> = { "darwin-arm64": "arm64", "darwin-x64": "x86_64" };
 const FAT_MACH_O = [0xcafebabe, 0xcafebabf];
+
+const FONTS: Download[] = [
+  {
+    url: "https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.zip",
+    sha256: "7576310b219e04159d35ff61dd4a4ec4cdba4f35c00e002a136f00e96a908b0a",
+    files: ["dejavu-fonts-ttf-2.37/ttf/DejaVuSans-Bold.ttf"],
+  },
+  {
+    url: "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTC/NotoSansCJK-Bold.ttc",
+    sha256: "faa5f3656a78b2e2d450d27fe8382c778bc2b6bb5ea29c986664a6a435056ceb",
+    files: [],
+  },
+  {
+    url: "https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/NotoColorEmoji.ttf",
+    sha256: "72a635cb3d2f3524c51620cdde406b217204e8a6a06c6a096ff8ed4b5fd6e27b",
+    files: [],
+  },
+];
+
+const FFMPEG_LICENSE = {
+  url: "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.1/COPYING.GPLv3",
+  sha256: "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+};
+const FFMPEG_BUILDS: Partial<Record<NodeJS.Platform, string>> = {
+  linux: "https://github.com/wader/static-ffmpeg",
+  darwin: "https://git.martin-riedl.de/ffmpeg/build-script",
+  win32: "https://www.gyan.dev/ffmpeg/builds/",
+};
+const FONT_LICENSES = {
+  "dejavu-fonts.txt": {
+    url: "https://raw.githubusercontent.com/dejavu-fonts/dejavu-fonts/version_2_37/LICENSE",
+    sha256: "7a083b136e64d064794c3419751e5c7dd10d2f64c108fe5ba161eae5e5958a93",
+  },
+  "noto-fonts.txt": {
+    url: "https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/LICENSE",
+    sha256: "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+  },
+};
 
 const PREBUILD_PACKAGES = ["better-sqlite3", "bcrypt"];
 const UNUSED_AT_RUNTIME = [
@@ -77,12 +103,17 @@ const repo = path.resolve(import.meta.dirname, "..", "..");
 const desktop = path.join(repo, "desktop");
 const server = path.join(desktop, "build", "server");
 const bin = path.join(server, "bin");
+const licenses = path.join(server, "licenses");
+const packaging = path.join(repo, "packaging", "server");
 const cache = path.join(desktop, "build", "downloads");
 const target = `${process.platform}-${process.arch}`;
 const isWindows = process.platform === "win32";
 const bundlesNode = process.platform === "linux";
 const exe = isWindows ? ".exe" : "";
 const version = process.env.AURRAL_VERSION ?? "0.0.0-dev";
+const dockerfile = fs.readFileSync(path.join(repo, "Dockerfile"), "utf8");
+const ytdlpTag = /yt-dlp\/yt-dlp\/releases\/download\/([^/]+)\//.exec(dockerfile)?.[1];
+if (!ytdlpTag) throw new Error("No yt-dlp version in the Dockerfile");
 const nightly = parseNightlyVersion(version);
 const publish = process.argv.includes("--publish") ? "always" : "never";
 const signAdHoc = process.platform === "darwin" && !process.env.CSC_LINK;
@@ -125,9 +156,9 @@ const withRetries = async <T>(name: string, task: () => T | Promise<T>) => {
   return task();
 };
 
-const lookup = <T>(table: Record<string, T>, name: string) => {
-  const value = table[target];
-  if (value === undefined) throw new Error(`No ${name} build for ${target}`);
+const lookup = <T>(table: Partial<Record<string, T>>, name: string, key = target) => {
+  const value = table[key];
+  if (value === undefined) throw new Error(`No ${name} build for ${key}`);
   return value;
 };
 
@@ -174,10 +205,10 @@ const unpack = (archive: string) => {
   return scratch;
 };
 
-const extract = (archive: string, files: string[]) => {
+const extract = (archive: string, files: string[], folder = bin) => {
   const scratch = unpack(archive);
   for (const file of files) {
-    const output = path.join(bin, path.basename(file));
+    const output = path.join(folder, path.basename(file));
     fs.copyFileSync(path.join(scratch, file), output);
     fs.chmodSync(output, 0o755);
   }
@@ -193,7 +224,9 @@ const stageNode = async () => {
     await checksumFrom(`${base}/SHASUMS256.txt`, name),
   );
   const folder = name.replace(/\.(?:tar\.gz|tar\.xz|zip)$/, "");
-  extract(archive, [`${folder}/bin/node`]);
+  extract(archive, [`${folder}/bin/node`, `${folder}/LICENSE`]);
+  fs.mkdirSync(licenses, { recursive: true });
+  fs.renameSync(path.join(bin, "LICENSE"), path.join(licenses, "node.txt"));
 };
 
 const isFatMachO = (file: string) => {
@@ -234,11 +267,8 @@ const thinUniversalBinaries = (dir: string) => {
 };
 
 const stageYtdlp = async () => {
-  const dockerfile = fs.readFileSync(path.join(repo, "Dockerfile"), "utf8");
-  const tag = /yt-dlp\/yt-dlp\/releases\/download\/([^/]+)\//.exec(dockerfile)?.[1];
-  if (!tag) throw new Error("No yt-dlp version in the Dockerfile");
   const { asset, onedir } = lookup(YTDLP, "yt-dlp");
-  const base = `https://github.com/yt-dlp/yt-dlp/releases/download/${tag}`;
+  const base = `https://github.com/yt-dlp/yt-dlp/releases/download/${ytdlpTag}`;
   const file = await download(
     `${base}/${asset}`,
     await checksumFrom(`${base}/SHA2-256SUMS`, asset),
@@ -259,10 +289,58 @@ const stageYtdlp = async () => {
   }
 };
 
+// Linux shares the Docker image's build, so there is one version to update.
+const copyDockerFfmpeg = () => {
+  const image = /^FROM (mwader\/static-ffmpeg:\S+) AS ffmpeg$/m.exec(dockerfile)?.[1];
+  if (!image) throw new Error("No static-ffmpeg image in the Dockerfile");
+  const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8" }).trim();
+  const create = () => {
+    try {
+      return docker("create", `mirror.gcr.io/${image}`);
+    } catch {
+      return docker("create", image);
+    }
+  };
+  const container = create();
+  try {
+    docker("cp", `${container}:/ffmpeg`, path.join(bin, "ffmpeg"));
+  } finally {
+    docker("rm", container);
+  }
+};
+
 const stageFfmpeg = async () => {
+  if (process.platform === "linux") {
+    await withRetries("FFmpeg", copyDockerFfmpeg);
+    return;
+  }
   for (const { url, sha256, files } of lookup(FFMPEG, "ffmpeg")) {
     extract(await download(url, sha256), files);
   }
+};
+
+const addToolLicenses = async () => {
+  const build = execFileSync(path.join(bin, `ffmpeg${exe}`), ["-version"], { encoding: "utf8" });
+  if (build.includes("--enable-nonfree")) throw new Error("This FFmpeg build can't be shared");
+  const ffmpegVersion = /^ffmpeg version (\d+(?:\.\d+)+)/.exec(build)?.[1];
+  if (!ffmpegVersion) throw new Error("No version in FFmpeg's output");
+  const gpl = fs.readFileSync(await download(FFMPEG_LICENSE.url, FFMPEG_LICENSE.sha256), "utf8");
+  const ytdlp = `https://raw.githubusercontent.com/yt-dlp/yt-dlp/${ytdlpTag}`;
+  const [own, bundled] = await Promise.all(
+    ["LICENSE", "THIRD_PARTY_LICENSES.txt"].map((name) => fetchFile(`${ytdlp}/${name}`)),
+  );
+  fs.mkdirSync(licenses, { recursive: true });
+  fs.writeFileSync(
+    path.join(licenses, "ffmpeg.txt"),
+    `FFmpeg is licensed under the GNU General Public License, version 3 or later, which follows.
+
+Source code: https://ffmpeg.org/releases/ffmpeg-${ffmpegVersion}.tar.xz
+How this copy was built: ${lookup(FFMPEG_BUILDS, "ffmpeg", process.platform)}
+
+
+${gpl}`,
+  );
+  fs.writeFileSync(path.join(licenses, "yt-dlp.txt"), `${own}\n\n${bundled}`);
 };
 
 const SERVER_SOURCES = [
@@ -348,25 +426,23 @@ const BOOT_CHECK_TIMEOUT_MS = 120_000;
 
 const toolPath = () => [bin, process.env.PATH].join(path.delimiter);
 
-const bootServer = async (node: string) => {
+const bootServer = async (command: string, args: string[]) => {
   const dataDir = fs.mkdtempSync(path.join(cache, "boot-"));
-  const child = spawn(
-    node,
-    ["--max-semi-space-size=4", "--optimize-for-size", "backend/dist/server.mjs"],
-    {
-      cwd: server,
-      stdio: "inherit",
-      env: {
-        ...process.env,
-        PATH: toolPath(),
-        PORT: String(BOOT_CHECK_PORT),
-        AURRAL_HOST: "127.0.0.1",
-        AURRAL_DATA_DIR: dataDir,
-        APP_VERSION: version,
-        ELECTRON_RUN_AS_NODE: "1",
-      },
+  const child = spawn(command, args, {
+    cwd: server,
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      PATH: toolPath(),
+      PORT: String(BOOT_CHECK_PORT),
+      AURRAL_HOST: "127.0.0.1",
+      AURRAL_DATA_DIR: dataDir,
+      APP_VERSION: version,
+      ELECTRON_RUN_AS_NODE: "1",
+      // Keeps it away from the settings of an Aurral server on this computer.
+      HOME: dataDir,
     },
-  );
+  });
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
   const deadline = Date.now() + BOOT_CHECK_TIMEOUT_MS;
   let ready = false;
@@ -402,9 +478,60 @@ const verifyServer = async () => {
     path.join(server, "backend"),
     { ELECTRON_RUN_AS_NODE: "1" },
   );
-  run(path.join(bin, `ffmpeg${exe}`), ["-hide_banner", "-version"], server);
   run(path.join(bin, `yt-dlp${exe}`), ["--version"], server, { PATH: toolPath() });
-  await bootServer(node);
+  await bootServer(node, [
+    "--max-semi-space-size=4",
+    "--optimize-for-size",
+    "backend/dist/server.mjs",
+  ]);
+};
+
+// Desktop gets this from the system packages it depends on. A bare server has neither it nor fonts.
+const addLibatomic = () => {
+  const lib = path.join(server, "lib");
+  fs.mkdirSync(lib);
+  const linked = execFileSync("ldd", [path.join(bin, "node")], { encoding: "utf8" });
+  const libatomic = /libatomic\.so\.1 => (\/\S+)/.exec(linked)?.[1];
+  if (!libatomic) throw new Error("Install libatomic1 to pack the Linux server");
+  fs.copyFileSync(libatomic, path.join(lib, "libatomic.so.1"));
+  fs.copyFileSync(path.join(packaging, "libatomic.LICENSE"), path.join(lib, "libatomic.LICENSE"));
+};
+
+const addFonts = async () => {
+  const fonts = path.join(server, "fonts");
+  fs.mkdirSync(fonts);
+  fs.copyFileSync(path.join(packaging, "fonts.conf"), path.join(fonts, "fonts.conf"));
+  for (const { url, sha256, files } of FONTS) {
+    const file = await download(url, sha256);
+    if (files.length) extract(file, files, fonts);
+    else fs.copyFileSync(file, path.join(fonts, path.basename(new URL(url).pathname)));
+  }
+  for (const [name, { url, sha256 }] of Object.entries(FONT_LICENSES)) {
+    fs.copyFileSync(await download(url, sha256), path.join(licenses, name));
+  }
+};
+
+const TAR_FLAGS: Record<string, string[]> = {
+  linux: ["--owner=0", "--group=0", "--transform=s,^server,aurral,"],
+  darwin: ["--uid=0", "--gid=0", "--no-xattrs", "--no-mac-metadata", "-s,^server,aurral,"],
+};
+
+const packServer = async (tarFlags: string[]) => {
+  if (process.platform === "linux") addLibatomic();
+  if (!bundlesNode) await stageNode();
+  await addFonts();
+  const command = path.join(server, "aurral");
+  fs.copyFileSync(path.join(packaging, "aurral"), command);
+  fs.copyFileSync(path.join(repo, "web", "install.sh"), path.join(server, "install.sh"));
+  fs.writeFileSync(path.join(server, "VERSION"), `${version}\n`);
+  await bootServer(command, ["serve"]);
+  const release = path.join(desktop, "release");
+  const name = `aurral-server-${target.replace("darwin", "mac")}.tar.gz`;
+  run("tar", ["-czf", path.join(release, name), ...tarFlags, "-C", path.dirname(server), "server"]);
+  fs.writeFileSync(
+    path.join(release, `${name}.sha256`),
+    `${sha256Of(path.join(release, name))}  ${name}\n`,
+  );
 };
 
 const stableTags = () =>
@@ -434,6 +561,7 @@ stageServer();
 if (bundlesNode) await stageNode();
 await stageYtdlp();
 await stageFfmpeg();
+await addToolLicenses();
 await verifyServer();
 await withRetries("Packaging", () =>
   run(
@@ -457,3 +585,5 @@ await withRetries("Packaging", () =>
     signingEnv,
   ),
 );
+const tarFlags = TAR_FLAGS[process.platform];
+if (tarFlags) await packServer(tarFlags);

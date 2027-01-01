@@ -5,6 +5,7 @@ import {
   keyedArtistSimilarity,
   keySimilarity,
   MATCH_POLICY,
+  albumMatchText,
   normalizeMatchText,
   pairTracksWithFiles,
   parseListingTitle,
@@ -21,7 +22,6 @@ import {
   RELEASE_MIX_VARIANTS,
 } from "./semanticPolicy.ts";
 import {
-  coreAlbumTitle,
   hasNonLatinLetter,
   inOtherScript as otherScript,
   isReleaseNoiseWord,
@@ -180,7 +180,7 @@ function releaseNames(manifest: ReleaseManifest) {
   return [
     ...new Set(
       [manifest.title, ...(manifest.albumAliases || [])]
-        .map((title) => normalizeMatchText(coreAlbumTitle(title)))
+        .map((title) => albumMatchText(title))
         .filter(Boolean),
     ),
   ];
@@ -198,7 +198,7 @@ function albumClaims(label: string | null | undefined, prepared: PreparedManifes
         (keyedArtistSimilarity(prepared.performerKeys, [segment]) ?? 0) <
           policy.minArtistSimilarity,
     )
-    .map((segment) => normalizeMatchText(coreAlbumTitle(segment)).split(" "))
+    .map((segment) => albumMatchText(segment).split(" "))
     .map((words) => {
       let start = 0;
       let end = words.length;

@@ -5,6 +5,7 @@ import { readIsrc } from "./trackMatching/nativeMatcher.ts";
 import type { ICommonTagsResult, IFormat, IOptions } from "music-metadata";
 import { parseFile } from "./musicMetadata.ts";
 import { db } from "../config/db-sqlite.ts";
+import { isSameArtist } from "../../lib/artistMatch.ts";
 import { FLOW_DOWNLOAD_DIRS } from "./downloadPaths.ts";
 import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
 import { readRawLibraryMetadata } from "./libraryMetadata.ts";
@@ -172,6 +173,18 @@ const normalizeMetadata = (
 const readEmbeddedAurralIdentity = (metadata: ScannedMetadata): AurralIdentity =>
   readAurralIdentity(metadata) || {};
 
+// A file's album artist tag that names someone other than the song's singer.
+function namesAnotherArtist(
+  albumArtist: string,
+  trusted: { artistName?: string | null; artistAliases?: readonly string[] | null },
+) {
+  if (!albumArtist || !text(trusted.artistName)) return false;
+  return !isSameArtist(
+    { name: albumArtist },
+    { name: text(trusted.artistName), artistAliases: trusted.artistAliases ?? null },
+  );
+}
+
 function buildEnrichmentFallbackFields(
   common: Partial<ICommonTagsResult> & Record<string, unknown>,
   trusted: ReturnType<typeof withJobRelease>,
@@ -192,8 +205,12 @@ function buildEnrichmentFallbackFields(
     trackNumber: trusted.trackNumber,
     discNumber: trusted.discNumber,
     mbArtistId: isVariousArtistsCredit(null, trusted.artistMbid) ? null : trusted.artistMbid,
+    // deemix's album tags name the album's artist ("Disney" on Zootopia 2), not the song's
+    // singer, so the singer's ID would put Shakira's photo on an artist named Disney.
     mbAlbumArtistId:
-      isVariousArtistsCredit(existingAlbumArtist) || combinedUnmatchedAlbumArtist
+      isVariousArtistsCredit(existingAlbumArtist) ||
+      combinedUnmatchedAlbumArtist ||
+      namesAnotherArtist(existingAlbumArtist, trusted)
         ? null
         : trusted.artistMbid,
     mbReleaseId: otherGroup ? null : trusted.releaseMbid,
@@ -1070,6 +1087,24 @@ function upsertIndexedTrackRow(params: {
   });
 }
 
+// Filing an album lists its other songs, unwatched, before their files arrive. A
+// song Aurral then downloads lands on that listed row and keeps its old flag. A
+// song that already had a file keeps the choice the person made for it.
+const downloadedTrackFileStmt = db.prepare<[number], { 1: number }>(
+  "SELECT 1 FROM library_media_files WHERE track_id = ? AND source = 'aurral' LIMIT 1",
+);
+const watchTrackStmt = db.prepare<[number]>(
+  "UPDATE library_tracks SET monitored = 1 WHERE id = ? AND monitored = 0",
+);
+const watchAlbumTrackStmt = db.prepare<[number, number]>(
+  "UPDATE library_album_tracks SET monitored = 1 WHERE album_id = ? AND track_id = ? AND monitored = 0",
+);
+
+function watchDownloadedSong(albumId: number, trackId: number) {
+  watchTrackStmt.run(trackId);
+  watchAlbumTrackStmt.run(albumId, trackId);
+}
+
 function persistIndexedAlbumAndTrack(params: {
   source: string;
   filePath: string;
@@ -1116,6 +1151,9 @@ function persistIndexedAlbumAndTrack(params: {
         : "keep",
     syncSearch: params.effectiveSyncSearch,
   });
+  if (params.source === "aurral" && monitored && !downloadedTrackFileStmt.get(track.id)) {
+    watchDownloadedSong(album.id, track.id);
+  }
   const media = upsertLibraryMediaFile({
     trackId: track.id,
     albumId: album.id,

@@ -130,9 +130,27 @@ export function getLibraryGenreStats({
   return result;
 }
 
+// Counting genres reads the whole Library, and each finished download clears the
+// count. Pages of other kinds carry the list without needing an exact one.
+const PAGE_GENRES_MAX_AGE_MS = 60 * 60_000;
+const pageGenres = new Map<
+  string,
+  { countedAt: number; genres: ReturnType<typeof getLibraryGenreStats> }
+>();
+
+export function getLibraryPageGenres(scope: Parameters<typeof getLibraryGenreStats>[0]) {
+  const key = genreStatsScope(scope.sourceFilter, Boolean(scope.availableOnly));
+  const last = pageGenres.get(key);
+  if (last && Date.now() - last.countedAt < PAGE_GENRES_MAX_AGE_MS) return last.genres;
+  const genres = getLibraryGenreStats(scope);
+  if (!db.inTransaction) pageGenres.set(key, { countedAt: Date.now(), genres });
+  return genres;
+}
+
 export function rebuildLibraryGenreStats() {
   db.prepare("DELETE FROM settings WHERE key LIKE ?").run(`${GENRE_STATS_SETTING_PREFIX}%`);
   genreStatsCache.clear();
+  pageGenres.clear();
   subsonicGenresCache.clear();
   rebuildStoredLibraryGenreStats(db);
   db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(

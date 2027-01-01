@@ -3,7 +3,9 @@ import { parseResponse } from "hono/client";
 import {
   computeExpectedPositionMs,
   computeSyncCorrection,
+  getListenerSyncStep,
   loungeSilenceReason,
+  type LoungeListenerLoad,
   type LoungeSnapshot,
   type LoungeTrack,
 } from "../../../lib/lounge.ts";
@@ -14,18 +16,11 @@ import { buildAuthenticatedApiUrl, resolveAuthenticatedApiAssetUrl } from "../ut
 import { readApiError } from "../utils/api/errors.ts";
 import { isAutoplayEntry, type QueueTrackInput } from "../utils/audioQueue.ts";
 import { claimLoungeHost, queueEntryToLoungeInput } from "../utils/loungeActions.ts";
+import { readHostedLoungeId } from "../utils/hostedLounge.ts";
+import { isFullSong } from "../utils/previewPlayback.ts";
 import type { LoungeRole } from "./LoungeContext.tsx";
 
-const HOSTED_LOUNGE_KEY = "aurral:lounge-host-id";
 const HOST_RETRY_DELAYS_MS = [1000, 2000, 4000];
-
-const readHostedLoungeId = () => {
-  try {
-    return window.sessionStorage.getItem(HOSTED_LOUNGE_KEY);
-  } catch {
-    return null;
-  }
-};
 
 function loungeTrackToQueueInput(track: LoungeTrack, loungeId: string): QueueTrackInput | null {
   let id: string;
@@ -138,21 +133,32 @@ function scheduleWithBackoff<T>({
   };
 }
 
+function getListenerTrack(audio: ReturnType<typeof useAudioQueue>, loungeId: string) {
+  const { currentTrack, activeSource } = audio;
+  if (!currentTrack) return null;
+  // Every device counts its own queue entries, so a matching id alone could be the listener's song.
+  const inLounge = activeSource?.type === "lounge" && activeSource.id === loungeId;
+  return { entryId: currentTrack.entryId, inLounge };
+}
+
 function loadListenerTrack(
   audio: ReturnType<typeof useAudioQueue>,
   active: LoungeSnapshot,
   track: LoungeTrack,
-  clockOffsetMs: number,
-) {
+): LoungeListenerLoad | null {
   const queueInput = loungeTrackToQueueInput(track, active.id);
-  if (!queueInput) return false;
+  if (!queueInput) return null;
+  const replacedEntryId = audio.currentTrack?.entryId ?? null;
   audio.setPlaybackRate(1);
   audio.playTrack(queueInput, {
     source: { type: "lounge", id: active.id, label: `${active.hostName}'s Lounge` },
   });
-  const expectedSec = computeExpectedPositionMs(active.playback, Date.now() + clockOffsetMs) / 1000;
-  if (expectedSec > 0.5) audio.seek(expectedSec);
-  return true;
+  return { entryId: track.entryId, replacedEntryId, arrived: false };
+}
+
+function pauseListener(audio: ReturnType<typeof useAudioQueue>, inLounge = false) {
+  audio.setPlaybackRate(1);
+  if (audio.isPlaying && inLounge) audio.togglePlayPause();
 }
 
 function syncListenerDrift(
@@ -160,6 +166,7 @@ function syncListenerDrift(
   active: LoungeSnapshot,
   clockOffsetMs: number,
 ) {
+  if (audio.isLoading || audio.isStarting) return;
   const expectedMs = computeExpectedPositionMs(active.playback, Date.now() + clockOffsetMs);
   if (!active.playback.isPlaying) {
     audio.setPlaybackRate(1);
@@ -209,7 +216,7 @@ export default function LoungeActiveSync({
   const loungeRef = useRef(lounge);
   const ingestedGuestEntriesRef = useRef<Set<string>>(new Set());
   const lastHostFingerprintRef = useRef<string | null>(null);
-  const lastListenerEntryRef = useRef<string | null>(null);
+  const listenerLoadRef = useRef<LoungeListenerLoad | null>(null);
   const cancelPublishRef = useRef<(() => void) | null>(null);
 
   const isHostingTab = role === "host" && Boolean(wsClientId) && lounge.hostClientId === wsClientId;
@@ -328,6 +335,18 @@ export default function LoungeActiveSync({
     [audio.upcoming, hostSyncReady],
   );
 
+  // Listeners stream from the host's Library, so they would hear nothing during a new song.
+  useEffect(() => {
+    if (!hostSyncReady) return;
+    const next = audio.upcoming.filter(({ track }) => {
+      if (isFullSong(track)) audio.removeFromQueue(track.entryId);
+      return !isFullSong(track);
+    });
+    const playing = audio.isPlaying || audio.isStarting;
+    if (playing && next.length > 0 && audio.currentTrack && isFullSong(audio.currentTrack))
+      audio.playNext();
+  }, [audio, hostSyncReady]);
+
   useEffect(() => {
     if (hostSyncReady) pushHostState(false);
   }, [
@@ -350,11 +369,10 @@ export default function LoungeActiveSync({
   }, [hostSyncReady, audio, pushHostState]);
 
   const leaveOnLocalPlayback = useCallback(
-    (activeId: string, currentAudio: ReturnType<typeof useAudioQueue>) => {
-      currentAudio.setPlaybackRate(1);
-      if (!currentAudio.currentTrack || currentAudio.activeSource?.type === "lounge") return;
+    (activeId: string) => {
+      audioRef.current.setPlaybackRate(1);
       void loungeClient[":id"].leave.$post({ param: { id: activeId } }).catch(() => {});
-      lastListenerEntryRef.current = null;
+      listenerLoadRef.current = null;
       onClearLounge();
       showInfo("Left the Lounge.");
     },
@@ -366,29 +384,25 @@ export default function LoungeActiveSync({
     const active = loungeRef.current;
     const currentAudio = audioRef.current;
     const track = active.playback.currentTrack;
+    const current = getListenerTrack(currentAudio, active.id);
 
     if (!track) {
-      currentAudio.setPlaybackRate(1);
-      if (currentAudio.isPlaying && currentAudio.activeSource?.type === "lounge") {
-        currentAudio.togglePlayPause();
-      }
-      lastListenerEntryRef.current = null;
+      pauseListener(currentAudio, current?.inLounge);
+      listenerLoadRef.current = null;
       return;
     }
 
-    if (lastListenerEntryRef.current !== track.entryId) {
-      if (loadListenerTrack(currentAudio, active, track, clockOffsetRef.current)) {
-        lastListenerEntryRef.current = track.entryId;
-      }
-      return;
+    const load = listenerLoadRef.current;
+    const step = getListenerSyncStep(track.entryId, load, current);
+    if (step === "load") {
+      listenerLoadRef.current = loadListenerTrack(currentAudio, active, track);
+    } else if (step === "arrive" && load) {
+      load.arrived = true;
+    } else if (step === "sync") {
+      syncListenerDrift(currentAudio, active, clockOffsetRef.current);
+    } else if (step === "leave") {
+      leaveOnLocalPlayback(active.id);
     }
-
-    if (currentAudio.isLoading || currentAudio.isStarting) return;
-    if (currentAudio.currentTrack?.entryId !== track.entryId) {
-      leaveOnLocalPlayback(active.id, currentAudio);
-      return;
-    }
-    syncListenerDrift(currentAudio, active, clockOffsetRef.current);
   }, [clockOffsetRef, leaveOnLocalPlayback, role]);
 
   useEffect(() => {

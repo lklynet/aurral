@@ -8,7 +8,9 @@ import { withCompilationCredit } from "./downloadJobs/compilationCredit.ts";
 import { readReleaseManifest } from "./releaseResolver.ts";
 import { finalizeQualityUpgradeFailure } from "./qualityUpgradeOutcome.ts";
 import { recordTrackJobQueued } from "./aurralHistoryService.ts";
+import { pluginIdFromSource } from "./plugins/pluginStore.ts";
 
+// Albums from the built-in Tidarr and deemix, which are plugins now, can still be replaced.
 const RELEASE_SOURCES = new Set(["usenet", "qbittorrent", "tidarr"]);
 
 function slskdSource(job: DownloadJob) {
@@ -29,7 +31,7 @@ function currentSource(job: DownloadJob) {
   }
   // Older album grabs stored a bare Deezer ID, indistinguishable from a track ID.
   if (source === "deemix") return guid.startsWith("album:") ? { source, key: guid } : null;
-  return source === "ytdlp" ? { source, key: guid } : null;
+  return source === "ytdlp" || pluginIdFromSource(source) ? { source, key: guid } : null;
 }
 
 export function planLibraryAlbumResearch(albumId: unknown) {

@@ -981,7 +981,7 @@ oracleProperty({
 // may have none of them.
 type Occupant = "none" | "link" | "copy" | "other" | "symlink" | "itself";
 type Queued = "earlier" | "at-once" | "later" | "undated" | "upgrade" | "no-job";
-type Disk = "one" | "no-links" | "two" | "one-kept" | "two-kept" | "broken";
+type Disk = "one" | "no-links" | "links-denied" | "two" | "one-kept" | "two-kept" | "broken";
 
 type ImportHistory = {
   occupant: Occupant;
@@ -995,7 +995,9 @@ const importArb: fc.Arbitrary<ImportHistory> = fc.record({
   occupant: fc.constantFrom("none", "link", "copy", "other", "symlink", "itself"),
   queued: fc.constantFrom("earlier", "at-once", "later", "undated", "upgrade", "no-job"),
   // "kept" is a drive whose downloads Aurral may read but not delete.
-  disk: fc.constantFrom("one", "no-links", "two", "one-kept", "two-kept", "broken"),
+  // "links-denied" is Android's app storage, which has no links either but
+  // refuses them as if Aurral lacked permission.
+  disk: fc.constantFrom("one", "no-links", "links-denied", "two", "one-kept", "two-kept", "broken"),
   // The download has another name in the folder it is imported to.
   beside: fc.boolean(),
   preserve: fc.boolean(),
@@ -1046,6 +1048,10 @@ const importCase = (name: string, state: string, change: Partial<ImportHistory>)
 const importCases = [
   importCase("free-name", "free", { occupant: "none" }),
   importCase("free-name-without-links", "no-links", { occupant: "none", disk: "no-links" }),
+  importCase("free-name-with-links-denied", "links-denied", {
+    occupant: "none",
+    disk: "links-denied",
+  }),
   importCase("free-name-on-another-drive", "two-drives", { occupant: "none", disk: "two" }),
   importCase("stopped-after-link", "resumed-link", { occupant: "link" }),
   importCase("stopped-after-link-beside", "resumed-link", { occupant: "link", beside: true }),
@@ -1071,6 +1077,7 @@ function importStates({ occupant, queued, disk, preserve }: ImportHistory) {
   const states = {
     free: occupant === "none",
     "no-links": disk === "no-links",
+    "links-denied": disk === "links-denied",
     "two-drives": disk.startsWith("two"),
     "resumed-link": occupant === "link" && isTimely && !preserve,
     "resumed-copy": occupant === "copy" && isTimely && !preserve,
@@ -1104,6 +1111,7 @@ async function onDisk<T>(disk: Disk, download: string, run: () => Promise<T>) {
   fs.link = async (from, to) => {
     if (await isMissing(String(to))) {
       if (disk === "no-links") throw diskError("EPERM");
+      if (disk === "links-denied") throw diskError("EACCES");
       // Something Aurral has no answer to, so not even an Error. A copy would get
       // past it, but Aurral copies only for another drive.
       if (disk === "broken" && from === download) throw "drive failed";

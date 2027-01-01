@@ -288,6 +288,7 @@ export default new Hono<AppEnv>()
       "query",
       v.object({
         type: v.optional(v.picklist(FAVORITE_FILTERS), "all"),
+        songs: v.optional(v.literal("1")),
         direction: v.optional(v.picklist(["asc", "desc"]), "asc"),
         page: v.optional(v.string()),
         pageSize: v.optional(v.string()),

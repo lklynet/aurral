@@ -33,8 +33,8 @@ function resolveTunnelState(
   const unreachable = role === "host" && state === "unreachable";
   const ready = state === "online" && Boolean(lounge?.inviteUrl);
   let note =
-    "Listeners on this server can join from Friends. Guest links need Connect or cloudflared.";
-  if (pending) note = "Starting external invite...";
+    "Listeners on this server can join from Friends. Guest links need your own domain, Connect or cloudflared.";
+  if (pending) note = "Setting up your guest link. This can take a few minutes.";
   else if (unreachable) {
     note =
       "Listeners on this server can join from Friends. External invite is temporarily unreachable.";

@@ -1,8 +1,12 @@
 import { requireFixture } from "../playlists/fixtures.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
 import assert from "node:assert/strict";
-import { test, beforeEach, afterAll, vi } from "vite-plus/test";
+import { test, beforeEach, afterEach, afterAll, vi } from "vite-plus/test";
 import crypto from "node:crypto";
+import dns from "node:dns/promises";
+import nodeHttp from "node:http";
+import nodeHttps from "node:https";
+import { getRequestListener } from "@hono/node-server";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,6 +16,12 @@ import {
   createMockHttpServer,
   setupIsolatedBackend,
 } from "../helpers/backendTestHarness.ts";
+
+const connect = vi.hoisted(() => ({ origin: null as string | null }));
+vi.mock("../../backend/services/connect/connectClient.ts", async (importActual) => ({
+  ...(await importActual<typeof import("../../backend/services/connect/connectClient.ts")>()),
+  activeConnectOrigin: () => connect.origin,
+}));
 
 const fakeBin = await mkdtemp(path.join(tmpdir(), "aurral-fake-cloudflared-"));
 const launchLog = path.join(fakeBin, "launches.jsonl");
@@ -34,13 +44,16 @@ type LookupEntry = { method?: string; url?: string; body: { secret: string; url:
 const lookupRequests: LookupEntry[] = [];
 const lookupWaiters = new Set<(entry: LookupEntry) => void>();
 let lookupStatus = 204;
+let answerLookup: (() => Promise<void>) | null = null;
+const refusedOrigins = new Set<string>();
 let resolvedManifest: unknown = null;
 const lookup = await createMockHttpServer((request, response) => {
   let body = "";
   request.on("data", (chunk) => {
     body += chunk;
   });
-  request.on("end", () => {
+  request.on("end", async () => {
+    await answerLookup?.();
     const entry = {
       method: request.method,
       url: request.url,
@@ -53,7 +66,7 @@ const lookup = await createMockHttpServer((request, response) => {
       response.end(JSON.stringify({ manifest: resolvedManifest, files: null }));
       return;
     }
-    response.statusCode = lookupStatus;
+    response.statusCode = refusedOrigins.has(entry.body?.url) ? 422 : lookupStatus;
     response.end();
   });
 });
@@ -108,6 +121,7 @@ const PAYLOAD = "AQIDdGVzdA";
 
 const owner = userOps.createUser("sharer", "hash", "user", { shareFiles: true });
 assert.ok(owner != null);
+const admin = requireFixture(userOps.createUser("share-admin", "hash", "admin"));
 const stranger = userOps.createUser("stranger", "hash");
 
 async function seedFile(relativePath: string, size: number) {
@@ -216,6 +230,10 @@ await seedAlbum({
   tracks: [{ title: "Basement Take", number: 1, file: "01 Basement Take.flac" }],
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 afterAll(async () => {
   await listener.stopShareListener();
   await lookup.close();
@@ -225,11 +243,32 @@ afterAll(async () => {
 
 beforeEach(async () => {
   db.prepare("DELETE FROM share_links").run();
-  await listener.syncShareListener();
+  await listener.stopShareListener();
   await writeFile(launchLog, "");
   lookupRequests.length = 0;
   lookupStatus = 204;
   resolvedManifest = null;
+});
+
+// Runs first because a found cloudflared is remembered for the life of the process.
+test("Aurral Connect shares files without cloudflared installed", async () => {
+  const path = process.env.PATH;
+  process.env.PATH = paths.baseDir;
+  try {
+    const query = `/availability?kind=album&albumMbid=${FIRST_ALBUM_MBID}`;
+    assert.equal((await callApi("GET", query)).body.tunnelAvailable, false);
+    connect.origin = "https://home.aurral.dev";
+    assert.equal((await callApi("GET", query)).body.tunnelAvailable, true);
+    await createLink({ kind: "album", albumMbid: FIRST_ALBUM_MBID });
+    const registered = await nextLookup(
+      (entry) => entry.method === "PUT" && entry.url?.startsWith("/api/instances/") === true,
+    );
+    assert.equal(registered.body?.url, "https://home.aurral.dev");
+  } finally {
+    await listener.stopShareListener();
+    connect.origin = null;
+    process.env.PATH = path;
+  }
 });
 
 test("a pasted share code resolves to the same link as its URL", () => {
@@ -520,14 +559,252 @@ test("the tunnel runs while links are live and only reaches share links", async 
 
   assert.equal((await callApi("DELETE", `/${first.id}`)).status, 204);
   assert.ok(isRunning(pid), "the tunnel stays up while another link is live");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   assert.equal((await callApi("DELETE", `/${second.id}`)).status, 204);
-  assert.equal(isRunning(pid), false);
+  assert.ok(isRunning(pid), "the tunnel outlives the last link for a while");
+  assert.equal((await fetch(`${target}/share/${tokenOf(second)}`)).status, 404);
+
+  await vi.advanceTimersByTimeAsync(20 * 60 * 1000);
+  const third = await createLink({ kind: "album", albumMbid: SECOND_ALBUM_MBID });
+  assert.equal((await launches()).length, 1, "a new link reuses the open tunnel");
+  assert.equal((await callApi("DELETE", `/${third.id}`)).status, 204);
+  await vi.advanceTimersByTimeAsync(20 * 60 * 1000);
+  await listener.syncShareListener();
+  assert.ok(isRunning(pid), "sharing again restarts the wait");
+
+  await vi.advanceTimersByTimeAsync(11 * 60 * 1000);
   const removed = await nextLookup((entry) => entry.method === "DELETE");
-  assert.ok(removed.body != null);
-  assert.ok(registered.body != null);
-  assert.equal(removed.body.secret, registered.body.secret);
-  await assert.rejects(fetch(`${target}/share/${tokenOf(first)}`));
-  await writeFile(launchLog, "");
+  assert.equal(isRunning(pid), false);
+  assert.equal(removed.body?.secret, registered.body.secret);
+  await listener.syncShareListener();
+  await assert.rejects(fetch(`${target}/share/.well-known/aurral`));
+});
+
+test("a slow Cloudflare address keeps starting instead of looking broken", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  lookupStatus = 422;
+  await createLink({ kind: "album", albumMbid: SECOND_ALBUM_MBID });
+  await nextLookup((entry) => entry.method === "PUT");
+  const retriesUntil = async (minutes: number) => {
+    const end = Date.now() + minutes * 60 * 1000;
+    while (Date.now() < end) {
+      const seen = lookupRequests.length;
+      await vi.waitFor(
+        async () => {
+          await vi.advanceTimersByTimeAsync(5000);
+          assert.ok(lookupRequests.length > seen);
+        },
+        { timeout: 5000, interval: 1 },
+      );
+    }
+  };
+  await retriesUntil(10);
+  assert.equal((await callApi("GET", "")).body.tunnel, "starting");
+  await retriesUntil(25);
+  await vi.waitFor(async () => assert.equal((await callApi("GET", "")).body.tunnel, "unreachable"));
+  lookupStatus = 204;
+  await retriesUntil(1);
+  await vi.waitFor(async () => assert.equal((await callApi("GET", "")).body.tunnel, "online"));
+});
+
+async function mainServer(t: import("vite-plus/test").TestContext) {
+  const { app } = await import("../../backend/app.ts");
+  const server = await createMockHttpServer(
+    getRequestListener(app.fetch, { overrideGlobalObjects: false }),
+  );
+  t.onTestFinished(async () => {
+    await callApi("PUT", "/origin", { user: admin, body: { origin: null } });
+    await server.close();
+  });
+  return server.url;
+}
+const servesShares = async (main: string) =>
+  (await fetch(`${main}/share/.well-known/aurral`)).headers
+    .get("content-type")
+    ?.includes("json") === true;
+
+// Holds the next request to aurral.org until it is released.
+function holdLookup(t: import("vite-plus/test").TestContext) {
+  let reached = false;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  answerLookup = () => {
+    answerLookup = null;
+    reached = true;
+    return held;
+  };
+  t.onTestFinished(() => {
+    answerLookup = null;
+    release();
+  });
+  return { reached: () => reached, release: () => release() };
+}
+
+const DOMAIN = "https://music.example.com";
+const setOrigin = (origin: string | null, user = admin) =>
+  callApi("PUT", "/origin", { user, body: { origin } });
+
+test("sharing from the server's own domain serves shares on the main server and opens no tunnel", async (t) => {
+  const main = await mainServer(t);
+  assert.equal(await servesShares(main), false);
+  assert.equal((await setOrigin(DOMAIN, owner)).status, 403);
+  assert.equal((await setOrigin("https://192.168.1.4")).status, 400);
+
+  lookupStatus = 422;
+  const refused = await setOrigin(DOMAIN);
+  assert.equal(refused.status, 422);
+  assert.match(refused.body.message, /let.*\/share/);
+  assert.equal((await callApi("GET", "/origin", { user: admin })).body.origin, null);
+  assert.equal(await servesShares(main), false);
+
+  lookupStatus = 204;
+  let servedWhileVerifying = false;
+  answerLookup = async () => {
+    servedWhileVerifying = await servesShares(main);
+  };
+  assert.deepEqual((await setOrigin(DOMAIN)).body, { origin: DOMAIN, failing: false });
+  answerLookup = null;
+  assert.ok(servedWhileVerifying, "aurral.org can reach the server before the switch is on");
+
+  lookupRequests.length = 0;
+  const link = await createLink({ kind: "album", albumMbid: FIRST_ALBUM_MBID });
+  const registered = await nextLookup(
+    (entry) => entry.method === "PUT" && entry.url?.startsWith("/api/instances/") === true,
+  );
+  assert.equal(registered.body?.url, DOMAIN);
+  assert.equal((await launches()).length, 0);
+  const share = await fetch(`${main}/share/${tokenOf(link)}`);
+  assert.equal(share.status, 200);
+  assert.equal(share.headers.get("access-control-allow-origin"), "*");
+  assert.equal(share.headers.get("cross-origin-resource-policy"), "cross-origin");
+  assert.equal((await fetch(`${main}/share/unknown`)).status, 404);
+  const importPage = await fetch(`${main}/share/import?url=x`);
+  assert.equal(importPage.headers.get("access-control-allow-origin"), null);
+
+  assert.equal((await setOrigin(null)).status, 200);
+  assert.equal(await servesShares(main), false);
+  await vi.waitFor(async () => assert.equal((await launches()).length, 1), { timeout: 5000 });
+});
+
+test("Lounge code guesses on the main server count per real client, not per forwarded header", async (t) => {
+  const main = await mainServer(t);
+  assert.equal((await setOrigin(DOMAIN)).status, 200);
+  const { loungeService } = await import("../../backend/services/loungeService.ts");
+  const join = vi.spyOn(loungeService, "joinAsGuest");
+  t.onTestFinished(() => join.mockRestore());
+  await fetch(`${main}/share/lounge/${"x".repeat(22)}/join`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "cf-connecting-ip": "203.0.113.9",
+      "x-forwarded-for": "203.0.113.10, 198.51.100.7",
+    },
+    body: JSON.stringify({ code: "1234" }),
+  });
+  assert.equal(join.mock.calls[0]?.[1].clientIp, "198.51.100.7");
+});
+
+test("one refused address does not stop another from being checked", async (t) => {
+  const main = await mainServer(t);
+  lookupStatus = 422;
+  const slowCheck = holdLookup(t);
+  const slow = setOrigin("https://slow.example.com");
+  await vi.waitFor(() => assert.ok(slowCheck.reached()));
+  assert.equal((await setOrigin(DOMAIN)).status, 422);
+  assert.equal(await servesShares(main), true);
+  slowCheck.release();
+  assert.equal((await slow).status, 422);
+  assert.equal(await servesShares(main), false);
+});
+
+const advanceUntil = (check: () => Promise<void>) =>
+  vi.waitFor(
+    async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+      await check();
+    },
+    { timeout: 20_000, interval: 5 },
+  );
+const originStatus = async () => (await callApi("GET", "/origin", { user: admin })).body;
+
+async function shareWithUnreachableDomain(t: import("vite-plus/test").TestContext) {
+  await mainServer(t);
+  assert.equal((await setOrigin(DOMAIN)).status, 200);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  refusedOrigins.add(DOMAIN);
+  t.onTestFinished(() => refusedOrigins.clear());
+  await createLink({ kind: "album", albumMbid: SECOND_ALBUM_MBID });
+  await advanceUntil(async () => {
+    assert.deepEqual(await originStatus(), { origin: DOMAIN, failing: true });
+    assert.equal((await launches()).length, 1);
+    assert.equal((await callApi("GET", "")).body.tunnel, "online");
+  });
+}
+
+test("sharing falls back to a tunnel while the domain is unreachable and returns to it", async (t) => {
+  await shareWithUnreachableDomain(t);
+  refusedOrigins.clear();
+  lookupRequests.length = 0;
+  await advanceUntil(async () => {
+    assert.deepEqual(await originStatus(), { origin: DOMAIN, failing: false });
+    assert.equal(lookupRequests.at(-1)?.body?.url, DOMAIN);
+    assert.equal((await callApi("GET", "")).body.tunnel, "online");
+  });
+});
+
+test("turning the domain off while it is being rechecked keeps links on the tunnel", async (t) => {
+  await shareWithUnreachableDomain(t);
+  refusedOrigins.clear();
+  lookupRequests.length = 0;
+  const recheck = holdLookup(t);
+  await advanceUntil(async () => assert.ok(recheck.reached()));
+  assert.equal((await setOrigin(null)).status, 200);
+  recheck.release();
+  await vi.waitFor(() => {
+    assert.equal(lookupRequests[0]?.body?.url, DOMAIN);
+    assert.match(lookupRequests.at(-1)?.body?.url ?? "", /trycloudflare\.com$/);
+  });
+});
+
+test("a share on someone's own domain is fetched only from the public address that was checked", async (t) => {
+  const lookupHost = vi.spyOn(dns, "lookup");
+  t.onTestFinished(() => lookupHost.mockRestore());
+  const answer = (address: string) =>
+    lookupHost.mockResolvedValue([{ address, family: 4 }] as never);
+  const server = await createMockHttpServer((request, response) => {
+    response.writeHead(206, { "content-range": "bytes 0-4/9" });
+    response.end(`${request.url} ${request.headers.range}`);
+  });
+  t.onTestFinished(() => server.close());
+  const connectedTo: unknown[] = [];
+  const request = vi.spyOn(nodeHttps, "request").mockImplementation(((
+    url: URL,
+    options: nodeHttps.RequestOptions,
+    onResponse: (response: nodeHttp.IncomingMessage) => void,
+  ) => {
+    options.lookup?.(url.hostname, { all: false }, (_error, address) => connectedTo.push(address));
+    const { lookup: _lookup, ...rest } = options;
+    return nodeHttp.request(new URL(url.pathname, server.url), rest, onResponse);
+  }) as never);
+  t.onTestFinished(() => request.mockRestore());
+  const load = () =>
+    remote.fetchShareServer(`${DOMAIN}/share/x`, {
+      headers: { Range: "bytes=0-4" },
+      signal: AbortSignal.timeout(5000),
+    });
+
+  answer("192.168.1.4");
+  await assert.rejects(load(), /private address/);
+  assert.equal(request.mock.calls.length, 0);
+
+  answer("8.8.8.8");
+  const response = await load();
+  assert.deepEqual(connectedTo, ["8.8.8.8"]);
+  assert.equal(response.status, 206);
+  assert.equal(response.headers.get("content-range"), "bytes 0-4/9");
+  assert.equal(await response.text(), "/share/x bytes=0-4");
 });
 
 test("a crashed tunnel restarts and registers its new address", async () => {
@@ -545,9 +822,6 @@ test("a crashed tunnel restarts and registers its new address", async () => {
   );
   assert.ok(reregistered);
   assert.equal((await launches()).length, 2);
-  db.prepare("DELETE FROM share_links").run();
-  await listener.syncShareListener();
-  await writeFile(launchLog, "");
 });
 
 test("Profile shows the tunnel as unreachable while aurral.org refuses it", async () => {
@@ -558,9 +832,6 @@ test("Profile shows the tunnel as unreachable while aurral.org refuses it", asyn
     async () => assert.equal((await callApi("GET", "")).body.tunnel, "unreachable"),
     { timeout: 5000 },
   );
-  db.prepare("DELETE FROM share_links").run();
-  await listener.syncShareListener();
-  await writeFile(launchLog, "");
 });
 
 test("an artist without a MusicBrainz ID shares from its Library ID", async () => {

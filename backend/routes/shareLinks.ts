@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 import { Hono, type Context } from "hono";
 import * as v from "valibot";
 import { hasPermission } from "../services/auth.ts";
-import { requireAuth, requireUserAccount } from "../middleware/guards.ts";
+import { requireAdmin, requireAuth, requireUserAccount } from "../middleware/guards.ts";
 import type { AppEnv, RequestUser } from "../middleware/requestUser.ts";
 import { validate } from "../middleware/validate.ts";
 import { isOwnKey } from "../../lib/ownKey.ts";
 import { asAppError } from "../../lib/errors.ts";
+import { isShareOrigin } from "../../lib/shareOrigin.ts";
 import { findSharedTrack, MAX_SHARE_BYTES, withoutShareFiles } from "../../lib/shareManifest.ts";
 import {
   enqueueImportedPlaylist,
@@ -24,9 +25,14 @@ import { findShareLocalFiles, shareImportPermission } from "../services/shareLin
 import { resolveShareTarget } from "../services/shareLinks/library.ts";
 import { resolveShareManifest } from "../services/shareLinks/metadata.ts";
 import { shareDestination } from "../services/shareLinks/open.ts";
+import {
+  getOwnShareOriginStatus,
+  stopOwnShareOrigin,
+  useOwnShareOrigin,
+} from "../services/shareLinks/ownOriginSetup.ts";
 import { loadRemoteShare } from "../services/shareLinks/remote.ts";
 import { syncShareListener } from "../services/shareLinks/shareListener.ts";
-import { getShareTunnelState, hasCloudflared } from "../services/shareLinks/tunnel.ts";
+import { canOpenShareTunnel, getShareTunnelState } from "../services/shareLinks/tunnel.ts";
 import {
   createShareLink,
   deleteShareLink,
@@ -237,7 +243,7 @@ async function validateShareFilesAccess(
       status: 404 as const,
     };
   }
-  if (shareFiles && !(await hasCloudflared())) {
+  if (shareFiles && !(await canOpenShareTunnel())) {
     return {
       error: "tunnel_unavailable",
       message: "Install cloudflared on your server to share playback.",
@@ -353,6 +359,12 @@ function shareTargetRejection<E extends AppEnv>(
   if (checked.kind === "error") return c.json(checked.body, checked.status);
   return null;
 }
+
+const ownOrigin = v.object({
+  origin: v.nullable(
+    v.custom<string>(isShareOrigin, "Use a public https:// address without a port."),
+  ),
+});
 
 export default new Hono<AppEnv>()
   .basePath("/share-links")
@@ -486,7 +498,7 @@ export default new Hono<AppEnv>()
     return c.json(
       {
         trackCount: resolveShareTarget(target)?.tracks.length || 0,
-        tunnelAvailable: await hasCloudflared(),
+        tunnelAvailable: await canOpenShareTunnel(),
         totalTracks: playlist
           ? flowPlaylistConfig.getStaticPlaylist(target.targetRef)?.tracks.length || 0
           : null,
@@ -536,6 +548,31 @@ export default new Hono<AppEnv>()
     });
     if (!link) return publishFailed(c, "Could not publish the share on aurral.org. Try again.");
     return c.json({ link: toResponse(link) }, 201);
+  })
+  .get("/origin", requireAdmin, (c) => c.json(getOwnShareOriginStatus(), 200))
+  .put("/origin", requireAdmin, validate("json", ownOrigin), async (c) => {
+    const { origin } = c.req.valid("json");
+    if (origin === null) {
+      stopOwnShareOrigin();
+      return c.json(getOwnShareOriginStatus(), 200);
+    }
+    const problem = await useOwnShareOrigin(origin);
+    if (problem === "unverified") {
+      return c.json(
+        {
+          error: "origin_unverified",
+          message: `aurral.org couldn't reach Aurral at ${origin}. Check that it opens from outside your network and that your proxy lets /share through without signing in.`,
+        },
+        422,
+      );
+    }
+    if (problem) {
+      return c.json(
+        { error: "aurral_org_unavailable", message: "Couldn't reach aurral.org. Try again." },
+        502,
+      );
+    }
+    return c.json(getOwnShareOriginStatus(), 200);
   })
   .delete("/:id", async (c) => {
     const userId = Number(c.var.user.id);

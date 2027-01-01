@@ -1,7 +1,10 @@
 import { isStepFrom, stepFrom, usenetCandidate } from "./fixtures.ts";
 import { createTrackedJob, recordSourceFailures } from "./fixtures.ts";
-import { test, beforeEach, afterAll, vi } from "vite-plus/test";
+import { test, beforeEach, afterAll, onTestFinished, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import * as v from "valibot";
 import {
   setupIsolatedBackend,
   cleanupIsolatedState,
@@ -18,6 +21,8 @@ const [
   { processPipelinePayload },
   { processSourcePipelinePayload },
   { usenetSource },
+  { maintenanceTaskQueue },
+  { systemTask, systemTaskSchema },
 ] = await setupIsolatedBackend(
   "transfer-timeouts",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -27,6 +32,8 @@ const [
   () => import("../../backend/services/downloadPipeline.ts"),
   () => import("../../backend/services/download/sourcePipeline.ts"),
   () => import("../../backend/services/usenetSource.ts"),
+  () => import("../../backend/services/jobs/queues.ts"),
+  () => import("../../backend/services/jobs/systemTasks.ts"),
 );
 
 beforeEach(() => {
@@ -409,6 +416,102 @@ test("a file in an uploader's queue moves to the next candidate after 10 minutes
 
 const directory = "/nonexistent/aurral-usenet-handover";
 
+test.each([
+  { problem: "unreachable", changed: null },
+  { problem: "refused", changed: null },
+  { problem: "refused", changed: "server" },
+  { problem: "refused", changed: "storage" },
+])(
+  "keeps handover available after cleanup is $problem, with $changed changed before retry",
+  async ({ problem, changed }) => {
+    dbOps.updateSettings({
+      ...dbOps.getSettings(),
+      integrations: { sabnzbd: { enabled: true, url: "http://127.0.0.1:9", apiKey: "test-key" } },
+    });
+    const root = await fs.mkdtemp(path.join(state.baseDir, "usenet-retry-"));
+    const storage = path.join(root, "release");
+    const handover = path.join(root, "handover");
+    await fs.mkdir(storage);
+    await fs.writeFile(path.join(storage, "track.flac"), "synthetic audio fixture");
+    const client = getDownloadClient("sabnzbd");
+    const item = {
+      nzo_id: "SAB_retry",
+      status: "Completed",
+      storage,
+      path: null,
+      name: "Fixture",
+      category: "aurral",
+    };
+    const history = vi.spyOn(client, "getHistoryItem").mockResolvedValue(item);
+    const remove = vi.spyOn(client, "deleteHistoryItem");
+    if (problem === "unreachable") remove.mockRejectedValueOnce(new Error("Connection reset"));
+    else remove.mockResolvedValueOnce(false);
+    remove.mockImplementation(async () => {
+      await fs.rm(storage, { recursive: true });
+      return true;
+    });
+    const start = vi.spyOn(maintenanceTaskQueue, "start").mockResolvedValue(undefined);
+    onTestFinished(() => {
+      history.mockRestore();
+      remove.mockRestore();
+      start.mockRestore();
+    });
+
+    assert.deepEqual(await usenetSource.status({ id: "sabnzbd:SAB_retry", directory: handover }), {
+      done: true,
+    });
+    const handed = path.join(handover, "track.flac");
+    assert.equal(await fs.readFile(handed, "utf8"), "synthetic audio fixture");
+    assert.equal((await fs.stat(storage)).isDirectory(), true);
+
+    const job = requireFixture(maintenanceTaskQueue.claim("cleanup-test", Date.now() + HOUR_MS));
+    const payload = v.parse(systemTaskSchema, job.payload);
+    assert.equal(payload.kind, "sabnzbd-cleanup");
+    if (changed === "server") {
+      dbOps.updateSettings({
+        ...dbOps.getSettings(),
+        integrations: {
+          sabnzbd: { enabled: true, url: "http://127.0.0.1:10", apiKey: "test-key" },
+        },
+      });
+    } else if (changed === "storage") {
+      history.mockResolvedValue({ ...item, storage: path.join(root, "another-release") });
+    }
+    await systemTask(payload.kind).run(payload, { job: null });
+    assert.equal(job.ack(), true);
+    if (changed) assert.equal((await fs.stat(storage)).isDirectory(), true);
+    else await assert.rejects(fs.stat(storage), { code: "ENOENT" });
+    assert.equal(await fs.readFile(handed, "utf8"), "synthetic audio fixture");
+  },
+);
+
+test("keeps SABnzbd history when completed storage is missing or unreadable", async () => {
+  const storage = path.join(state.baseDir, "unavailable-completed-storage", "release");
+  const client = getDownloadClient("sabnzbd");
+  const history = vi.spyOn(client, "getHistoryItem").mockResolvedValue({
+    nzo_id: "SAB_missing",
+    status: "Completed",
+    storage,
+  });
+  const remove = vi.spyOn(client, "deleteHistoryItem").mockResolvedValue(true);
+  onTestFinished(() => {
+    history.mockRestore();
+    remove.mockRestore();
+  });
+
+  const pending = { id: "sabnzbd:SAB_missing", directory };
+  await assert.rejects(usenetSource.status(pending), /completed download path is unavailable/);
+  await fs.mkdir(storage, { recursive: true });
+  const read = fs.readdir;
+  const list = vi.spyOn(fs, "readdir").mockImplementation(async (...args) => {
+    if (args[0] === storage) throw Object.assign(new Error("Stale mount"), { code: "ESTALE" });
+    return read(...args);
+  });
+  onTestFinished(() => list.mockRestore());
+  await assert.rejects(usenetSource.status(pending), { code: "ESTALE" });
+  assert.equal(remove.mock.calls.length, 0);
+});
+
 test("a paused or post-processing Usenet download keeps waiting while the client holds it", async () => {
   const nzbget = getDownloadClient("nzbget");
   vi.spyOn(nzbget, "getHistoryItem").mockImplementation(async () => null);
@@ -424,6 +527,104 @@ test("a paused or post-processing Usenet download keeps waiting while the client
   assert.deepEqual(await usenetSource.status({ id: "sabnzbd:SAB_1", directory }), {
     done: false,
   });
+});
+
+// SABnzbd names a slot's labels in its own language, and `translate` says how.
+function serveSabnzbdQueue(
+  slots: { nzo_id: string; status: string; labels: string[] }[],
+  encrypted: string | null,
+) {
+  dbOps.updateSettings({
+    integrations: { sabnzbd: { enabled: true, url: "http://127.0.0.1:9", apiKey: "test-key" } },
+  });
+  const deleted: unknown[] = [];
+  vi.spyOn(getDownloadClient("sabnzbd"), "api").mockImplementation(async (mode, params = {}) => {
+    if (mode === "translate") {
+      if (encrypted === null) throw new Error("SABnzbd translate failed: HTTP 500");
+      return { value: params.value === "ENCRYPTED" ? encrypted : params.value };
+    }
+    if (params.name === "delete") {
+      if (mode === "queue") deleted.push(params.value);
+      return { status: true };
+    }
+    return mode === "queue" ? { queue: { slots } } : { history: { slots: [] } };
+  });
+  return deleted;
+}
+
+test.each(["ENCRYPTED", "VERSCHLÜSSELT"])(
+  "a download SABnzbd paused as %s is removed and the next release is tried",
+  async (label) => {
+    const deleted = serveSabnzbdQueue(
+      [{ nzo_id: "SAB_locked", status: "Paused", labels: [label] }],
+      label,
+    );
+    const jobId = addJob();
+    const next = await processSourcePipelinePayload(
+      {
+        phase: "poll",
+        source: "usenet",
+        jobId,
+        pendingId: "sabnzbd:SAB_locked",
+        candidateIndex: 0,
+        candidates: [
+          usenetCandidate({ guid: "locked", title: "First" }),
+          usenetCandidate({ guid: "open", title: "First" }),
+        ],
+      },
+      usenetSource,
+      failSource,
+    );
+    assert.deepEqual([next?.phase, next?.candidateIndex], ["download", 1]);
+    assert.deepEqual(deleted, ["SAB_locked"]);
+    assert.deepEqual(downloadTracker.getJob(jobId)?.deniedRemoteSources, [
+      ["usenet", "album:locked"],
+    ]);
+  },
+);
+
+test("only a download SABnzbd paused as encrypted leaves the ones that keep waiting", async () => {
+  const waiting = [
+    { nzo_id: "SAB_paused", status: "Paused", labels: [] },
+    { nzo_id: "SAB_duplicate", status: "Paused", labels: ["DUPLIKAT"] },
+    { nzo_id: "SAB_resumed", status: "Downloading", labels: ["VERSCHLÜSSELT"] },
+  ];
+  const locked = { nzo_id: "SAB_locked", status: "Paused", labels: ["DUPLIKAT", "VERSCHLÜSSELT"] };
+  serveSabnzbdQueue([...waiting, locked], "VERSCHLÜSSELT");
+  const ids = waiting.map(({ nzo_id }) => `sabnzbd:${nzo_id}`);
+
+  for (const id of ids)
+    assert.deepEqual(await usenetSource.status({ id, directory }), { done: false }, id);
+  const named = await usenetSource.inFlight([...ids, "sabnzbd:SAB_locked"]);
+  assert.deepEqual([...named.keys()], ids);
+});
+
+test("without a translation only a download SABnzbd paused as ENCRYPTED in English stops waiting", async () => {
+  serveSabnzbdQueue(
+    [
+      { nzo_id: "SAB_duplicate", status: "Paused", labels: ["DUPLIKAT"] },
+      { nzo_id: "SAB_locked", status: "Paused", labels: ["ENCRYPTED"] },
+    ],
+    null,
+  );
+  const [duplicate, locked] = ["sabnzbd:SAB_duplicate", "sabnzbd:SAB_locked"] as const;
+
+  assert.deepEqual(await usenetSource.status({ id: duplicate, directory }), { done: false });
+  await assert.rejects(usenetSource.status({ id: locked, directory }), /needs a password/);
+  const named = await usenetSource.inFlight([duplicate, locked]);
+  assert.deepEqual([...named.keys()], [duplicate]);
+});
+
+test("a check of an active download asks SABnzbd once for its queue and for no translation", async () => {
+  serveSabnzbdQueue([{ nzo_id: "SAB_active", status: "Downloading", labels: [] }], "ENCRYPTED");
+
+  assert.deepEqual(await usenetSource.status({ id: "sabnzbd:SAB_active", directory }), {
+    done: false,
+  });
+  assert.deepEqual(
+    vi.mocked(getDownloadClient("sabnzbd").api).mock.calls.map(([mode]) => mode),
+    ["history", "queue"],
+  );
 });
 
 test("a Usenet download that left both the queue and the history is gone", async () => {

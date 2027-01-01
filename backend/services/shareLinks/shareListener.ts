@@ -36,6 +36,8 @@ import { planZip, zipStream } from "../zip.ts";
 declare function clearTimeout(timeout: NodeJS.Timeout | string | number | null | undefined): void;
 
 const MAX_TIMER_MS = 6 * 60 * 60 * 1000;
+// A new tunnel gets a new address that can take minutes to work, so keep the last one for a while.
+const IDLE_LINGER_MS = 30 * 60 * 1000;
 
 type LiveShareLink = NonNullable<ReturnType<typeof getLiveShareLink>>;
 type ResolvedShareTarget = NonNullable<ReturnType<typeof resolveShareTarget>>;
@@ -159,6 +161,10 @@ function readGuestToken(c: Context<AppEnv>) {
   return c.req.query("guest")?.trim() || null;
 }
 
+// The main server passes the client IP it worked out, since forwarded headers there can be forged.
+const passedClientIp = (envValue: unknown) =>
+  isRecord(envValue) && typeof envValue.clientIp === "string" ? envValue.clientIp : null;
+
 function readSocketAddress(envValue: unknown) {
   if (!isRecord(envValue) || !isRecord(envValue.incoming) || !isRecord(envValue.incoming.socket)) {
     return null;
@@ -169,7 +175,7 @@ function readSocketAddress(envValue: unknown) {
 }
 
 function shareClientIp(c: Context<AppEnv>) {
-  const fromVar = c.get("clientIp");
+  const fromVar = c.get("clientIp") || passedClientIp(c.env);
   if (fromVar) return fromVar;
   const forwarded = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for") || "";
   const first = forwarded.split(",")[0]?.trim();
@@ -532,6 +538,7 @@ export function createShareApp() {
 
 let server: Server | null = null;
 let expiryTimer: NodeJS.Timeout | null = null;
+let idleSince: number | null = null;
 let syncing = Promise.resolve();
 
 function listen() {
@@ -568,6 +575,7 @@ async function applySchedule() {
   const activePeerShares = activeAcceptedGrantCount();
   const activeLounges = loungeService.hasLiveLounges();
   if (count > 0 || activePeerShares > 0 || activeLounges) {
+    idleSince = null;
     if (!server) {
       server = await listen();
       const address = server.address();
@@ -582,6 +590,13 @@ async function applySchedule() {
     }
     startShareTunnel(address.port);
   } else if (server) {
+    idleSince ??= Date.now();
+    const closeAt = idleSince + IDLE_LINGER_MS;
+    if (closeAt > Date.now()) {
+      scheduleExpiry(closeAt);
+      return;
+    }
+    idleSince = null;
     const current = server;
     server = null;
     await stopShareTunnel();
@@ -610,6 +625,9 @@ export async function stopShareListener() {
   clearTimeout(expiryTimer);
   expiryTimer = null;
   await syncing;
+  clearTimeout(expiryTimer);
+  expiryTimer = null;
+  idleSince = null;
   await stopShareTunnel();
   if (!server) return;
   const current = server;

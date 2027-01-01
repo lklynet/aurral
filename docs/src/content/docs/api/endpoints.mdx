@@ -124,7 +124,7 @@ WebSocket connections.
 | `POST`   | `/api/library/files/operations/:id/replace-library`      | Replace the Library copies an ingest skipped because the source is better. A file that changed since the ingest is left alone, and the new file takes the old one's name. Returns `400` for a clean up and `409` while another operation runs          |
 | `GET`    | `/api/library`                                           | Read one page of Library items. Requires a supported `kind`, and `pageSize` from 1 to 100                                                                                                                                                              |
 | `GET`    | `/api/library/home`                                      | Read the Library overview                                                                                                                                                                                                                              |
-| `GET`    | `/api/library/favorites/page`                            | Page through Library and catalog favorites by `type` and `direction`                                                                                                                                                                                   |
+| `GET`    | `/api/library/favorites/page`                            | Page through Library and catalog favorites by `type` and `direction`. Send `songs=1` to include songs outside the Library                                                                                                                              |
 | `GET`    | `/api/library/favorites/tracks`                          | Check favorite status for Library track IDs                                                                                                                                                                                                            |
 | `POST`   | `/api/library/favorites/restore`                         | Restore removed favorites with their original timestamps                                                                                                                                                                                               |
 | `GET`    | `/api/library/favorites`                                 | Read the current user's library favorites                                                                                                                                                                                                              |
@@ -208,7 +208,7 @@ Cancelling an album stops pending and active downloads and keeps tracks that
 already finished. Requesting the album again retries cancelled and failed
 tracks. Without a configured download source, an album request saves
 the album and reports `download_source_missing` instead of queueing downloads.
-A complete Usenet, Tidarr, Soulseek, or deemix release can
+A complete Usenet, Soulseek, or plugin release can
 fill several track jobs with one download attempt. If only some files verify,
 the remaining tracks continue through per-track fallback.
 
@@ -325,7 +325,6 @@ These routes require a signed-in user. The [app API contract](/api/app-contract/
 | `GET`    | `/api/discover/playlists/directory`                     | List genres and their available decades                                                                               |
 | `GET`    | `/api/discover/playlists/made-for-you`                  | Get personal mixes. Optional `timeZone`                                                                               |
 | `GET`    | `/api/discover/playlists/listenbrainz`                  | Get weekly mixes for the current user’s public ListenBrainz profile                                                   |
-| `GET`    | `/api/discover/music-neighbor`                          | Get a similar ListenBrainz listener and up to 12 tracks missing from the current user’s play history                  |
 | `GET`    | `/api/discover/playlists/community`                     | Get community playlists                                                                                               |
 | `GET`    | `/api/discover/playlists/links`                         | Find artist and album links for a playlist track                                                                      |
 | `GET`    | `/api/discover/playlists/:provider/:playlistId`         | Get playlist details, tracks and Library matches                                                                      |
@@ -358,6 +357,8 @@ These routes require a signed-in user. The [app API contract](/api/app-contract/
 | `GET`    | `/api/share-links/availability` | Count the Library tracks a track, album, or artist would share          |
 | `POST`   | `/api/share-links`              | Create a listen link with an expiry and an optional download permission |
 | `DELETE` | `/api/share-links/:id`          | Stop file access, or stop a playlist link                               |
+| `GET`    | `/api/share-links/origin`       | Read the server's own sharing address. Admin only                       |
+| `PUT`    | `/api/share-links/origin`       | Set or clear the server's own sharing address. Admin only               |
 
 ## Playlists and flows
 

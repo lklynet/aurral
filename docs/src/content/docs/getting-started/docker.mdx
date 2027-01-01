@@ -5,7 +5,7 @@ sidebar:
   label: Docker setup
 ---
 
-Aurral runs in Docker (or as a standalone desktop app on macOS, Windows, and Linux with [Aurral Desktop](/using/desktop/)). In Docker, it needs two mounts:
+Aurral runs in Docker (or as a standalone desktop app on macOS, Windows, and Linux with [Aurral Desktop](/using/desktop/), or straight on [Linux or a Mac](/getting-started/server/)). In Docker, it needs two mounts:
 
 - `/config` for Aurral's database, settings, users, and jobs. Do not share it with another service.
 - `/data` for your music. Aurral keeps its Library folder here, at `/data/downloads/aurral` by default.
@@ -71,7 +71,7 @@ Open `http://localhost:3001`, create the admin account, and continue with [First
 Aurral checks aurral.org once an hour for a newer build in your channel (sending only its version). When an update is ready, an icon appears in the top-right corner so you can see what changed.
 
 :::caution
-Nightly and preview builds can upgrade the database. [Back up your config](/admin/storage/#back-up-your-data) before switching. An older image may be unable to use the upgraded database.
+Nightly and preview builds can upgrade the database. [Back up your config](/admin/storage/#back-up-your-data) before switching. An older image may be unable to use the upgraded database. If that happens, [go back with the copy Aurral saved](/admin/troubleshooting/#go-back-to-an-older-version).
 
 Nightly and preview images support `linux/amd64` only. On ARM, use `latest` or a version tag.
 :::

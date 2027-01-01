@@ -28,6 +28,7 @@
     "lint:ui": "node frontend/scripts/lint-ui-css.mts && vp lint frontend/src",
     "format": "vp fmt",
     "test": "vp test run --project unit",
+    "test:changed": "vp test run --project unit --changed origin/main",
     "test:integration": "vp test run --project integration",
     "test:oracles": "node scripts/test-oracles.mts",
     "perf": "node scripts/perf.mts",

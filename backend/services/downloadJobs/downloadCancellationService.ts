@@ -7,8 +7,9 @@ import type { DownloadSource } from "../download/downloadSource.ts";
 import { discardSourceWork } from "../download/sourcePipeline.ts";
 import { downloadPipelineQueue } from "../jobs/queues.ts";
 import { logger } from "../logger.ts";
-import { withPlaylistMutationLock } from "./downloadLocks.ts";
+import { withDownloadImportLock, withPlaylistMutationLock } from "./downloadLocks.ts";
 import { downloadTracker, type DownloadJob, type DownloadTracker } from "./downloadTracker.ts";
+import { startWaitingSlskdSearches } from "./slskdSearchSlots.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { asAppError } from "../../../lib/errors.ts";
@@ -195,6 +196,7 @@ function playlistSteps(playlistId: string, jobs: DownloadJob[]) {
 function stopSteps(steps: ReturnType<typeof queuedSteps>) {
   let cancelled = 0;
   for (const step of steps) if (downloadPipelineQueue.cancel(step.id)) cancelled += 1;
+  if (cancelled > 0) startWaitingSlskdSearches();
   return cancelled;
 }
 
@@ -251,6 +253,11 @@ export function restoreMarkedPlaylistDownloadWork(
 
 const jobOwners = (jobs: DownloadJob[]) => jobs.map((job) => job.playlistId || job.playlistType);
 
+// A finished job has no step committing for it, so only a job that has not
+// ended can still be recording provider work or writing a file under the
+// import lock.
+const IDLE_JOB_STATUSES = new Set<DownloadJob["status"]>(["done", "failed", "cancelled"]);
+
 export async function cancelDownloadWorkForJobs(
   jobs: DownloadJob[],
   { lock = true }: { lock?: boolean } = {},
@@ -271,8 +278,32 @@ export async function cancelDownloadWorkForJobs(
   })();
   const cancelled = stopSteps(steps);
   const remove = () => removeWork(jobs, null);
+  // Only a step of these very jobs still queued or running after the stop
+  // can record provider work or write a file while the work is removed, so
+  // only then does cleanup drain the owner's steps. A job that has not
+  // ended still needs the import lock against a commit of its own. Finished
+  // jobs with no step left need neither: the cancellations written above
+  // already keep links and later steps out.
+  const stepStillActive = downloadPipelineQueue
+    .list()
+    .some(({ payload }) =>
+      payload
+        ? jobIds.has(payload.jobId) ||
+          unknownList(payload.albumGroupJobIds).some((id) => jobIds.has(id))
+        : false,
+    );
+  const jobStillActive = jobs.some((job) => {
+    const status = downloadTracker.getJob(job.id)?.status ?? job.status;
+    return !IDLE_JOB_STATUSES.has(status);
+  });
+  const removeLocked = async () => {
+    if (!lock) return remove();
+    if (stepStillActive) return withPlaylistMutationLock(jobOwners(jobs), remove);
+    if (jobStillActive) return withDownloadImportLock(jobOwners(jobs), remove);
+    return remove();
+  };
   try {
-    await (lock ? withPlaylistMutationLock(jobOwners(jobs), remove) : remove());
+    await removeLocked();
   } finally {
     // An album attempt led by a cancelled track still holds the tracks that
     // were not cancelled, and they start again untried.

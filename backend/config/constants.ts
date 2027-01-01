@@ -56,12 +56,6 @@ export const defaultData = {
         category: "aurral",
         priority: 20,
       },
-      tidarr: {
-        enabled: false,
-        url: "",
-        apiKey: "",
-        priority: 20,
-      },
       qbittorrent: {
         enabled: false,
         url: "",
@@ -75,12 +69,6 @@ export const defaultData = {
         priority: 50,
         stagingPath: "",
         cookiesPath: "",
-      },
-      deemix: {
-        enabled: false,
-        url: "",
-        bitrate: 9,
-        priority: 15,
       },
       metadata: {
         baseUrl: "",

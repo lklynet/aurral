@@ -31,7 +31,7 @@ import {
 } from "./deezerPreviewTracks.ts";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
 import { TrendingArtistsRail } from "./TrendingArtistsRail";
-import { TrackList, type TrackListRow } from "../components/TrackList";
+import { TrackList } from "../components/TrackList";
 import { useSongMenu, useSongSelectionMenu } from "../components/TrackActions";
 import { useTrackFavorites } from "../hooks/useTrackFavorites";
 import { MusicItemMenu } from "../components/MusicItemMenu";
@@ -189,7 +189,6 @@ function TrendingSpotlightSection({
   leadArtwork,
   playback,
   spotlight,
-  favorite,
   menu,
 }: {
   lead: Songs["items"][number];
@@ -197,9 +196,14 @@ function TrendingSpotlightSection({
   leadArtwork: string | null | undefined;
   playback: TrackPlayback;
   spotlight: Spotlight | null;
-  favorite: TrackListRow["favorite"];
   menu: ReturnType<ReturnType<typeof useSongMenu>>;
 }) {
+  const target = {
+    title: leadTrack.trackName,
+    libraryTrackId: leadTrack.libraryTrackId,
+    favoriteSong: menu.favoriteSong,
+  };
+  const favoriteFor = useTrackFavorites([target]);
   const leadAlbum = getPreviewAlbumLink(leadTrack);
   const leadArtist = getPreviewArtistLink(leadTrack);
   const showAlbum = Boolean(lead.albumName && lead.albumName !== lead.trackName);
@@ -238,7 +242,7 @@ function TrendingSpotlightSection({
             onPlay={playback.onPlay ?? undefined}
             disabled={!playback.onPlay}
           />
-          <MusicItemMenu label={lead.trackName} favorite={favorite} {...menu.menu} />
+          <MusicItemMenu label={lead.trackName} favorite={favoriteFor(target)} {...menu.menu} />
         </div>
       </div>
       {spotlight ? (
@@ -259,13 +263,11 @@ function TrendingTopSongsSection({
   songs,
   tracks,
   playback,
-  favoriteFor,
   menuFor,
 }: {
   songs: Songs;
   tracks: PreviewTracks;
   playback: ReturnType<typeof useTrackPlayback>["playback"];
-  favoriteFor: ReturnType<typeof useTrackFavorites>;
   menuFor: ReturnType<typeof useSongMenu>;
 }) {
   const [showAllSongs, setShowAllSongs] = useState(false);
@@ -330,10 +332,7 @@ function TrendingTopSongsSection({
             time: formatDuration(track.durationMs),
             ...playback(queueTrack),
             trailing: <Movement value={song.movement} />,
-            favorite: favoriteFor({
-              libraryTrackId: track.libraryTrackId,
-              title: track.trackName,
-            }),
+            libraryTrackId: track.libraryTrackId,
             ...menuFor(track, queueTrack),
           }))}
           selectionMenu={selectSongs(
@@ -456,7 +455,6 @@ function TrendingChartsBody({
   playback: ReturnType<typeof useTrackPlayback>["playback"];
   onRetry: () => void;
 }) {
-  const favoriteFor = useTrackFavorites(tracks);
   const menuFor = useSongMenu();
   if (isPending) return <TrendingSkeleton />;
   if (error || !data || !hasAnyTrendingCharts(data)) {
@@ -475,10 +473,6 @@ function TrendingChartsBody({
           leadArtwork={leadArtwork}
           playback={playback(leadSong)}
           spotlight={songs.spotlight}
-          favorite={favoriteFor({
-            libraryTrackId: leadTrack.libraryTrackId,
-            title: leadTrack.trackName,
-          })}
           menu={menuFor(leadTrack, leadSong)}
         />
       ) : null}
@@ -487,7 +481,6 @@ function TrendingChartsBody({
           songs={songs}
           tracks={tracks}
           playback={playback}
-          favoriteFor={favoriteFor}
           menuFor={menuFor}
         />
       ) : null}

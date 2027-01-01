@@ -297,6 +297,9 @@ export function getUserDiscovery(
     blockedTags,
     isVisible,
   });
+  const recentPicks = serveRecommendations((source.recentPicks ?? []).filter(isVisible), {
+    feedback,
+  });
   const globalTop = globalCache.globalTop.filter(isNotBlocked).map(withArtistRouteId);
 
   const limitClamped = Math.max(limit, 1);
@@ -309,6 +312,7 @@ export function getUserDiscovery(
         ? recommendations.slice(offsetClamped, offsetClamped + limitClamped)
         : recommendations,
       recommendationCount: recommendations.length,
+      recentPicks,
       globalTop,
       ...buildUserDiscoveryMetadata(source, blockedTags),
       configured: true,

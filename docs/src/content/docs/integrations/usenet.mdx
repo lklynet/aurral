@@ -34,9 +34,9 @@ If your client runs on Windows or uses different container paths, add a mapping 
 
 ## Download source priority and fallback
 
-Aurral can combine slskd, deemix, Tidarr, Usenet, qBittorrent, yt-dlp, and download plugins in any order. Open **Settings > Downloads > Download sources** and drag sources into the order you prefer. If one source fails or misses a track, Aurral moves down the list automatically.
+Aurral can combine slskd, Usenet, qBittorrent, yt-dlp, and download plugins in any order. Open **Settings > Downloads > Download sources** and drag sources into the order you prefer. If one source fails or misses a track, Aurral moves down the list automatically.
 
-The default order is: **slskd → deemix → Tidarr → SABnzbd / NZBGet → plugins → qBittorrent → yt-dlp**.
+The default order is: **slskd → deemix → SABnzbd / NZBGet → plugins → qBittorrent → yt-dlp**. deemix is a plugin that comes earlier than the others.
 
 :::tip
 **Want different priorities for full albums vs. single tracks?** Open any client's **Advanced** settings to set separate **Track priority** and **Album priority** numbers (lower runs first). For example, give Usenet an Album priority of `10` and slskd `20` to grab full albums from Usenet while pulling individual flow and playlist tracks from Soulseek.

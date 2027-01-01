@@ -141,6 +141,7 @@ export default defineConfig({
           "aurral/no-undefined-style-token": ["error", { tokenNames }],
           "aurral/no-backdrop-blur-style": "error",
           "aurral/shared-control-patterns": "error",
+          "aurral/shared-widgets": "error",
           "aurral/no-native-tooltip": "error",
         },
       },
@@ -166,6 +167,10 @@ export default defineConfig({
         },
       },
       {
+        files: ["frontend/src/components/Tabs.tsx", "frontend/src/components/LibraryItemMenu.tsx"],
+        rules: { "aurral/shared-widgets": "off" },
+      },
+      {
         files: ["frontend/src/**/*.tsx"],
         rules: { "aurral/single-main": "error" },
       },
@@ -173,6 +178,7 @@ export default defineConfig({
         files: [
           "frontend/src/components/Layout.tsx",
           "frontend/src/pages/Login.tsx",
+          "frontend/src/pages/PairPage.tsx",
           "frontend/src/pages/SsoComplete.tsx",
           "frontend/src/hosted/screens.tsx",
         ],
@@ -181,6 +187,10 @@ export default defineConfig({
       {
         files: ["backend/**", "lib/**", "scripts/**", "eden/**", ".tests/**"],
         rules: { "import/extensions": ["error", "always", { ignorePackages: true }] },
+      },
+      {
+        files: [".tests/**", "eden/journeys/**"],
+        rules: { "aurral/no-fixed-wait": "error" },
       },
       {
         files: ["backend/**"],
@@ -322,6 +332,7 @@ export default defineConfig({
           "backend/config/constants.ts",
           "backend/services/apiClients/musicbrainzHttp.ts",
           "backend/services/providers/metadataProvider.ts",
+          "backend/services/spotify/spotifyConfig.ts",
         ],
         rules: { "aurral/no-direct-metadata-url": "off" },
       },

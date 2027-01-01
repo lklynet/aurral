@@ -9,8 +9,8 @@ Aurral plays your Library right in the browser or desktop app. On desktop, use t
 
 Use the right panel icon next to your profile to show or hide **Now**, **Queue**, **Lyrics**, and **Friends**. The panel remembers the last tab you used.
 
-- **Queue** lets you drag tracks to reorder them, remove individual tracks, or select **Save as playlist** to keep what's playing and up next. **Play next** puts a track right after the current one. **Add to queue** puts it after the tracks you already queued, ahead of the rest of the album or playlist. **Play next** and **Add to queue** skip previews when you select a mix of full songs and clips.
-- **Preview** can last the entire song. Aurral checks the Library first, then tries [yt-dlp](/integrations/ytdlp/) when enabled. If it can't start the full song, it tries a short Deezer clip. Full plays count toward listening history and recommendations when history is enabled. Clips never count.
+- **Queue** lets you drag tracks to reorder them, remove individual tracks, or select **Save as playlist** to keep what's playing and up next. **Play next** puts a track right after the current one. **Add to queue** puts it after the tracks you already queued, ahead of the rest of the album or playlist. You can queue songs that aren't in your Library too. They play as previews unless they've finished downloading by then.
+- **Preview** can last the entire song. Aurral checks the Library first, then tries [yt-dlp](/integrations/ytdlp/). If it can't start the full song, it tries a short Deezer clip. Full plays count toward listening history and recommendations when history is enabled. Clips never count.
 - When you choose **Add to Library** while music is playing, select **Queue when ready** to put the download first in **Up next** once it finishes. If another song has started by then, it keeps playing.
 - If the player is idle or you’re previewing that song, **Play when ready** starts the full song from the beginning and keeps the rest of your queue. Changing playback cancels the automatic start. Choose **Save only** to cancel either action and keep the download.
 - **Lyrics:** Press **L** (or tap the cover art on mobile) to follow along. Aurral checks for a `.lrc` file beside the track first, then embedded tags, then [LRCLIB](https://lrclib.net). Click any synced line to jump straight to that spot. When LRCLIB has lyrics for a new download, Aurral saves an `.lrc` file beside it so other players get them too.
@@ -46,7 +46,8 @@ In full screen, **Halo** shows the jumps on a circular map with a ring that reac
 ## Radio and autoplay
 
 - **Start radio** (in any track, album, artist, playlist, or flow menu, or the radio button in the player) builds an endless station from your Library using similar artists. It leans to songs you play a lot, your favorites and each artist’s best-known songs, mixes in ones you haven’t played, and holds back recently played tracks and blocked artists. Radio from a playlist or flow plays songs that aren’t in it.
-- **Autoplay** keeps music going when your queue ends. You can see upcoming autoplay tracks in **Queue** and toggle Autoplay off there.
+- **New songs in radio:** About one radio song in five isn’t in your Library. Aurral streams it with [yt-dlp](/integrations/ytdlp/) and picks it from what people play alongside your songs. If few songs in your Library fit the station, you hear more new ones. They play in full, and radio skips any it can’t find. Choose **Add to Library** to keep one.
+- **Autoplay** keeps music going when your queue ends. It only plays songs from your Library. You can see upcoming autoplay tracks in **Queue** and toggle Autoplay off there.
 
 When [audio analysis](/using/activity/#audio-analysis) is available, song radio favors tracks that sound like the song you started from. That can bring in artists outside your usual circle and songs you used to play often but haven’t heard in a month. Autoplay follows your last few songs. Both use tempo and sound to order the queue and play each song in full. Tracks that haven't been analyzed can still play.
 

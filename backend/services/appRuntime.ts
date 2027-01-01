@@ -10,12 +10,18 @@ import {
   pruneFinishedJobs,
   recoverAbandonedJobs,
 } from "./jobs/queue.ts";
-import "./jobs/queues.ts";
+import { downloadPipelineQueue } from "./jobs/queues.ts";
 import { runDueSchedules } from "./jobs/schedules.ts";
 import { enqueueStartupTasks } from "./jobs/startup.ts";
 import { getWorkerStatuses, isShuttingDown, registerShutdownHandler } from "./jobs/worker.ts";
 import { createBackgroundProcessSupervisor } from "./backgroundProcessSupervisor.ts";
-import { configureDownloadOwnerClient } from "./downloadJobs/downloadOwnerClient.ts";
+import { onYoutubePaused } from "./apiClients/youtubeLimit.ts";
+import {
+  configureDownloadOwnerClient,
+  requestDownloadOwner,
+} from "./downloadJobs/downloadOwnerClient.ts";
+import { runYtdlpCommand, ytdlpClient } from "./ytdlpClient.ts";
+import { keepAwake, keepAwakeDuringPlayback } from "./keepAwake.ts";
 import { configureMediaWorkerClient } from "./mediaWorkerClient.ts";
 import { createMediaWorkerRelay } from "./mediaWorkerRelay.ts";
 import type { WorkerMessage } from "./backgroundProcessSupervisor.ts";
@@ -220,6 +226,7 @@ function startBackgroundWorkers({ logger = console }: { logger?: RuntimeLogger }
     return false;
   }
   backgroundWorkersStarted = true;
+  keepAwakeDuringPlayback();
   import("./aurralHistoryRequests.ts")
     .then(({ syncProcessingActivityHistory }) => syncProcessingActivityHistory())
     .catch((error) => {
@@ -233,8 +240,10 @@ function startBackgroundWorkers({ logger = console }: { logger?: RuntimeLogger }
     if (!supervisor) throw new Error("Background process supervisor is not initialized");
     return supervisor;
   };
-  const mediaRelay = createMediaWorkerRelay((method, args, options) =>
-    requireSupervisor().request(MEDIA_WORKER_GROUP, method, args, options),
+  const mediaRelay = createMediaWorkerRelay(
+    (method, args, options) =>
+      requireSupervisor().request(MEDIA_WORKER_GROUP, method, args, options),
+    { runYtdlp: runYtdlpCommand },
   );
   const createdSupervisor = createBackgroundProcessSupervisor({
     logger,
@@ -242,6 +251,8 @@ function startBackgroundWorkers({ logger = console }: { logger?: RuntimeLogger }
     jobTimeoutsMs: Object.fromEntries(listQueues().map((queue) => [queue.name, queue.timeoutMs])),
     findGroupsWithWork: (now) => findGroupsWithWork(now, logger),
     onMessage(message, _group, child) {
+      // A worker sends a heartbeat every few seconds, so this lasts as long as the download.
+      if (createdSupervisor.isRunningJob(downloadPipelineQueue.name)) keepAwake();
       if (message.type === "log") {
         writeLogEntry(message.entry);
         return;
@@ -329,6 +340,10 @@ function startBackgroundWorkers({ logger = console }: { logger?: RuntimeLogger }
     getStatus: () => createdSupervisor.getDownloadOwnerStatus(),
   });
   configureMediaWorkerClient((method, args, options) => mediaRelay.request(method, args, options));
+  onYoutubePaused(() => {
+    void requestDownloadOwner("pauseYoutube", [], { startIfIdle: false }).catch(() => undefined);
+  });
+  ytdlpClient.keepRunning();
   configureQueueWake((name) => {
     const group = getQueue(name)?.group;
     if (group && !isShuttingDown()) backgroundProcessSupervisor?.wake(group);

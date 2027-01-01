@@ -63,6 +63,7 @@ import {
   shouldShowAddToLibrary,
 } from "../../../utils/trackAvailability.ts";
 import type { PlaybackSource } from "../../../hooks/useAlbumTrackListToolbar";
+import { catalogSong } from "../../../utils/catalogSong.ts";
 import type { PlaylistTrackRow } from "../playlistPageUtils.ts";
 import type { StaticPlaylist } from "../../../utils/playlistStats.ts";
 
@@ -410,7 +411,6 @@ export function usePlaylistTrackPlayback<T extends PlaylistPanelTrack>({
 }
 
 interface PlaylistTracksPanelProps<T extends PlaylistPanelTrack> {
-  compactLimit?: number;
   playlistCounts?: ReturnType<typeof playlistPlaybackCounts>;
   label?: string;
   tracks: T[];
@@ -696,7 +696,7 @@ function buildTrackRowMenu<T extends PlaylistPanelTrack>(params: {
         onMoveTrackToPlaylist: props.onMoveTrackToPlaylist,
       })}
       queueItems={
-        params.canPlay && !isPlaylistPreview(track)
+        params.canPlay
           ? params.getQueueItems(params.toQueueTrack(track), { source: props.playbackSource })
           : []
       }
@@ -787,6 +787,7 @@ function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
     libraryTrackId:
       props.getTrackFavoriteId || isPlaylistPreview(track) ? null : track.libraryTrackId,
     favoriteId: props.getTrackFavoriteId?.(track),
+    favoriteSong: catalogSong(track),
     downloadStatus: download?.status,
     renderMenu: buildTrackRowMenu({
       download,
@@ -1189,7 +1190,7 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
       props,
       trackNumbers: view.trackNumbers,
       reasonsVary: view.reasonsVary,
-      showDownload: !touch && !props.compactLimit,
+      showDownload: !touch,
       activeReplacementTrackIds: view.activeReplacementTrackIds,
       playback: row,
       sourceTrack,
@@ -1246,11 +1247,11 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
         </>
       ) : (
         <TrackList
-          toolbar={props.compactLimit ? undefined : toolbar}
-          variant={props.compactLimit ? "compact" : "collection"}
+          toolbar={toolbar}
+          variant="collection"
           label={props.label}
           highlightKey={searchParams.get("track")}
-          rows={props.compactLimit ? rows.slice(0, props.compactLimit) : rows}
+          rows={rows}
           showYear={showYear}
           showReason={view.reasonsVary}
           showAddedBy={view.showAddedBy}

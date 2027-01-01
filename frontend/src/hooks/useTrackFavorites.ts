@@ -7,12 +7,16 @@ import {
   trackFavoritesQuery,
   type LibraryFavoritesResponse,
 } from "../utils/api/endpoints/library";
+import { catalogSong, type CatalogSong } from "../utils/catalogSong";
+import type { QueueTrack } from "../utils/audioQueue";
+import { useCatalogFavoriteControls } from "./useCatalogFavorites";
 import { useLibraryFavorite } from "./useLibraryFavorite";
 
 type Track = {
   title?: string | null;
   libraryTrackId?: number | string | null;
   favoriteId?: string | null;
+  favoriteSong?: CatalogSong | null;
 };
 
 const songIds = (data: LibraryFavoritesResponse) => new Set(data.songIds);
@@ -30,7 +34,11 @@ function pageIds(tracks: readonly Track[]) {
 }
 
 export function useTrackFavorites(tracks: readonly Track[], visible?: readonly number[]) {
-  const { user } = useAuth();
+  const { user, hasFeature } = useAuth();
+  const canSaveSongs = hasFeature("songFavorites");
+  const songFavorite = useCatalogFavoriteControls(
+    canSaveSongs && tracks.some((track) => track.favoriteSong),
+  );
   const pages = useMemo(() => pageIds(tracks), [tracks]);
   const selected = visible?.map((index) => pages[Math.floor(index / PAGE_SIZE)]) ?? pages;
   const queries = [...new Set(selected)].flatMap((ids) =>
@@ -60,6 +68,7 @@ export function useTrackFavorites(tracks: readonly Track[], visible?: readonly n
           }),
       });
     }
+    if (canSaveSongs && track.favoriteSong && !id) return songFavorite(track.favoriteSong);
     const key = Number(track.libraryTrackId);
     const page = results.findIndex(({ data }) => data?.[key]);
     const favorite = results[page]?.data?.[key];
@@ -80,8 +89,20 @@ export function useTrackFavorites(tracks: readonly Track[], visible?: readonly n
   };
 }
 
-export function usePlayerFavorite(track: (Track & { isPreview?: boolean }) | null) {
-  const target = track?.isPreview && !track.favoriteId ? null : track;
+export const queueFavorite = (track: QueueTrack): Track => ({
+  title: track.title,
+  favoriteId: track.favoriteId,
+  libraryTrackId: track.isPreview && !track.favoriteId ? null : track.libraryTrackId,
+  favoriteSong: catalogSong({
+    ...track,
+    trackName: track.title,
+    artistName: track.artist,
+    albumName: track.album,
+  }),
+});
+
+export function usePlayerFavorite(track: QueueTrack | null) {
+  const target = track && queueFavorite(track);
   const favoriteFor = useTrackFavorites(target ? [target] : []);
   return target && favoriteFor(target);
 }

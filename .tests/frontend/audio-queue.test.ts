@@ -454,20 +454,27 @@ test("playback remembers the page it started from, except radio and autoplay, an
 
 test("play next goes right after the current track and add to queue goes last, without restarting it", () => {
   const playing = startQueue({ startTrackId: "t5" });
-  const clip = normalizePreviewTrack({ id: "clip", preview_url: "/clip" }, "Artist");
-  let queued = playing;
-  for (const position of ["next", "end"] as const) {
-    const action = { type: "INSERT_TRACKS", position } as const;
-    assert.equal(queueReducer(queued, { ...action, tracks: [clip] }), queued);
-    queued = queueReducer(queued, {
-      ...action,
-      tracks: [clip, extra(position === "next" ? "x" : "y")],
-    });
-  }
+  const queued = insert(insert(playing, ["x"], "next"), ["y"], "end");
   assert.equal(currentId(queued), "t5");
   assert.equal(queued.queueRevision, playing.queueRevision);
   assert.deepEqual(upcomingIds(queued), ["x", "y", "t6", "t7"]);
   assert.equal(currentId(queueReducer(queued, { type: "NEXT" })), "x");
+});
+
+test("songs outside the Library can be queued and play when their turn comes", () => {
+  const clip = normalizePreviewTrack({ id: "clip", preview_url: "/clip" }, "Artist");
+  const playing = startQueue({ startTrackId: "t5" });
+  for (const position of ["next", "end"] as const) {
+    const queued = queueReducer(playing, {
+      type: "INSERT_TRACKS",
+      position,
+      tracks: [clip, extra("x")],
+    });
+    assert.deepEqual(upcomingIds(queued), ["clip", "x", "t6", "t7"]);
+    const next = queueReducer(queued, { type: "NEXT" });
+    assert.equal(currentId(next), "clip");
+    assert.equal(currentId(queueReducer(next, { type: "NEXT" })), "x");
+  }
 });
 
 test("queued tracks play in the order they were added, ahead of the rest of what's playing", () => {
@@ -682,6 +689,30 @@ test("removing and reordering up next keeps the current track playing", () => {
     "t6",
     "t7",
   ]);
+});
+
+test("radio skips several new songs that can't play, but not without end", () => {
+  let station = queueReducer(initialQueueState, {
+    type: "PLAY_QUEUE",
+    tracks: Array.from({ length: 8 }, (_, index) =>
+      normalizeQueueTrack({
+        id: `n${index}`,
+        title: `Song ${index}`,
+        src: `/api/previews?trackName=${index}`,
+        isPreview: true,
+      }),
+    ),
+  });
+  const playing: boolean[] = [];
+  for (let index = 0; index < 6; index += 1) {
+    station = queueReducer(station, {
+      type: "REMOVE_MISSING",
+      entryId: entryOf(station, `n${index}`),
+      autoplay: true,
+    });
+    playing.push(station.autoplay);
+  }
+  assert.deepEqual(playing, [true, true, true, true, true, false]);
 });
 
 test("a missing track leaves the queue and the next one takes its place", () => {

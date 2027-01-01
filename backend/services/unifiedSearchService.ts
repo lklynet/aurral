@@ -25,6 +25,7 @@ import {
   getLibraryArtistMbids,
   getLibrarySearchPage,
 } from "./libraryQueryService.ts";
+import { ownedAlbumsForSongs } from "./ownedAlbum.ts";
 import { withOwnedTracks } from "./queueTracks.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import { searchMusicbrainzCatalog, searchUnifiedCatalog } from "./providers/metadataProvider.ts";
@@ -113,6 +114,17 @@ async function searchCatalog(
   };
 }
 
+function libraryAlbumCovers(albumIds: string[]) {
+  const versions = getLibraryArtworkVersions("album", albumIds);
+  const customArtwork = getCustomArtworkMap("album", albumIds);
+  return (id: number | string) => {
+    const custom = customArtwork.get(String(id));
+    return custom
+      ? buildCustomArtworkUrl("album", id, custom)
+      : buildLibraryArtworkUrl("album", id, versions.get(String(id)));
+  };
+}
+
 function withLibraryState(catalog: Catalog, limit: number): Catalog {
   const artists = catalog.artists.slice(0, limit);
   const albums = catalog.albums.slice(0, limit);
@@ -137,25 +149,45 @@ function withLibraryState(catalog: Catalog, limit: number): Catalog {
       })),
     ).flatMap((entry) => (entry.owned ? [[entry.key, entry.owned] as const] : [])),
   );
+  const missing = songs.filter((song) => !ownedByKey.has(song.key));
+  const ownedAlbumByKey = new Map(
+    ownedAlbumsForSongs(
+      missing.map((song) => ({ ...song, trackName: song.title, albumName: song.albumTitle })),
+    ).flatMap((album, index) => {
+      const song = missing[index];
+      return album && song ? [[song.key, album] as const] : [];
+    }),
+  );
+  const albumCover = libraryAlbumCovers([...ownedAlbumByKey.values()].map(({ id }) => String(id)));
+  const ownedSongFields = (key: string) => {
+    const owned = ownedByKey.get(key);
+    if (owned) {
+      return {
+        inLibrary: true,
+        streamPath: owned.streamPath,
+        libraryTrackId: String(owned.libraryTrackId),
+        libraryAlbumId: String(owned.libraryAlbumId),
+        libraryArtistId: owned.libraryArtistId != null ? String(owned.libraryArtistId) : null,
+      };
+    }
+    const album = ownedAlbumByKey.get(key);
+    return (
+      album && {
+        albumTitle: album.title,
+        albumMbid: album.releaseGroupMbid,
+        libraryAlbumId: String(album.id),
+        releaseYear: album.release_date?.slice(0, 4) || null,
+        coverUrl: albumCover(album.id),
+      }
+    );
+  };
   const mark = <T extends UnifiedSearchItem | null>(item: T): T => {
     if (!item) return item;
     if (item.type === "artist" && ownedArtists.has(item.id)) return { ...item, inLibrary: true };
     if (item.type === "album" && item.id && ownedAlbums.has(item.id)) {
       return { ...item, inLibrary: true };
     }
-    if (item.type === "track") {
-      const owned = ownedByKey.get(item.key);
-      if (owned) {
-        return {
-          ...item,
-          inLibrary: true,
-          streamPath: owned.streamPath,
-          libraryTrackId: String(owned.libraryTrackId),
-          libraryAlbumId: String(owned.libraryAlbumId),
-          libraryArtistId: owned.libraryArtistId != null ? String(owned.libraryArtistId) : null,
-        };
-      }
-    }
+    if (item.type === "track") return { ...item, ...ownedSongFields(item.key) };
     return item;
   };
   const listed = (album: AlbumSearchResult) => ({
@@ -325,18 +357,11 @@ export function searchLibrary(
     [...page.albums.albums, ...page.tracks.albums].map((album) => [String(album.id), album]),
   );
   const albumIds = [...albumsById.keys()];
-  const albumVersions = getLibraryArtworkVersions("album", albumIds);
-  const customAlbumArtwork = getCustomArtworkMap("album", albumIds);
+  const albumCover = libraryAlbumCovers(albumIds);
   const artistVersions = getLibraryArtworkVersions(
     "artist",
     page.artists.map((artist) => artist.id),
   );
-  const albumCover = (id: number | string) => {
-    const custom = customAlbumArtwork.get(String(id));
-    return custom
-      ? buildCustomArtworkUrl("album", id, custom)
-      : buildLibraryArtworkUrl("album", id, albumVersions.get(String(id)));
-  };
   const artists: ArtistSearchResult[] = page.artists.map((artist) => ({
     type: "artist",
     source: "library",

@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { clientAddress } from "./middleware/clientAddress.ts";
 import { httpCompress } from "./middleware/compress.ts";
-import { authenticate } from "./middleware/guards.ts";
+import { authenticate, requireSetupLink } from "./middleware/guards.ts";
+import { ownShares } from "./middleware/ownShares.ts";
 import { accountRequestLimit, anonymousRequestLimit, rateLimit } from "./middleware/rateLimit.ts";
 import { createRequestFailureLogger } from "./middleware/requestFailureLogger.ts";
 import type { AppEnv } from "./middleware/requestUser.ts";
@@ -50,10 +51,12 @@ export const app = new Hono<AppEnv>({ strict: false })
     await next();
   })
   .use(clientAddress)
+  .use("/share/*", ownShares)
   .use(corsHeaders)
   .use(createRequestFailureLogger())
   .use(securityHeaders)
   .use(anonymousRequestLimit)
+  .use(requireSetupLink)
   .use(authenticate)
   .use(accountRequestLimit)
   .use("/api/auth/login", signInLimit)

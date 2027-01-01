@@ -20,6 +20,7 @@ import {
   RELEASE_WAIT_SECONDS,
 } from "../releaseResolver.ts";
 import { indexUnmonitoredJobs } from "../unmonitoredJobs.ts";
+import { ownedAlbumsForSongs } from "../ownedAlbum.ts";
 import {
   noPlaylistDownloadedFile,
   repairOrphanedPlaylistTrackPaths,
@@ -32,7 +33,6 @@ import { startDownloadPipelineWorker } from "../downloadPipelineWorker.ts";
 import { readOnlyFolderPaths } from "../libraryFolders.ts";
 import { WORKER_GROUP } from "../jobs/groups.ts";
 import { withLock } from "../jobs/queue.ts";
-import { downloadPipelineQueue } from "../jobs/queues.ts";
 import { isPlaylistOwnerActive } from "./playlistOwnerStatus.ts";
 import {
   getDownloadOwnerStatus,
@@ -59,6 +59,7 @@ import { recordTrackJobFailed, recordTrackJobRequeued } from "../aurralHistorySe
 import { recordRequestGroupDownloaded } from "../aurralHistoryRequests.ts";
 import { finalizeQualityUpgradeFailure } from "../qualityUpgradeOutcome.ts";
 import { isUnknownTitle } from "../trackMatching/titleText.ts";
+import { countLimitedSearches } from "./slskdSearchSlots.ts";
 import { libraryTagsByPath } from "../libraryTrackLookup.ts";
 
 // A search that ends wakes the worker. This only covers one another process ended.
@@ -68,20 +69,6 @@ const RESEARCH_BATCH_SIZE = 500;
 const REUSE_REPAIR_INTERVAL_MS = 30 * 60 * 1000;
 const PLAYLIST_BUSY_REASON = "Playlist mutation in progress";
 const RELEASE_WAIT_REASON = "Waiting for metadata to read the album release";
-const countSearchingPipelineJobsStmt = db.prepare<[string], { count: number }>(`
-  SELECT COUNT(*) AS count FROM jobs
-  WHERE queue = ?
-    AND state IN ('pending', 'running')
-    AND json_extract(payload, '$.phase') = 'search'
-`);
-
-// The worker hands a job to the pipeline only while fewer jobs than its
-// concurrency are searching, so a large playlist does not start every
-// provider search at once.
-function countSearchingPipelineJobs() {
-  return countSearchingPipelineJobsStmt.get(downloadPipelineQueue.name)?.count ?? 0;
-}
-
 type WorkerSettings = ReturnType<DownloadWorker["getWorkerSettings"]>;
 type CurrentJob = Pick<
   DownloadJob,
@@ -387,6 +374,7 @@ export class DownloadWorker {
         (job) =>
           wanted.has(job.playlistType) &&
           !job.upgradeForJobId &&
+          !job.unwatched &&
           !(job.status === "cancelled" && job.requestGroupId),
       );
     const isUnmonitored = indexUnmonitoredJobs(missing);
@@ -399,6 +387,7 @@ export class DownloadWorker {
           !job ||
           !isMissingJobStatus(job.status) ||
           job.upgradeForJobId ||
+          job.unwatched ||
           !wanted.has(job.playlistType) ||
           isUnmonitored(job)
         )
@@ -491,7 +480,8 @@ export class DownloadWorker {
       return;
     }
     while (this.running && this.activeJobs.size < concurrency) {
-      if (this.activeJobs.size + countSearchingPipelineJobs() >= concurrency) {
+      // A large playlist must not start every provider search at once.
+      if (this.activeJobs.size + countLimitedSearches() >= concurrency) {
         this._scheduleProcessIn(SEARCH_SLOT_RECHECK_MS);
         return;
       }
@@ -652,6 +642,31 @@ export class DownloadWorker {
     );
   }
 
+  // A playlist song goes on the album the Library already has instead of a
+  // separate single. A Library request keeps the album the person asked for.
+  async _resolveTrack(job: DownloadJob) {
+    const resolved = await resolveTrackSearchContext(job);
+    if (!resolved.trackMbid || !flowPlaylistConfig.getStaticPlaylist(job.playlistType)) {
+      return resolved;
+    }
+    const [owned] = ownedAlbumsForSongs([resolved]);
+    if (!owned) return resolved;
+    const onOwned = await resolveTrackSearchContext({
+      ...job,
+      artistMbid: resolved.artistMbid,
+      trackMbid: resolved.trackMbid,
+      albumMbid: owned.releaseGroupMbid,
+      albumName: owned.title,
+      releaseMbid: owned.releaseMbid,
+      releaseYear: owned.release_date,
+      trackNumber: null,
+      discNumber: null,
+      albumTrackCount: null,
+      albumTrackTitles: [],
+    });
+    return onOwned.albumMbid === owned.releaseGroupMbid ? onOwned : resolved;
+  }
+
   async processJob(job: DownloadJob, runGeneration = this.runGeneration) {
     console.log(
       `[DownloadWorker] Processing job ${job.id}: ${job.artistName} - ${job.trackName} (${job.playlistType})`,
@@ -664,7 +679,7 @@ export class DownloadWorker {
     try {
       if (await this._tryHandleShortcutJob(job, runGeneration)) return;
       this._prefetchForFastYtdlp(job);
-      const { metadataUnreachable, ...resolvedTrack } = await resolveTrackSearchContext(job);
+      const { metadataUnreachable, ...resolvedTrack } = await this._resolveTrack(job);
       this._assertJobCanContinue(job, runGeneration);
       // A quick search needs no release, so a track that starts with one
       // never waits for metadata.

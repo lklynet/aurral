@@ -17,9 +17,12 @@ import { CSS } from "@dnd-kit/utilities";
 import { SortableList } from "./SortableList";
 import { GripVertical, ListMusic, Music, Plus, X } from "./icons";
 import { MusicItemMenu, type MusicMenu } from "./MusicItemMenu";
+import { groupMenuItems } from "./LibraryItemMenu";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { useSwipeToRemove } from "../hooks/useSwipeToRemove.ts";
 import { queueEntryToSong, useSongMenu } from "./TrackActions";
 import type { FavoriteControl } from "./FavoriteButton";
-import { useTrackFavorites } from "../hooks/useTrackFavorites";
+import { useTrackFavorites, queueFavorite } from "../hooks/useTrackFavorites";
 import {
   useAudioQueue,
   useAudioQueueActions,
@@ -48,6 +51,7 @@ const LoungeListenerQueueList = lazy(() =>
   import("./LoungeControls").then((module) => ({ default: module.LoungeListenerQueueList })),
 );
 import { PANEL_VIEWS, type PlayerPanelView, type PlayerRailState } from "./PlayerRailShell";
+import { tabId, Tabs } from "./Tabs";
 
 export { type PlayerRailState };
 
@@ -168,6 +172,7 @@ const QueueRow = memo(function QueueRow({
       ref={setRefs}
       data-index={itemIndex}
       data-library-menu-target
+      data-entry={track.entryId}
       className={`player-queue__item${isDragging ? " is-dragging" : ""}`}
       style={style}
     >
@@ -287,9 +292,21 @@ const QueueList = memo(function QueueList({ entries, className = "", onReorder }
 
   const virtualItems = windowed ? virtualizer.getVirtualItems() : [];
   const visibleIndexes = windowed ? virtualItems.map((item) => item.index) : undefined;
-  const tracks = useMemo(() => entries.map(({ track }) => track), [entries]);
+  const tracks = useMemo(() => entries.map(({ track }) => queueFavorite(track)), [entries]);
   const favoriteFor = useTrackFavorites(tracks, visibleIndexes);
-  const menuFor = (track: QueueTrack) => songMenu(queueEntryToSong(track), track).menu;
+  const phone = useMediaQuery("(max-width: 767px)");
+  useSwipeToRemove(listNode, { enabled: phone, onRemove: removeFromQueue });
+  const menuFor = (track: QueueTrack) => {
+    const { menu } = songMenu(queueEntryToSong(track), track);
+    if (!phone) return menu;
+    const remove = {
+      id: "remove",
+      label: "Remove from queue",
+      icon: X,
+      onSelect: () => removeFromQueue(track.entryId),
+    };
+    return { ...menu, items: groupMenuItems([remove], menu.items) };
+  };
   const pinned = virtualItems.find(
     (item) =>
       item.index === pickedIndex &&
@@ -338,11 +355,7 @@ const QueueList = memo(function QueueList({ entries, className = "", onReorder }
                   pinnedTop={pinned?.index === item.index ? pinned.start - scrollMargin : undefined}
                   addedBy={addedByEntryId.get(entry.track.entryId)}
                   menu={menuFor(entry.track)}
-                  favorite={
-                    entry.track.isPreview && !entry.track.favoriteId
-                      ? null
-                      : favoriteFor(entry.track)
-                  }
+                  favorite={favoriteFor(queueFavorite(entry.track))}
                   onPlay={skipTo}
                   onRemove={removeFromQueue}
                 />
@@ -355,9 +368,7 @@ const QueueList = memo(function QueueList({ entries, className = "", onReorder }
                 queueIndex={entry.index}
                 addedBy={addedByEntryId.get(entry.track.entryId)}
                 menu={menuFor(entry.track)}
-                favorite={
-                  entry.track.isPreview && !entry.track.favoriteId ? null : favoriteFor(entry.track)
-                }
+                favorite={favoriteFor(queueFavorite(entry.track))}
                 onPlay={skipTo}
                 onRemove={removeFromQueue}
               />
@@ -562,7 +573,7 @@ export const PlayerQueuePanel = memo(function PlayerQueuePanel({
   rail: PlayerRailState;
 }) {
   const { currentTrack, activeSource } = useAudioQueue();
-  const tabsId = useId();
+  const panelId = useId();
   const playingFrom = activeSource?.label;
   const [managingFriends, setManagingFriends] = useState(false);
   const friends = useFriends(rail.view === "friends");
@@ -581,22 +592,14 @@ export const PlayerQueuePanel = memo(function PlayerQueuePanel({
       }}
     >
       <div className="player-queue__header">
-        <div className="player-queue__tabs" role="tablist" aria-label="Player panel">
-          {PANEL_VIEWS.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              role="tab"
-              id={`${tabsId}-${entry.id}`}
-              aria-selected={view === entry.id}
-              aria-controls={`${tabsId}-panel`}
-              className={`player-queue__tab${view === entry.id ? " is-active" : ""}`}
-              onClick={() => rail.setView(entry.id)}
-            >
-              {entry.label}
-            </button>
-          ))}
-        </div>
+        <Tabs
+          variant="heading"
+          label="Player panel"
+          tabs={PANEL_VIEWS}
+          value={view}
+          onChange={rail.setView}
+          panelId={panelId}
+        />
         {view === "friends" && friends.data?.state === "linked" ? (
           <TooltipButton
             label="Add friends"
@@ -615,9 +618,9 @@ export const PlayerQueuePanel = memo(function PlayerQueuePanel({
         </TooltipButton>
       </div>
       <div
-        id={`${tabsId}-panel`}
+        id={panelId}
         role="tabpanel"
-        aria-labelledby={`${tabsId}-${view}`}
+        aria-labelledby={tabId(panelId, view)}
         className="player-queue__view"
       >
         <PlayerRailTabPanel

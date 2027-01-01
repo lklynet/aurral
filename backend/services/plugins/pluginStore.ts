@@ -29,7 +29,10 @@ import {
 import { purgePluginUserData, resolvePluginUserSettings } from "./pluginUserStore.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 
-export const EXCLUSIVE_ALBUMS = "aurral.exclusiveAlbums";
+// Settings Aurral adds to a plugin's own. The plugin never sees them.
+const HOST_SETTING_PREFIX = "aurral.";
+export const EXCLUSIVE_ALBUMS = `${HOST_SETTING_PREFIX}exclusiveAlbums`;
+export const ALBUM_PRIORITY = `${HOST_SETTING_PREFIX}albumPriority`;
 const SAFE_MODE_KEY = "pluginSafeMode";
 const UPDATES_CHECKED_KEY = "pluginUpdatesCheckedAt";
 const API_KEY_PREFIX = "aurral_plugin_";
@@ -174,7 +177,9 @@ const hasUserAccess = (plugin: InstalledPlugin) =>
 const pluginLoopbackApiUrl = () => `http://127.0.0.1:${process.env.PORT || 3001}/api`;
 
 export function pluginInput(plugin: InstalledPlugin) {
-  const { [EXCLUSIVE_ALBUMS]: _exclusiveAlbums, ...settings } = plugin.settings;
+  const settings = Object.fromEntries(
+    Object.entries(plugin.settings).filter(([key]) => !key.startsWith(HOST_SETTING_PREFIX)),
+  );
   return {
     settings: {
       ...Object.fromEntries(
@@ -412,6 +417,7 @@ export function activePluginSources() {
       enabled: true,
       configured: true,
       priority: plugin.priority,
+      albumPriority: Number(plugin.settings[ALBUM_PRIORITY]) || null,
       albums: plugin.manifest.downloadSource?.albums === true,
       upgrades: plugin.manifest.downloadSource?.upgrades === true,
       keeps: plugin.manifest.downloadSource?.keeps === true,

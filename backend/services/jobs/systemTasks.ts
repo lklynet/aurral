@@ -250,6 +250,17 @@ const SYSTEM_TASKS = {
       await removeSeededTorrents();
     },
   },
+  "sabnzbd-cleanup": {
+    queue: "maintenance",
+    label: "SABnzbd cleanup retry",
+    description: "Removes a completed download after a temporary cleanup failure.",
+    async run({ nzbId, server, storage }) {
+      if (typeof nzbId !== "string" || typeof server !== "string" || typeof storage !== "string")
+        throw new Error("Invalid SABnzbd cleanup job");
+      const { retrySabnzbdCleanup } = await import("../usenetSource.ts");
+      await retrySabnzbdCleanup(nzbId, server, storage);
+    },
+  },
   "flow-reuse-repair": {
     queue: "system",
     label: "Playlist file reuse repair",
@@ -337,8 +348,6 @@ const SYSTEM_TASKS = {
     schedule: { everyMs: 6 * HOUR },
     startup: { delayMs: 20_000, priority: -5 },
     async run() {
-      const { getDownloadClient } = await import("../download/downloadClientSettings.ts");
-      if (!getDownloadClient("ytdlp").isEnabled()) return;
       const { updateYtdlp } = await import("../ytdlpUpdate.ts");
       await updateYtdlp();
     },
@@ -356,6 +365,15 @@ const SYSTEM_TASKS = {
         await import("../managedSlskd.ts");
       if (!isManagedSlskdSupported() || !isManagedSlskdInstalled()) return;
       await checkManagedSlskdUpdate();
+    },
+  },
+  "integration-moves": {
+    queue: "maintenance",
+    schedule: { everyMs: 15 * MINUTE },
+    startup: { delayMs: 60_000, priority: 0 },
+    async run() {
+      const { moveIntegrationsToPlugins } = await import("../plugins/integrationMoves.ts");
+      await moveIntegrationsToPlugins();
     },
   },
   "plugin-schedules": {
@@ -416,9 +434,12 @@ const SYSTEM_TASKS = {
   "connect-backup": {
     queue: "system",
     label: "Nightly backup",
-    description: "Saves an encrypted backup with Aurral Connect every night.",
+    description:
+      "Saves a backup in the config folder, and with Aurral Connect if you turn that on.",
     schedule: { everyMs: HOUR },
     async run() {
+      const { runLocalBackup } = await import("../localBackup.ts");
+      await runLocalBackup();
       const { runConnectBackup } = await import("../connect/connectBackup.ts");
       await runConnectBackup();
     },

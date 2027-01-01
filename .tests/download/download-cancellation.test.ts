@@ -27,7 +27,6 @@ const [
   dbHelpersModule,
   downloadFolderConfigModule,
   sabnzbdModule,
-  tidarrModule,
   nzbgetModule,
   { processSourcePipelinePayload, stagingDir },
   { ytdlpSource },
@@ -46,7 +45,6 @@ const [
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/services/downloadFolderConfig.ts"),
   () => import("../../backend/services/sabnzbdClient.ts"),
-  () => import("../../backend/services/tidarrClient.ts"),
   () => import("../../backend/services/nzbgetClient.ts"),
   () => import("../../backend/services/download/sourcePipeline.ts"),
   () => import("../../backend/services/ytdlpSource.ts"),
@@ -73,7 +71,6 @@ const { markPlaylistDownloadWorkCancelled } = cancellationServiceModule;
 const { dbOps } = dbHelpersModule;
 const { resolveYtdlpStagingRoot } = downloadFolderConfigModule;
 const { sabnzbdClient } = sabnzbdModule;
-const { tidarrClient } = tidarrModule;
 const { nzbgetClient } = nzbgetModule;
 
 beforeEach(async () => {
@@ -91,13 +88,10 @@ afterAll(async () => {
 test("provider cancellation discards the download a queued step tracks and finishes when the provider refuses", async () => {
   const { getDownloadClient } =
     await import("../../backend/services/download/downloadClientSettings.ts");
-  const client = getDownloadClient("deemix");
+  const client = getDownloadClient("sabnzbd");
   vi.spyOn(client, "isConfigured").mockImplementation(() => true);
-  vi.spyOn(client, "getQueue").mockImplementation(async () => ({
-    "provider-id-only-in-payload": { status: "downloading" },
-  }));
-  const remove = vi.spyOn(client, "removeFromQueue").mockImplementation(async () => {
-    throw new Error("deemix refused");
+  const remove = vi.spyOn(client, "deleteQueueItem").mockImplementation(async () => {
+    throw new Error("SABnzbd refused");
   });
   const jobId = createTrackedJob(
     downloadTracker,
@@ -108,9 +102,9 @@ test("provider cancellation discards the download a queued step tracks and finis
     jobId,
     playlistId: "cancellation-retry",
     playlistGeneration: 0,
-    source: "deemix",
+    source: "usenet",
     phase: "poll",
-    pendingId: "provider-id-only-in-payload",
+    pendingId: "sabnzbd:provider-id-only-in-payload",
   });
   await cancellationServiceModule.cancelDownloadWorkForJobs([trackedJob(downloadTracker, jobId)]);
   assert.deepEqual(
@@ -123,12 +117,10 @@ test("provider cancellation discards the download a queued step tracks and finis
 test("provider cancellation keeps saved queue IDs when a saved job can't be read", async () => {
   const { getDownloadClient } =
     await import("../../backend/services/download/downloadClientSettings.ts");
-  const client = getDownloadClient("deemix");
+  const client = getDownloadClient("sabnzbd");
   vi.spyOn(client, "isConfigured").mockImplementation(() => true);
-  vi.spyOn(client, "getQueue").mockImplementation(async () => ({
-    "queue-id-only-in-snapshot": { status: "downloading" },
-  }));
-  const remove = vi.spyOn(client, "removeFromQueue").mockImplementation(async () => true);
+  vi.spyOn(client, "deleteHistoryItem").mockImplementation(async () => true);
+  const remove = vi.spyOn(client, "deleteQueueItem").mockImplementation(async () => true);
   const jobId = createTrackedJob(
     downloadTracker,
     { artistName: "Artist", trackName: "Track" },
@@ -136,7 +128,7 @@ test("provider cancellation keeps saved queue IDs when a saved job can't be read
   );
   dbOps.setJSONSetting(`downloadCancellationWork:${jobId}`, {
     jobs: [{ id: jobId, downloadClientId: 42 }, null],
-    payloads: [{ jobId, source: "deemix", pendingId: "queue-id-only-in-snapshot" }],
+    payloads: [{ jobId, source: "usenet", pendingId: "sabnzbd:queue-id-only-in-snapshot" }],
   });
 
   await cancellationServiceModule.cancelDownloadWorkForJobs([trackedJob(downloadTracker, jobId)]);
@@ -633,35 +625,6 @@ test("NZBGet cancellation deletes the tracked queue and history items", async ()
   );
 });
 
-test("Tidarr cancellation deletes the tracked download", async () => {
-  const playlistId = "tidarr-cancelled-playlist";
-  const jobId = createTrackedJob(
-    downloadTracker,
-    { artistName: "Artist", trackName: "Queued Song" },
-    playlistId,
-  );
-  assert.ok(jobId != null);
-  downloadTracker.updateDownloadMetadata(jobId, {
-    downloadSource: "tidarr",
-    downloadClientId: "tidarr:tidarr_nzo_77777",
-  });
-  const deleted: string[] = [];
-  vi.spyOn(tidarrClient, "isConfigured").mockImplementation(() => true);
-  vi.spyOn(tidarrClient, "deleteQueueItem").mockImplementation(async (id) => {
-    deleted.push(String(id));
-    return true;
-  });
-  vi.spyOn(tidarrClient, "deleteHistoryItem").mockImplementation(async () => false);
-  vi.spyOn(tidarrClient, "getHistoryItem").mockImplementation(async () => null);
-
-  await cancellationServiceModule.cancelPlaylistDownloadWork(
-    playlistId,
-    downloadTracker.getByPlaylistId(playlistId),
-  );
-
-  assert.deepEqual(deleted, ["tidarr_nzo_77777"]);
-});
-
 test("playlist cancellation finishes when its providers are not configured", async () => {
   const playlistId = "unconfigured-provider-playlist";
   const originalSettings = dbOps.getSettings();
@@ -680,15 +643,15 @@ test("playlist cancellation finishes when its providers are not configured", asy
     { artistName: "Artist", trackName: "Slskd Song" },
     playlistId,
   );
-  const deemixJobId = createTrackedJob(
+  const pluginJobId = createTrackedJob(
     downloadTracker,
-    { artistName: "Artist", trackName: "Deemix Song" },
+    { artistName: "Artist", trackName: "Plugin Song" },
     playlistId,
   );
-  assert.ok(deemixJobId != null);
-  downloadTracker.updateDownloadMetadata(deemixJobId, {
-    downloadSource: "deemix",
-    downloadClientId: "unconfigured-deemix-queue",
+  assert.ok(pluginJobId != null);
+  downloadTracker.updateDownloadMetadata(pluginJobId, {
+    downloadSource: "plugin:gone",
+    downloadClientId: "unconfigured-plugin-item",
   });
   const sabnzbdJobId = createTrackedJob(
     downloadTracker,
@@ -733,25 +696,11 @@ test("playlist cancellation finishes when its providers are not configured", asy
   } finally {
     dbOps.updateSettings(originalSettings);
     clearDownloadProviderWork({ provider: "slskd-search", workId: "unconfigured-search" });
-    for (const jobId of [slskdJobId, deemixJobId, sabnzbdJobId, ytdlpJobId]) {
+    for (const jobId of [slskdJobId, pluginJobId, sabnzbdJobId, ytdlpJobId]) {
       downloadTracker.removeJob(jobId);
     }
     await fs.rm(stagingPath, { recursive: true, force: true });
   }
-});
-
-test("Deemix cleanup ignores jobs without a queue identifier", async () => {
-  const jobId = createTrackedJob(
-    downloadTracker,
-    { artistName: "Artist", trackName: "No Queue ID" },
-    "deemix-empty-queue-id",
-  );
-  assert.ok(jobId != null);
-  downloadTracker.updateDownloadMetadata(jobId, { downloadSource: "deemix" });
-
-  await assert.doesNotReject(
-    cancellationServiceModule.cancelDownloadWorkForJobs([trackedJob(downloadTracker, jobId)]),
-  );
 });
 
 test("clearing a shown flow or deleting any flow rescans the library", async () => {

@@ -284,10 +284,9 @@ test("Shows finds the same tour date as the artist page after choosing a locatio
   }
 });
 
-test("a public ListenBrainz username adds weekly mixes and a music neighbor without sharing plays", async () => {
+test("a public ListenBrainz username adds weekly mixes without sharing plays", async () => {
   const account = "/users/me/listening-history";
   const shelf = "/discover/playlists/listenbrainz";
-  const neighbor = "/discover/music-neighbor";
   const original = v.parse(
     v.object({ listenbrainz: v.nullable(v.string()) }),
     await api.get(account),
@@ -309,16 +308,6 @@ test("a public ListenBrainz username adds weekly mixes and a music neighbor with
       await api.get(shelf + "/" + playlist.id),
     );
     assert.equal(tracks.length, 30);
-    const data = v.parse(
-      v.object({
-        neighbor: v.object({
-          username: v.literal("juniper"),
-          tracks: v.array(v.object({ trackName: v.string() })),
-        }),
-      }),
-      await api.get(neighbor),
-    );
-    assert.ok(data.neighbor.tracks.length);
     assert.partialDeepStrictEqual(await api.get("/scrobbling/status"), {
       listenbrainz: { connected: false },
     });
@@ -326,5 +315,4 @@ test("a public ListenBrainz username adds weekly mixes and a music neighbor with
     await api.request("PATCH", account, original);
   }
   assert.deepEqual(await api.get(shelf), { playlists: [] });
-  assert.deepEqual(await api.get(neighbor), { neighbor: null });
 });

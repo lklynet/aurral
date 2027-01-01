@@ -63,12 +63,14 @@ const REMATCHED_GROUP = "66666666-6666-4666-8666-666666666666";
 const EDITION_GROUP = "66666666-6666-4666-8666-666666666668";
 const REPEAT_GROUP = "66666666-6666-4666-8666-666666666669";
 const RACE_GROUP = "66666666-6666-4666-8666-66666666666a";
+const UNTAGGED_GROUP = "66666666-6666-4666-8666-66666666666b";
 const OLD_EDITION = "77777777-7777-4777-8777-777777777772";
 const NEW_EDITION = "77777777-7777-4777-8777-777777777773";
 const REPEAT_OLD_EDITION = "77777777-7777-4777-8777-777777777774";
 const REPEAT_EDITION = "77777777-7777-4777-8777-777777777775";
 const RACE_OLD_EDITION = "77777777-7777-4777-8777-777777777776";
 const RACE_NEW_EDITION = "77777777-7777-4777-8777-777777777777";
+const UNTAGGED_EDITION = "77777777-7777-4777-8777-777777777778";
 const KEPT_RECORDING = "88888888-8888-4888-8888-888888888883";
 const DROPPED_RECORDING = "88888888-8888-4888-8888-888888888884";
 const ADDED_RECORDING = "88888888-8888-4888-8888-888888888885";
@@ -190,6 +192,19 @@ beforeAll(async () => {
               ],
             },
           ),
+        ],
+      },
+      [UNTAGGED_GROUP]: {
+        id: UNTAGGED_GROUP,
+        title: "Untagged Album",
+        artistId: KNOWN_MBID,
+        artists: [{ id: KNOWN_MBID, name: "Known Artist" }],
+        releases: [
+          editionRelease(UNTAGGED_EDITION, [
+            [KEPT_RECORDING, "Kept Song"],
+            [ADDED_RECORDING, "Added Song"],
+            [DROPPED_RECORDING, "Dropped Song"],
+          ]),
         ],
       },
       [RACE_GROUP]: {
@@ -1082,4 +1097,48 @@ test("concurrent edition switches serialize so files match the saved edition", a
   assert.equal(keptTags.mbReleaseId, RACE_NEW_EDITION);
   const droppedTags = (await parseFile(dropped)).common;
   assert.equal(droppedTags.mbReleaseId, RACE_OLD_EDITION);
+});
+
+test("refreshing tags after Match album writes the album's tags the first time", async () => {
+  const root = resolveDownloadRoot();
+  const folder = path.join(root, "Known Artist", "Source Name");
+  const tags = (title: string, track: string) => ({
+    artist: "Known Artist",
+    album: "Source Name",
+    title,
+    track,
+  });
+  const kept = await writeFlacFixture(path.join(folder, "01.flac"), tags("Kept Song", "1"));
+  const added = await writeFlacFixture(
+    path.join(folder, "02.flac"),
+    tags('Added Song - From "Film"/Soundtrack Version', "2"),
+  );
+  const other = await writeFlacFixture(path.join(folder, "03.flac"), tags("Another Song", "3"));
+  const before = await readFile(other);
+  await indexService.scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false });
+  const albumId = db
+    .prepare<[string], number>("SELECT album_id FROM library_media_files WHERE path = ?")
+    .pluck();
+  await updateReleaseGroup(albumId.get(kept)!, UNTAGGED_GROUP);
+
+  const response = await app.request(`/library/albums/${albumId.get(kept)}/refresh-tags`, {
+    method: "POST",
+  });
+
+  assert.deepEqual(await response.json(), {
+    success: true,
+    releaseMbid: UNTAGGED_EDITION,
+    retag: { updated: 2, unchanged: ["Another Song"], failed: [] },
+  });
+  const written = await Promise.all(
+    [kept, added].map(async (file) => (await parseFile(file)).common),
+  );
+  assert.deepEqual(
+    written.map(({ title, mbRecordingId, mbReleaseId }) => [title, mbRecordingId, mbReleaseId]),
+    [
+      ["Kept Song", KEPT_RECORDING, UNTAGGED_EDITION],
+      ["Added Song", ADDED_RECORDING, UNTAGGED_EDITION],
+    ],
+  );
+  assert.deepEqual(await readFile(other), before);
 });

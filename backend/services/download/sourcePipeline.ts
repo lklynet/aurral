@@ -58,12 +58,13 @@ import {
 } from "../trackMatching/index.ts";
 import type { SourceAudioMetadata } from "../trackMatching/postDownloadValidator.ts";
 import {
-  normalizeMatchText,
+  albumMatchText,
   parseListingTitle,
   titleMatchText,
+  isSameCoreAlbum,
 } from "../trackMatching/nativeMatcher.ts";
 import { buildTrackRequest } from "../trackMatching/trackIdentity.ts";
-import { coreAlbumTitle, inOtherScript } from "../trackMatching/titleText.ts";
+import { inOtherScript } from "../trackMatching/titleText.ts";
 import {
   DownloadFailedError,
   DownloadUnlistedError,
@@ -77,7 +78,6 @@ import {
   type TrackResult,
   type Upgrade,
 } from "./downloadSource.ts";
-import { isSameCoreAlbum } from "../downloadJobs/deemixSearch.ts";
 import { getLibraryForArtistReferences } from "../libraryQueryService.ts";
 import { pluginIdFromSource } from "../plugins/pluginStore.ts";
 import {
@@ -597,8 +597,8 @@ function folderContextPrefix({ audio: audioFiles, manifest }: Listing) {
   );
   if (roots.size !== 1) return null;
   const [root] = roots;
-  const rootAlbum = normalizeMatchText(coreAlbumTitle(root));
-  const expectedAlbum = normalizeMatchText(coreAlbumTitle(album));
+  const rootAlbum = albumMatchText(root);
+  const expectedAlbum = albumMatchText(album);
   return rootAlbum && rootAlbum === expectedAlbum ? artist : null;
 }
 
@@ -1135,11 +1135,11 @@ async function holdFile(step: Step, filePath: string, reason: string | null) {
     .nextOrFail(heldForReview.reason);
 }
 
-// A deemix track search can fill a request from another Deezer album when the
-// requested release is not on Deezer. That file belongs to the album it came
-// from, so keep the tags deemix wrote for it instead of the requested album's.
+// A plugin like deemix can fill a track request from another album when its
+// service doesn't have the requested release. That file belongs to the album it
+// came from, so keep the tags it was delivered with instead of the requested album's.
 function keepsDeliveredAlbum({ source, candidate, job }: Step) {
-  if (source.id !== "deemix") return false;
+  if (!pluginIdFromSource(source.id)) return false;
   const requested = String(job.albumName || "").trim();
   const delivered = String(candidate?.resolvedAlbumName || "").trim();
   return Boolean(requested && delivered) && !isSameCoreAlbum(delivered, requested);

@@ -48,13 +48,6 @@ function normalizeDownloadIntegrations(raw: StoredIntegrations | undefined) {
       priority: 20,
       ...raw?.sabnzbd,
     },
-    tidarr: {
-      enabled: false,
-      url: "",
-      apiKey: "",
-      priority: 20,
-      ...raw?.tidarr,
-    },
     qbittorrent: {
       enabled: false,
       url: "",
@@ -70,13 +63,6 @@ function normalizeDownloadIntegrations(raw: StoredIntegrations | undefined) {
       stagingPath: "",
       cookiesPath: "",
       ...raw?.ytdlp,
-    },
-    deemix: {
-      enabled: false,
-      url: "",
-      bitrate: 9,
-      priority: 15,
-      ...raw?.deemix,
     },
   };
 }

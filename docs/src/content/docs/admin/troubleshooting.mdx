@@ -11,6 +11,8 @@ If search, artist info, artwork, or Connect stops working, check [status.aurral.
 
 Open **Settings > System > Logs**. **Problems** groups the warnings and errors from the last day, with how often each happened. Select one to see its lines. **Download** saves the last day of the log, and **Copy problems** copies its warnings and errors. Passwords, tokens, and API keys are masked before they are saved, so the log is safe to attach to an issue.
 
+If Aurral stops answering for two seconds or more, the log says how long it froze, how much memory it used, and what it was working on. Include those lines when you report that Aurral is slow.
+
 Once you've dealt with the problems listed, **Start fresh** hides them so only new ones show, in the Problems view and the agent links. Nothing is deleted, and **Show earlier** brings them back.
 
 To see more detail, turn on **Debug logging**, reproduce the problem, and turn it off again.
@@ -190,6 +192,15 @@ Aurral 3.5 is the last version that upgrades a database from Aurral 2 or an earl
 3. Change the image back and start Aurral.
 
 If 3.5 can't open the database either, start `ghcr.io/lklynet/aurral:2` for a few minutes first, then 3.5.
+
+## Go back to an older version
+
+The older version may still open your current data, so try that first. If it doesn't work, use the copy Aurral saved before the upgrade. You lose changes made since then, but not your music files.
+
+1. Stop Aurral.
+2. Move `aurral.db`, `aurral.db-wal`, and `aurral.db-shm` out of your config folder and keep them somewhere safe. If you set `AURRAL_DB_PATH`, they are in that folder instead.
+3. Copy the newest `backups/before-upgrade-<number>.db` to where `aurral.db` was, and name it `aurral.db`.
+4. Start the older image. On a [server without Docker](/getting-started/server/#update), run `aurral update` with the older version number, then `aurral up`.
 
 ## Roll back to Aurral 2
 

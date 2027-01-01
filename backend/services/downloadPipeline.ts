@@ -47,9 +47,12 @@ import {
 import { blockPipelineJobForReview, SEARCH_RESET } from "./pipelineHelpers.ts";
 import { isPipelinePayloadActive } from "./downloadJobs/downloadCancellation.ts";
 import { deferForInactiveOwner } from "./downloadJobs/playlistOwnerStatus.ts";
+import { enqueueSlskdWait, mustWaitForSlskd } from "./downloadJobs/slskdSearchSlots.ts";
 import { discardHeldFile } from "./downloadJobs/reviewFiles.ts";
 import { processShareDownload } from "./shareLinks/download.ts";
+import { isMovedIntegration } from "./plugins/integrationMoves.ts";
 import { processPluginPipelinePayload } from "./plugins/pluginDownloadSource.ts";
+import { PLUGIN_SOURCE_PREFIX } from "./plugins/pluginStore.ts";
 import {
   discardSourceWork as discardContractSourceWork,
   isSourceContractStep,
@@ -57,9 +60,7 @@ import {
   type SourcePayload,
 } from "./download/sourcePipeline.ts";
 import { contractSource, nativeDownloadSource } from "./download/nativeSources.ts";
-import { isNzbSource } from "./usenetClientCommon.ts";
 import { removeLegacyUsenetDownload } from "./usenetSource.ts";
-import { removeLegacyDeemixDownload } from "./deemixSource.ts";
 import { recordTrackJobFailed, recordTrackJobWaiting } from "./aurralHistoryService.ts";
 import { SourceBusyError, type DownloadSource } from "./download/downloadSource.ts";
 import { finalizeQualityUpgradeFailure } from "./qualityUpgradeOutcome.ts";
@@ -89,12 +90,8 @@ export type PipelinePayload = PipelineStep &
     delaySeconds?: number;
     workerExits?: number;
     parked?: boolean;
+    waitsForSlskd?: boolean;
   };
-
-const removeLegacyDownload = (payload: PipelinePayload) =>
-  isNzbSource(payload.source)
-    ? removeLegacyUsenetDownload(payload)
-    : payload.source === "deemix" && removeLegacyDeemixDownload(payload);
 
 type SourceFields = Partial<
   Pick<
@@ -675,6 +672,8 @@ async function assignInitialPipelineSource(
     if (job) await failJob(job, getNoSourceMessage(job));
     return null;
   }
+  // Handing it back lets `continuePipeline` queue it behind the searches slskd already has.
+  if (mustWaitForSlskd(nextPayload)) return nextPayload;
   return processSourcePayload({ ...nextPayload, workerExits: payload.workerExits });
 }
 
@@ -705,7 +704,7 @@ async function resolveAlbumGrabReleaseStep(
 async function dispatchContractSourceStep(
   payload: Parameters<typeof processSourcePipelinePayload>[0],
 ): Promise<PipelinePayload | null> {
-  if (await removeLegacyDownload(payload)) {
+  if (payload.source === "usenet" && (await removeLegacyUsenetDownload(payload))) {
     return { ...payload, ...sourceSearchReset(), source: payload.source };
   }
   const native = nativeDownloadSource(payload.source);
@@ -786,7 +785,15 @@ async function handleMissingAlbumReleaseMbid(
   };
 }
 
-async function processSourcePayload(payload: PipelinePayload): Promise<PipelinePayload | null> {
+// A step queued while its source was built in searches again with the plugin that replaced it.
+function searchWithMovedSource(queued: PipelinePayload): PipelinePayload {
+  return isMovedIntegration(queued.source)
+    ? { ...queued, ...sourceSearchReset(), source: `${PLUGIN_SOURCE_PREFIX}${queued.source}` }
+    : queued;
+}
+
+async function processSourcePayload(queued: PipelinePayload): Promise<PipelinePayload | null> {
+  const payload = searchWithMovedSource(queued);
   if (!isPipelinePayloadActive(payload)) return cleanupInactivePipelinePayload(payload);
   if ((payload.workerExits ?? 0) >= MAX_WORKER_EXITS) {
     logger.warn("downloads", WORKER_EXITS_REASON, {
@@ -821,6 +828,15 @@ export async function continuePipeline(payload: PipelinePayload | null | undefin
   if (parking) {
     downloadPipelineQueue.enqueue({ ...step, parked: true }, { runAt: parking.runAt });
     armPollSweep(parking.source, parking.sweepSeconds);
+    return;
+  }
+  if (mustWaitForSlskd(payload)) {
+    if (payload.albumGrab !== true)
+      recordTrackJobWaiting(
+        downloadTracker.getJob(payload.jobId),
+        "slskd is busy with other searches. Aurral continues by itself.",
+      );
+    enqueueSlskdWait(step);
     return;
   }
   downloadPipelineQueue.enqueue(step, { delayMs: Number(delaySeconds || 0) * 1000 });

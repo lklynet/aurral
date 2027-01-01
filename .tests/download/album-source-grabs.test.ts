@@ -392,7 +392,7 @@ test("a Usenet NZB short of the pinned release imports nothing, blocks it for ev
     integrations: {
       prowlarr: { enabled: true, url: "http://127.0.0.1:9", apiKey: "disposable" },
       nzbget: { enabled: true, url: "http://127.0.0.1:9", priority: 1 },
-      deemix: { enabled: true, url: "http://127.0.0.1:9", priority: 2 },
+      slskd: { enabled: true, url: "http://127.0.0.1:9", priority: 2 },
     },
   });
   t.onTestFinished(() => dbOps.updateSettings(settings));
@@ -431,7 +431,7 @@ test("a Usenet NZB short of the pinned release imports nothing, blocks it for ev
   assert.ok(next != null);
   assert.deepEqual(
     [next.source, next.phase, next.albumGrab, next.jobId],
-    ["deemix", "search", true, ids[0]],
+    ["slskd", "search", true, ids[0]],
   );
   assert.deepEqual(next.albumGroupJobIds, ids);
   assert.equal(next.releaseMbid, releaseMbid);
@@ -2791,10 +2791,11 @@ test("album Re-search skips active searches and unknown origins and requires alb
   assert.equal((await unknown.request()).status, 404);
 });
 
-test("album Re-search records torrent, Tidarr, Deezer and video keys, skipping incomplete Soulseek origins", async (t) => {
+test("album Re-search records torrent, Tidarr, plugin, Deezer and video keys, skipping incomplete Soulseek origins", async (t) => {
   for (const [source, guid, expected] of [
     ["qbittorrent", "torrent-guid", "album:torrent-guid"],
     ["tidarr", "album:tidarr-guid", "album:tidarr-guid"],
+    ["plugin:tapes", "album:plugin-guid", "album:plugin-guid"],
     ["deemix", "album:deezer-album-id", "album:deezer-album-id"],
     ["ytdlp", "video-id", "video-id"],
   ]) {

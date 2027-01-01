@@ -18,6 +18,8 @@ const [
   { scanConfiguredLibrary },
   { getLibrary },
   { saveReadOnlyFolderPaths },
+  { finalizeQualityUpgradeSuccess },
+  { downloadTracker },
 ] = await setupIsolatedBackend(
   "flow-library-visibility",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -26,6 +28,8 @@ const [
   () => import("../../backend/services/libraryIndexService.ts"),
   () => import("../../backend/services/libraryQueryService.ts"),
   () => import("../../backend/services/libraryFolders.ts"),
+  () => import("../../backend/services/qualityUpgradeOutcome.ts"),
+  () => import("../../backend/services/downloadJobs/downloadTracker.ts"),
 );
 
 let root: string;
@@ -284,5 +288,39 @@ test("flow tracks outside a new download root leave the library", async () => {
     assert.deepEqual([...getLibrary({ availableOnly: false }).tracks], []);
   } finally {
     await rm(newRoot, { recursive: true, force: true });
+  }
+});
+
+test("a quality upgrade keeps a hidden flow's track out of the library", async () => {
+  dbOps.updateSettings({ downloadFolderPath: root });
+  const mediaSources = () =>
+    db
+      .prepare<[], { source: string }>("SELECT source FROM library_media_files ORDER BY source")
+      .all()
+      .map((row) => row.source);
+  for (const shown of [false, true]) {
+    const flow = createFlow(`Upgraded Flow ${shown}`, shown);
+    assert.ok(flow != null);
+    const title = `Upgraded ${shown}`;
+    const original = await writeTrack(`_flows/${flow.id}/Flow Artist/Flow Album/${title}.wav`);
+    const upgraded = await writeTrack(`_flows/${flow.id}/Flow Artist/Flow Album/${title} (2).wav`);
+    const jobId = downloadTracker.addJob(
+      { artistName: "Flow Artist", trackName: title, albumName: "Flow Album" },
+      flow.id,
+    );
+    assert.ok(jobId != null);
+    downloadTracker.setDone(jobId, original, "Flow Album");
+    await scan();
+    const before = mediaSources();
+    const upgradeId = downloadTracker.addUpgradeJob(downloadTracker.getJob(jobId));
+    const upgrade = downloadTracker.getJob(upgradeId);
+    assert.ok(upgrade != null);
+
+    await finalizeQualityUpgradeSuccess(upgrade, upgraded, null);
+
+    assert.equal(downloadTracker.getJob(jobId)?.finalPath, original);
+    assert.deepEqual(mediaSources(), before);
+    await scan([original]);
+    assert.deepEqual(libraryTrackTitles(), shown ? [title] : []);
   }
 });

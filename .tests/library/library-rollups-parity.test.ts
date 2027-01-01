@@ -18,7 +18,7 @@ import {
   verifyAndRepairLibraryRollups,
 } from "../../backend/config/library-rollups.ts";
 import { initializeLibrarySearchIndex } from "../../backend/config/library-search-index.ts";
-import { migrate, migrations } from "../../backend/config/migrations.ts";
+import { migrate, migrations, type NamedMigration } from "../../backend/config/migrations.ts";
 import {
   cleanupIsolatedState,
   resetDatabase,
@@ -56,11 +56,7 @@ function makeRng(seed: number) {
 const pick = <T>(rng: () => number, items: readonly T[]): T =>
   items[Math.floor(rng() * items.length)]!;
 
-function openTestDb(
-  dbPath: string,
-  init = false,
-  steps: readonly ((d: Database.Database) => void)[] = migrations,
-) {
+function openTestDb(dbPath: string, init = false, steps: readonly NamedMigration[] = migrations) {
   const db = new Database(dbPath);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
@@ -1029,10 +1025,13 @@ test("SIGKILL partway through storeLibraryReadRollups migration or startup rebui
       const rollup = migrations[${rollupIndex}];
       const interruptedSteps = [
         ...migrations.slice(0, ${rollupIndex}),
-        (d) => {
-          rollup(d);
-          process.stdout.write("MID_MIGRATION\\n");
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000);
+        {
+          name: rollup.name,
+          run: (d) => {
+            rollup.run(d);
+            process.stdout.write("MID_MIGRATION\\n");
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000);
+          },
         },
       ];
       migrate(db, interruptedSteps);
@@ -1293,12 +1292,12 @@ test("every Library writer path (scan, import, friend sync, merge, edit, delete,
         grantId: "grant-rollup-test",
         instanceId: "inst-rollup",
         handle: "friend-rollup",
-        tunnelUrl: "https://friend-rollup.test",
+        tunnelUrl: "https://friend-rollup.trycloudflare.com",
         token: "peer-token",
         expiresAt: Date.now() + 600_000,
       });
     }
-    if (url.startsWith("https://friend-rollup.test/share/library/manifest")) {
+    if (url.startsWith("https://friend-rollup.trycloudflare.com/share/library/manifest")) {
       return Response.json({
         revision: friendRev,
         artists: [{ id: 1, mbid: uuid(1, 601), name: "Friend Artist", sortName: "Friend Artist" }],

@@ -216,7 +216,7 @@ test.skipIf(!has("plugins"))(
 
         // Album page -> By work tab -> Play group -> Navigate to work page -> Favorite action + Back.
         await page.goto(`${local(ports.aurralWeb)}/album/${albumId}`);
-        await page.getByRole("button", { name: "By work" }).waitFor({ timeout: 15_000 });
+        await page.getByRole("tab", { name: "By work" }).waitFor({ timeout: 15_000 });
         await page.getByRole("button", { name: `Play ${albumTitle} (Suite I)` }).click();
         await page.getByRole("region", { name: "Global audio player" }).waitFor();
 

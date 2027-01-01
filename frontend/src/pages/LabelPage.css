@@ -39,41 +39,6 @@
   gap: 12px;
 }
 
-.label-page__tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.label-page__tab {
-  appearance: none;
-  border: none;
-  border-radius: var(--aurral-radius-round);
-  background: var(--aurral-surface-raised);
-  color: var(--aurral-text-muted);
-  font-size: var(--aurral-font-sm);
-  font-weight: 600;
-  padding: 6px 14px;
-  cursor: pointer;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .label-page__tab:hover {
-    background: var(--aurral-surface-hover);
-    color: var(--aurral-text);
-  }
-
-  .label-page__tab--active:hover {
-    background: var(--aurral-accent);
-    color: var(--aurral-surface);
-  }
-}
-
-.label-page__tab--active {
-  background: var(--aurral-accent);
-  color: var(--aurral-surface);
-}
-
 .label-page__controls {
   display: flex;
   align-items: center;

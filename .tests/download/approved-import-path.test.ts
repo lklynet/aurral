@@ -356,9 +356,9 @@ test("choosing a download for a review keeps the held file until the manual pick
     jobId,
     mode: "review",
     blockedAt: trackedJob(downloadTracker, jobId).completedAt,
-    sourceOption: { id: "deemix", source: "deemix", label: "deemix", input: null },
+    sourceOption: { id: "plugin:tapes", source: "plugin:tapes", label: "Tapes", input: null },
     query: "Artist Song",
-    found: [{ raw, selection: { source: "deemix", candidate: { raw } } }],
+    found: [{ raw, selection: { source: "plugin:tapes", candidate: { raw } } }],
   });
   const choose = () =>
     fetch(url + "/select", {
@@ -423,9 +423,9 @@ test("choosing a download for a blocked replacement or upgrade review queues the
     jobId: replacementJobId,
     mode: "review",
     blockedAt: trackedJob(downloadTracker, replacementJobId).completedAt,
-    sourceOption: { id: "deemix", source: "deemix", label: "deemix", input: null },
+    sourceOption: { id: "plugin:tapes", source: "plugin:tapes", label: "Tapes", input: null },
     query: "Dorothy Parker Tombstones",
-    found: [{ raw, selection: { source: "deemix", candidate: { raw } } }],
+    found: [{ raw, selection: { source: "plugin:tapes", candidate: { raw } } }],
   });
   const enqueue = vi.spyOn(downloadTracker, "enqueuePipeline").mockReturnValue(true);
   t.onTestFinished(() => {
@@ -852,14 +852,15 @@ test("an upgrade filed under another name takes the replaced file's lyrics with 
   });
   const { finalizeQualityUpgradeSuccess } =
     await import("../../backend/services/qualityUpgradeOutcome.ts");
-  for (const blocked of [false, true]) {
+  // Android's app storage denies links but allows moves. A folder Aurral may not write to denies both.
+  for (const denies of ["nothing", "links", "moves"]) {
     vi.restoreAllMocks();
-    if (blocked) {
-      const denied = Object.assign(new Error("permission denied"), { code: "EACCES" });
-      vi.spyOn(fs, "link").mockRejectedValue(denied);
-    }
+    const blocked = denies === "moves";
+    const denied = Object.assign(new Error("permission denied"), { code: "EACCES" });
+    if (denies !== "nothing") vi.spyOn(fs, "link").mockRejectedValue(denied);
+    if (blocked) vi.spyOn(fs, "rename").mockRejectedValue(denied);
     const flow = flowPlaylistConfig.createFlow({
-      name: `Renamed upgrade flow ${blocked}`,
+      name: `Renamed upgrade flow ${denies}`,
       size: 10,
       mix: { discover: 100 },
       scheduleDays: [1],

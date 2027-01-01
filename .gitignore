@@ -1,5 +1,6 @@
 # Generated dependencies and builds
 node_modules/
+__pycache__/
 dist/
 dist-hosted/
 hosted/site/

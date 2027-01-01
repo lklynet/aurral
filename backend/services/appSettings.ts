@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import { dbOps } from "../db/helpers/index.ts";
 import { readIntegrationSettings } from "../db/helpers/integrationSettings.ts";
@@ -18,7 +19,9 @@ import { scheduleLibraryScan } from "./libraryScanWorker.ts";
 import { logger } from "./logger.ts";
 import { normalizeQualityProfile } from "./qualityProfileModel.ts";
 import { asAppError } from "../../lib/errors.ts";
-import { downloadClientRegistry } from "./download/downloadClientSettings.ts";
+import { downloadClientRegistry, getDownloadClient } from "./download/downloadClientSettings.ts";
+import { MOVED_INTEGRATIONS } from "./plugins/integrationMoves.ts";
+import { clearPreviews } from "./previewStream.ts";
 import { enqueueSystemTask } from "./jobs/systemTasks.ts";
 
 const objectValue = v.record(v.string(), v.unknown());
@@ -38,10 +41,8 @@ const INTEGRATION_KEYS = [
   "prowlarr",
   "nzbget",
   "sabnzbd",
-  "tidarr",
   "qbittorrent",
   "ytdlp",
-  "deemix",
   "metadata",
   "general",
   "google",
@@ -49,6 +50,8 @@ const INTEGRATION_KEYS = [
 
 function mergeIntegrations(existing: StoredIntegrations, input: StoredIntegrations) {
   const { ticketmaster: _retired, ...merged } = { ...existing, ...input };
+  // Older apps still send these. Only the move to a plugin changes what is stored.
+  for (const key of MOVED_INTEGRATIONS) merged[key] = existing[key];
   for (const key of INTEGRATION_KEYS) {
     const patch = asObject(input[key]);
     merged[key] = patch ? { ...asObject(existing[key]), ...patch } : existing[key];
@@ -211,7 +214,7 @@ function normalizeSlskdPatch(
   return null;
 }
 
-function normalizeSabnzbdAndTidarrPatch(
+function normalizeSabnzbdPatch(
   integrations: StoredIntegrations,
   currentSettings: AppSettings,
 ): string | null {
@@ -228,37 +231,6 @@ function normalizeSabnzbdAndTidarrPatch(
     nextSabnzbd.albumPriority = optionalPriority(nextSabnzbd.albumPriority);
     integrations.sabnzbd = nextSabnzbd;
   }
-  const tidarr = asObject(integrations.tidarr);
-  if (tidarr) {
-    const nextTidarr = { ...(currentSettings.integrations.tidarr || {}), ...tidarr };
-    const url = normalizeOptionalExternalUrl(nextTidarr.url, "Tidarr URL");
-    if (!url.ok) return url.error;
-    nextTidarr.url = url.url;
-    nextTidarr.apiKey = trimmedStringOrEmpty(nextTidarr.apiKey);
-    nextTidarr.enabled = nextTidarr.enabled === true;
-    nextTidarr.priority = clampedInteger(nextTidarr.priority, 1, 1000, 20);
-    nextTidarr.albumPriority = optionalPriority(nextTidarr.albumPriority);
-    integrations.tidarr = nextTidarr;
-  }
-  return null;
-}
-
-function normalizeDeemixPatch(
-  integrations: StoredIntegrations,
-  currentSettings: AppSettings,
-): string | null {
-  const deemix = asObject(integrations.deemix);
-  if (!deemix) return null;
-  const nextDeemix = { ...(currentSettings.integrations.deemix || {}), ...deemix };
-  const url = normalizeOptionalExternalUrl(nextDeemix.url, "deemix URL");
-  if (!url.ok) return url.error;
-  nextDeemix.url = url.url;
-  nextDeemix.enabled = nextDeemix.enabled === true;
-  const bitrate = Number.parseInt(String(nextDeemix.bitrate), 10);
-  nextDeemix.bitrate = [1, 3, 9].includes(bitrate) ? bitrate : 9;
-  nextDeemix.priority = clampedInteger(nextDeemix.priority, 1, 1000, 15);
-  nextDeemix.albumPriority = optionalPriority(nextDeemix.albumPriority);
-  integrations.deemix = nextDeemix;
   return null;
 }
 
@@ -322,8 +294,7 @@ function normalizeIntegrationPatch(
     normalizeProwlarrPatch,
     normalizeNzbgetPatch,
     normalizeSlskdPatch,
-    normalizeSabnzbdAndTidarrPatch,
-    normalizeDeemixPatch,
+    normalizeSabnzbdPatch,
     normalizeYtdlpPatch,
   ];
   for (const normalize of normalizers) {
@@ -452,6 +423,12 @@ async function applySavedSettingsSideEffects({
     if (!accountsAfter) await synced;
   }
   downloadClientRegistry.updateConfig(updatedSettings.integrations);
+  getDownloadClient("ytdlp").keepRunning();
+  const ytdlpChanged = !isDeepStrictEqual(
+    currentSettings.integrations.ytdlp,
+    updatedSettings.integrations.ytdlp,
+  );
+  if (ytdlpChanged) clearPreviews();
   const folderChanged = path.resolve(resolveDownloadRoot()) !== libraryFolder;
   if (folderChanged) scheduleLibraryScan();
   if (input.integrations?.slskd !== undefined || folderChanged) {

@@ -1,21 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { dbOps, userOps } from "../../db/helpers/index.ts";
-import * as v from "valibot";
-import { listenbrainzRequest } from "../apiClients/index.ts";
-import { listenbrainzTopArtistsSchema } from "../apiClients/listenbrainz.ts";
-import { cachedArtistGuess, guessArtistMbid } from "../artistMatch.ts";
+import { guessArtistMbid } from "../artistMatch.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import {
   buildArtistMatchKeySet,
   isSameArtist,
   matchesArtistKeys,
 } from "../../../lib/artistMatch.ts";
-import { logger, safeLogDiagnostic } from "../logger.ts";
-import {
-  getListenHistory,
-  LISTEN_HISTORY_PROVIDERS,
-  type ListenHistoryProvider,
-} from "../listeningHistory.ts";
+import { logger } from "../logger.ts";
 import { sampleLibraryArtistsForDiscovery } from "../libraryQueryService.ts";
 import {
   buildDiscoverySeedList,
@@ -65,8 +57,8 @@ import { getTasteMap } from "./tasteMap.ts";
 import { recommendFromTasteMap, type TasteMap } from "../../../lib/tasteMap.ts";
 import { buildRecommendationsFromSeeds } from "./recommendations.ts";
 import { getUserKnownArtistKeys } from "./knownArtists.ts";
-import { adjustScrobbleCounts } from "../tasteExclusions.ts";
-import { getTopPlayedArtists } from "../playEventService.ts";
+import { readLinkedHistory } from "./linkedHistory.ts";
+import { getRecentlyPlayedArtists, getTopPlayedArtists } from "../playEventService.ts";
 import { getTopSpotifyImportArtists } from "../spotify/spotifyImport.ts";
 import { getTopFavoriteArtists } from "./favoriteArtists.ts";
 import { discoveryPlaylistQueue } from "../jobs/queues.ts";
@@ -76,8 +68,6 @@ import {
   getUserDiscoveryNamespace,
   enqueueUserDiscoveryRefreshes,
 } from "./userRefreshRequests.ts";
-import { fetchKoitoTopArtists } from "../koitoClient.ts";
-import { scrobbleConnectionStore } from "../scrobbleConnectionStore.ts";
 import {
   recordDiscoveryRefreshStarted,
   recordDiscoveryUpdated,
@@ -85,52 +75,13 @@ import {
 } from "../aurralHistoryService.ts";
 
 const GLOBAL_REFRESH_RETRY_SECONDS = 60;
-// ListenBrainz shares no more than this for one listener.
-const MAX_HISTORY_ARTISTS = 1000;
+const RECENT_ARTISTS = 20;
+// Fewer say too little about what someone is into right now.
+const MIN_RECENT_ARTISTS = 5;
+const RECENT_PICKS = 24;
 const DISCOVERY_PLAY_HALF_LIFE_MS = 30 * 24 * 60 * 60 * 1000;
 
 type DiscoveryUser = NonNullable<ReturnType<typeof userOps.getUserById>>;
-
-type ListenHistoryArtist = { mbid: string | null; artistName: string; playcount: number };
-
-const fetchListenHistoryArtists = async (
-  userId: number,
-  provider: ListenHistoryProvider,
-  account: string,
-  period: "month" | "all_time" = "month",
-): Promise<ListenHistoryArtist[]> => {
-  const count = period === "month" ? 50 : MAX_HISTORY_ARTISTS;
-  if (provider === "listenbrainz") {
-    const data = v.parse(
-      listenbrainzTopArtistsSchema,
-      await listenbrainzRequest(`/1/stats/user/${encodeURIComponent(account)}/artists`, {
-        count,
-        range: period,
-      }),
-    );
-    return (data.payload?.artists ?? [])
-      .map((artist) => {
-        const artistName = artist.artist_name ?? "";
-        const mbid = Array.isArray(artist.artist_mbids)
-          ? artist.artist_mbids.find(Boolean)
-          : artist.artist_mbid || null;
-        return {
-          mbid: mbid || cachedArtistGuess(artistName) || null,
-          artistName,
-          playcount: parseInt(String(artist.listen_count || 0), 10) || 0,
-        };
-      })
-      .filter((artist) => artist.artistName);
-  }
-
-  const connection = scrobbleConnectionStore.getConnection(userId, "koito");
-  return fetchKoitoTopArtists(
-    account,
-    count,
-    connection ? { userId, ...connection } : undefined,
-    period,
-  );
-};
 
 export const rerankCachedRecommendations = ({
   recommendations = [],
@@ -325,39 +276,15 @@ const collectUserSeeds = async (
   feedback: DiscoveryFeedbackEntry[],
   existing: DiscoveryCache,
   excludedKeys: Set<string>,
-  withAllTime = false,
+  preferSaved: boolean,
 ) => {
-  const allTimeHistory: TasteListening[] = [];
-  let historyFailure: Error | undefined;
-  const history = getListenHistory(user.id);
-  const externalHistory = await Promise.all(
-    LISTEN_HISTORY_PROVIDERS.map(async (provider) => {
-      const account = history[provider];
-      if (!account) return [];
-      try {
-        const [artists, allTime] = await Promise.all([
-          fetchListenHistoryArtists(user.id, provider, account),
-          withAllTime ? fetchListenHistoryArtists(user.id, provider, account, "all_time") : [],
-        ]);
-        for (const artist of adjustScrobbleCounts(user.id, provider, account, allTime, 0))
-          allTimeHistory.push({ ...artist, source: provider });
-        return adjustScrobbleCounts(user.id, provider, account, artists).map((artist) => ({
-          ...artist,
-          source: provider,
-        }));
-      } catch (error) {
-        const message = `Failed to fetch ${provider} artists: ${safeLogDiagnostic(error)}`;
-        if (
-          existing.recommendations.length &&
-          existing.basedOn.some((seed) => seed.source === provider)
-        ) {
-          historyFailure = new Error(message);
-        }
-        logger.info("discovery", message, { userId: user.id });
-        return [];
-      }
-    }),
+  const { history, failures } = await readLinkedHistory(user.id, { preferSaved });
+  const externalHistory = history.map(({ provider, month }) =>
+    month.map((artist) => ({ ...artist, source: provider })),
   );
+  const lostHistory =
+    existing.recommendations.length > 0 &&
+    failures.find(({ provider }) => existing.basedOn.some(({ source }) => source === provider));
   const limit = getDiscoveryRecommendationSeedLimit();
   const localHistory = getTopPlayedArtists(user.id, {
     limit,
@@ -378,14 +305,14 @@ const collectUserSeeds = async (
 
   const seeds = selectDiscoverySeeds({
     likedArtists: feedbackArtists(feedback, "more_like_this"),
-    historyArtists: interleaveLists<ListenHistoryArtist & { source: string }>(
+    historyArtists: interleaveLists<TasteListening>(
       ...externalHistory,
       localHistory,
       favoriteArtists,
       spotifyHistory,
     ),
     getLibraryArtists: () => {
-      if (historyFailure) throw historyFailure;
+      if (lostHistory) throw new Error(lostHistory.message);
       const library = sampleLibraryArtistsForDiscovery({ recentLimit: 20, randomLimit: 40 });
       return interleaveLists(library.recent, library.random);
     },
@@ -396,8 +323,9 @@ const collectUserSeeds = async (
   return {
     seeds,
     externalHistory: externalHistory.flat(),
-    allTimeHistory,
-    complete: !historyFailure,
+    allTimeHistory: history.flatMap(({ provider, allTime }) =>
+      allTime.map((artist) => ({ ...artist, source: provider })),
+    ),
   };
 };
 
@@ -497,7 +425,21 @@ const refreshProgress =
     });
   };
 
-const NO_RECOMMENDATIONS = { recommendations: [], basedOn: [], topGenres: [] };
+const NO_RECOMMENDATIONS = { recommendations: [], recentPicks: [], basedOn: [], topGenres: [] };
+
+/** Artists close to the last ones someone played, each counting the same however often it was on. */
+const recommendFromRecentPlays = (
+  tasteMap: TasteMap,
+  userId: number,
+  excludedKeys: ReadonlySet<string>,
+  options: { excludedKeys: ReadonlySet<string>; topGenres: readonly string[] },
+) => {
+  const artists = getRecentlyPlayedArtists(userId, RECENT_ARTISTS)
+    .filter((artist) => !matchesArtistKeys(artist, excludedKeys))
+    .map((artist) => ({ ...artist, source: "local", weight: 1 }));
+  if (artists.length < MIN_RECENT_ARTISTS) return [];
+  return recommendFromTasteMap(tasteMap, artists, { ...options, limit: RECENT_PICKS }) ?? [];
+};
 
 /** Null when the taste map can't place enough of what the user plays. */
 const recommendFromMap = async (tasteMap: TasteMap, context: RefreshContext) => {
@@ -505,10 +447,14 @@ const recommendFromMap = async (tasteMap: TasteMap, context: RefreshContext) => 
   const progress = refreshProgress(context);
   progress("collecting_seeds", "Collecting your seed artists", 10);
   const { feedback, likedArtists, blockedArtists, excludedKeys } = readFeedback(user.id);
-  const history = await collectUserSeeds(user, feedback, existing, excludedKeys, true);
-  // Picks from a complete history beat newer ones that miss part of it.
-  if (context.listeningSince != null && !history.complete) return NO_RECOMMENDATIONS;
-  const taste = collectTasteArtists(user.id, { ...history, likedArtists, excludedKeys });
+  const preferSaved = context.listeningSince != null;
+  const history = await collectUserSeeds(user, feedback, existing, excludedKeys, preferSaved);
+  const taste = collectTasteArtists(user.id, {
+    ...history,
+    likedArtists,
+    excludedKeys,
+    recentShare: tasteMap.recentShare,
+  });
 
   progress("building_genres", "Building your genre and tag profile", 30);
   const sourceHealth: SourceHealth = { success: 0, failure: 0 };
@@ -527,6 +473,10 @@ const recommendFromMap = async (tasteMap: TasteMap, context: RefreshContext) => 
     limit,
   });
   if (!picks) return null;
+  const recentPicks = recommendFromRecentPlays(tasteMap, user.id, excludedKeys, {
+    excludedKeys: existingArtistKeys,
+    topGenres,
+  });
   const firstDiscoveredAt = new Map(
     existing.recommendations.map((pick) => [pick.id, pick.firstDiscoveredAt]),
   );
@@ -541,6 +491,7 @@ const recommendFromMap = async (tasteMap: TasteMap, context: RefreshContext) => 
       runStartedAt: new Date(startedAt).toISOString(),
       feedback,
     }),
+    recentPicks,
     ...recommendationProfile(history.seeds, topGenres, null),
   };
 };
@@ -556,9 +507,9 @@ const recommendFromSimilarArtists = async (context: RefreshContext) => {
   const { seeds, externalHistory } = recentOnly
     ? {
         seeds: collectRecentSeeds(userId, listeningSince, excludedKeys, existing),
-        externalHistory: [] as ListenHistoryArtist[],
+        externalHistory: [] as TasteListening[],
       }
-    : await collectUserSeeds(user, feedback, existing, excludedKeys);
+    : await collectUserSeeds(user, feedback, existing, excludedKeys, false);
   const retain = canRetainRecommendations(existing.basedOn, seeds);
   if (!seeds.length) return NO_RECOMMENDATIONS;
   const existingArtistKeys = getUserKnownArtistKeys(userId, [
@@ -604,6 +555,7 @@ const recommendFromSimilarArtists = async (context: RefreshContext) => {
   });
   return {
     recommendations,
+    recentPicks: [],
     ...recommendationProfile(seeds, topGenres, recentOnly && retain ? existing : null),
   };
 };

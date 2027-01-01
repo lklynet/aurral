@@ -17,6 +17,7 @@ on:
       - backend/services/libraryFileScanner.ts
       - backend/services/downloadPaths.ts
       - backend/services/ytdlp*.ts
+      - backend/assets/yt-dlp/**
       - backend/services/managedSlskd.ts
       - backend/services/sabnzbdClient.ts
       - .github/workflows/windows-tests.yml

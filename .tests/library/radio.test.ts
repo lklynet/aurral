@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { beforeEach, test } from "vite-plus/test";
+import { beforeEach, test, vi } from "vite-plus/test";
 import { profileFromBeats } from "../../backend/services/audioProfiles/profile.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
 import { seedPlaylistOwner, testUser } from "../helpers/userFixtures.ts";
@@ -789,4 +789,111 @@ test("playlist and flow radio play Library songs that aren't in them, for people
   }
   assert.equal((await radio(playlist.id, testUser(2, { permissions }))).status, 404);
   assert.equal((await radio("missing")).status, 404);
+});
+
+test("every fifth radio song is new, more fill a small Library, and nothing blocked or owned comes back", async () => {
+  const metadata = await import("../../backend/services/providers/metadataProvider.ts");
+  const { getDownloadClient } =
+    await import("../../backend/services/download/downloadClientSettings.ts");
+  const ytdlp = vi.spyOn(getDownloadClient("ytdlp"), "canStream").mockReturnValue(true);
+  const uuid = (kind: number, n: number) =>
+    `${String(kind).padStart(8, "0")}-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const { tracks } = addArtist("Slowdive", 3, ["shoegaze"]);
+  const seed = String(tracks[0]!.id);
+  db.prepare("UPDATE library_tracks SET mbid = ? WHERE id = ?").run(uuid(1, 0), seed);
+  addDiscoveryFeedback(userId, { action: "block_artist", artistName: "Artist 1" });
+  const song = (n: number, artistName = `Artist ${n}`, title = `Song ${n}`) => ({
+    recordingId: uuid(2, n),
+    title,
+    artistId: uuid(3, n),
+    artistName,
+    albumId: uuid(4, n),
+    albumTitle: "Album",
+    durationMs: 200_000,
+    genres: [],
+    cover: null,
+  });
+  const related = vi
+    .spyOn(metadata, "getRelatedTracks")
+    .mockResolvedValue([
+      song(0, "Slowdive", tracks[1]!.title),
+      ...Array.from({ length: 30 }, (_, n) => song(n + 1)),
+      { ...song(40, "Artist 3", "Another"), artistId: uuid(3, 3) },
+    ]);
+  const play = async (body: object, user = testUser(userId)) => {
+    const response = await signedInAs(user)
+      .route("/", api)
+      .request("/library/radio", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ trackIds: [seed], ...body }),
+      });
+    return (await response.json()) as {
+      tracks: { libraryTrackId: number }[];
+      newSongs: { artist: string; trackMbid: string; streamPath: string }[];
+    };
+  };
+
+  const small = await play({ limit: 10, newSongs: true, heard: [uuid(2, 2)] });
+  assert.equal(small.tracks.length, 2);
+  assert.equal(small.newSongs.length, 8);
+  const artists = small.newSongs.map(({ artist }) => artist);
+  assert.equal(new Set(artists).size, 8);
+  // Every song the station may offer, so a wrong one can't hide behind the draw.
+  const all = await play({ limit: 60, newSongs: true, heard: [uuid(2, 2)] });
+  assert.equal(all.newSongs.length, 28);
+  artists.push(...all.newSongs.map(({ artist }) => artist));
+  for (const name of ["Slowdive", "Artist 1", "Artist 2"]) assert.ok(!artists.includes(name));
+  assert.match(small.newSongs[0]!.streamPath, /^\/previews\?artistName=Artist.*trackMbid=/);
+
+  // Songs that barely fit still keep a station going when no new song can play.
+  addArtist("Polka Trio", 6, ["polka"]);
+  const unrelated = await play({
+    limit: 10,
+    newSongs: true,
+    exclude: tracks.map(({ id }) => String(id)),
+  });
+  assert.deepEqual([unrelated.tracks.length, unrelated.newSongs.length], [2, 8]);
+
+  // A playlist or flow has its missing songs and temporary files already.
+  const owner = testUser(userId, { permissions: { accessPlaylists: true, accessFlows: true } });
+  const saved = { artistName: "Slowdive", trackName: tracks[0]!.title };
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "Shoegaze",
+    ownerUserId: userId,
+    tracks: [
+      { ...saved, libraryTrackId: tracks[0]!.id },
+      { artistName: "Artist 5", trackName: "Song 5" },
+    ],
+  });
+  const flow = flowPlaylistConfig.createFlow({ name: "Flow", size: 5, ownerUserId: userId });
+  for (const [track, file] of [
+    [saved, "/music/Slowdive/0.flac"],
+    [{ artistName: "Someone", trackName: "Else", trackMbid: uuid(2, 6) }, "/flow/6.flac"],
+  ] as const) {
+    downloadTracker.setDone(String(downloadTracker.addJob(track, flow.id)), file);
+  }
+  for (const [playlistId, missing] of [
+    [playlist.id, "Artist 5"],
+    [flow.id, "Artist 6"],
+  ] as const) {
+    const { newSongs } = await play({ playlistId, limit: 60, newSongs: true }, owner);
+    const offered = newSongs.map(({ artist }) => artist);
+    assert.ok(offered.includes("Artist 7"));
+    assert.ok(!offered.includes(missing), missing);
+  }
+
+  for (let n = 0; n < 8; n++) addArtist(`Band ${n}`, 6, ["shoegaze"]);
+  const full = await play({ newSongs: true });
+  assert.deepEqual([full.tracks.length, full.newSongs.length], [20, 5]);
+
+  related.mockRejectedValue(new Error("offline"));
+  const offline = await play({ newSongs: true });
+  assert.deepEqual([offline.tracks.length, offline.newSongs.length], [25, 0]);
+
+  related.mockClear();
+  assert.deepEqual((await play({})).newSongs, []);
+  ytdlp.mockReturnValue(false);
+  assert.deepEqual((await play({ newSongs: true })).newSongs, []);
+  assert.equal(related.mock.calls.length, 0);
 });

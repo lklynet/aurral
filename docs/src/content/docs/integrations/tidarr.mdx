@@ -1,30 +1,32 @@
 ---
 title: Tidarr
-description: Download albums from Tidal through Tidarr.
+description: Download songs and albums from Tidal through Tidarr with a plugin.
 ---
 
-[Tidarr](https://github.com/cstaelen/tidarr) downloads albums from Tidal. Aurral searches Tidarr and sends it downloads directly, so it does not need Prowlarr. It needs Tidarr 1.2.9 or later, signed in to Tidal.
+[Tidarr](https://github.com/cstaelen/tidarr) downloads music from Tidal. The official Tidarr plugin adds it to your download sources. Aurral searches Tidal through it, checks the files Tidarr downloads, and moves them into your Library.
 
-## Setup
+## Set up
 
 1. Run Tidarr and sign in to Tidal from its web UI.
-2. Mount Tidarr's `/shared/nzb_downloads` folder in Aurral at `/downloads`.
-3. Open **Settings > Downloads > Add source > Tidarr**.
-4. Set **Server URL** to your Tidarr address, for example `http://tidarr:8484`, and **API key** to the key from **Settings > Security** in Tidarr.
-5. Select **Test connection**. It warns you when Tidarr is not signed in to Tidal. Then select **Add source**.
+2. Mount Tidarr's `/shared/nzb_downloads` folder in Aurral, for example at `/tidarr`. Aurral needs to write to it. Keep it apart from your Library folder.
+3. In **Settings > Plugins**, install **Tidarr** from **Available**.
+4. Open **Tidarr** and enter its URL, its API key, and the folder as Aurral sees it. The key is in Tidarr under **Settings > Security**.
+5. Select **Test**, then turn the plugin on.
+
+If downloads finish in Tidarr but Aurral finds no music, check that both apps mount the same folder.
 
 If you added Tidarr to Prowlarr as an indexer before, Aurral leaves that indexer out. You can remove it.
 
-## Path mapping
+## Songs and albums
 
-Tidarr saves each album under `/shared/nzb_downloads` and reports it to Aurral under `/downloads`. To mount the folder elsewhere, add a mapping in **Settings > Downloads > Remote path mappings** from `/downloads`, with **Applies to** set to **Tidarr**.
+Songs download on their own. When you already have part of an album, only the missing songs download. Files come in the quality set in Tidarr, and Aurral asks Tidarr for upgrades only when Tidal lists a better quality than your file.
 
-## Behavior
+The plugin removes its own downloads from Tidarr once Aurral has the files, and leaves your other Tidarr downloads alone.
 
-Tidarr lists each album in four qualities, from FLAC 24-bit to 96 kbps M4A. Aurral downloads each album once, in the best quality your quality profile allows.
+To change when Aurral tries Tidarr, see [Download source priority and fallback](/integrations/usenet/#download-source-priority-and-fallback).
 
-Tidarr downloads whole albums. For a release, Aurral tries only Tidal albums with as many tracks as the release, and checks the downloaded files like any other source. For a single track, Aurral downloads at most two albums that hold it, then tries the next source.
+## If you used the built-in Tidarr
 
-When Tidarr finishes an album, Aurral links or copies its audio files into its own folder, then removes the album and its files from Tidarr.
+Tidarr used to be built into Aurral. The first time a newer version starts, Aurral installs the plugin, fills in your old address, key, priority, and folder, and turns it on. You don't need to do anything.
 
-See [Download source priority and fallback](/integrations/usenet/#download-source-priority-and-fallback).
+Aurral downloads the plugin from GitHub. If it can't, it tries again every 15 minutes, and Tidarr stays off until it works.

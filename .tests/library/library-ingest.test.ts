@@ -677,6 +677,33 @@ test("a copy the Library scan files with a track the Library already had is take
   );
 });
 
+test("a copy the Library scan also lists under another letter case is kept", async () => {
+  const source = newSource();
+  for (const [folder, artist, album] of [
+    ["1", "Case Artist", "First Album"],
+    ["2", "Case artist", "Second Album"],
+  ] as const)
+    await makeTrack(path.join(source, folder, "song.flac"), {
+      artist,
+      album,
+      title: "Song",
+      track: "1",
+    });
+  const items = await apply(await ingest(source, "copy"));
+  const targets = items.map((item) => path.join(root, requireValue(item.target)));
+  const filed = requireValue(targets.find((target) => target.includes("Case artist")));
+  // A disk that ignores letter case shows one file under both spellings.
+  const listedAs = filed.replace("Case artist", "Case Artist");
+  await mkdir(path.dirname(listedAs), { recursive: true });
+  await link(filed, listedAs);
+
+  await scanMusicRoot({ rootPath: root, source: "aurral" });
+  assert.equal(filesOfTrack("Song").length, 3);
+  await settleIngestedMusic();
+
+  for (const target of targets) assert.equal(await exists(target), true, target);
+});
+
 test("a filed track that shares its recording with another track of the album stays after the Library scan", async () => {
   const silence = {
     artist: "Silent",

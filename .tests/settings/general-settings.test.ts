@@ -30,11 +30,10 @@ afterAll(async () => {
   await cleanupIsolatedState(isolatedState);
 });
 
-test("Tidarr and an indexer's known download client survive a save", async () => {
+test("an indexer's known download client survives a save", async () => {
   const { postSettings } = captureSettingsRoutes();
   const saved = await postSettings({
     integrations: {
-      tidarr: { enabled: true, url: "http://tidarr.local:8484/", apiKey: " tidarr-key " },
       prowlarr: {
         indexers: {
           "1": { enabled: true, priority: 5, downloadClient: "nzbget" },
@@ -44,15 +43,23 @@ test("Tidarr and an indexer's known download client survive a save", async () =>
     },
   });
   assert.equal(saved.statusCode, 200);
-  const { tidarr, prowlarr } = dbOps.getSettings().integrations;
-  assert.deepEqual(tidarr, {
-    enabled: true,
-    url: "http://tidarr.local:8484",
-    apiKey: "tidarr-key",
-    priority: 20,
-  });
+  const { prowlarr } = dbOps.getSettings().integrations;
   assert.equal(prowlarr?.indexers?.["1"]?.downloadClient, "nzbget");
   assert.equal(prowlarr?.indexers?.["2"]?.downloadClient, undefined);
+});
+
+test("an older app can't change or bring back a client that became a plugin", async () => {
+  const { postSettings } = captureSettingsRoutes();
+  const waiting = { enabled: true, url: "http://tidarr.local:8484", apiKey: "tidarr-key" };
+  for (const stored of [waiting, undefined]) {
+    const { integrations } = dbOps.getSettings();
+    dbOps.updateSettings({ integrations: { ...integrations, tidarr: stored } });
+    const saved = await postSettings({
+      integrations: { tidarr: { enabled: false, url: "", apiKey: "" } },
+    });
+    assert.equal(saved.statusCode, 200);
+    assert.deepEqual(dbOps.getSettings().integrations.tidarr, stored);
+  }
 });
 
 type SettingsBody = NonNullable<ReturnType<typeof dbOps.getSettings>>;

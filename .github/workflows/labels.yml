@@ -72,7 +72,13 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
-        run: gh issue edit "${ISSUE_NUMBER}" --repo "${GITHUB_REPOSITORY}" --remove-label waiting-on-user --add-label needs-triage
+          STATE_REASON: ${{ github.event.issue.state_reason }}
+        run: |
+          gh issue edit "${ISSUE_NUMBER}" --repo "${GITHUB_REPOSITORY}" --remove-label waiting-on-user --add-label needs-triage
+          # Authors can't reopen what the "Close unanswered issues" workflow closed.
+          if [ "${STATE_REASON}" = "not_planned" ]; then
+            gh issue reopen "${ISSUE_NUMBER}" --repo "${GITHUB_REPOSITORY}"
+          fi
 
   sync:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
