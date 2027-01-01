@@ -251,12 +251,10 @@ function startBackgroundWorkers({ logger = console }: { logger?: RuntimeLogger }
     jobTimeoutsMs: Object.fromEntries(listQueues().map((queue) => [queue.name, queue.timeoutMs])),
     findGroupsWithWork: (now) => findGroupsWithWork(now, logger),
     onMessage(message, _group, child) {
+      // A worker sends a heartbeat every few seconds, so this lasts as long as the download.
+      if (createdSupervisor.isRunningJob(downloadPipelineQueue.name)) keepAwake();
       if (message.type === "log") {
         writeLogEntry(message.entry);
-        return;
-      }
-      if (message.type === "job-started") {
-        if (message.queue === downloadPipelineQueue.name) keepAwake();
         return;
       }
       if (message.type === "queue-wake") {
