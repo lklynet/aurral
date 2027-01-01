@@ -34,8 +34,7 @@ import {
   orderAdvertisedQualityCandidates,
 } from "./qualityProfileModel.ts";
 import { getQualityProfile } from "./qualityProfile.ts";
-import { releaseIdentity } from "./tidarrClient.ts";
-import { isUsenetClientKey, type NzbSourceId } from "./usenetClientCommon.ts";
+import { isUsenetClientKey } from "./usenetClientCommon.ts";
 
 const MIN_CANDIDATES = 2;
 const MAX_CANDIDATES = 5;
@@ -156,7 +155,7 @@ function pendingDownload(id: string) {
   const at = id.indexOf(":");
   const key = id.slice(0, at);
   const nzbId = id.slice(at + 1);
-  if (at < 1 || !nzbId || !(key === "tidarr" || isUsenetClientKey(key)))
+  if (at < 1 || !nzbId || !isUsenetClientKey(key))
     throw new DownloadSourceError("this isn't one of its downloads");
   return { client: getUsenetClient(key), nzbId };
 }
@@ -209,12 +208,12 @@ async function cleanHandedOverDownload(
 
 const releaseTypes = (manifest: ReleaseManifest | null) => manifest?.secondaryTypes;
 
-function nzbSource(id: NzbSourceId) {
-  const tidarr = id === "tidarr";
-  const label = tidarr ? "Tidarr" : "Usenet";
-  const searchLabel = tidarr ? "Tidarr" : "Prowlarr";
-  const Failed = tidarr ? DownloadSourceError : DownloadFailedError;
+const releaseIdentity = (guid: string | null | undefined) =>
+  String(guid || "")
+    .trim()
+    .toLowerCase();
 
+function createUsenetSource() {
   async function search(
     album: AlbumQuery,
     {
@@ -240,13 +239,10 @@ function nzbSource(id: NzbSourceId) {
       }),
       secondaryTypes: releaseTypes(manifest),
     };
-    const indexers = tidarr
-      ? []
-      : (await prowlarrClient.getEnabledUsenetIndexers().catch(() => [])).filter(
-          (indexer) => indexer.musicSearch,
-        );
+    const indexers = (await prowlarrClient.getEnabledUsenetIndexers().catch(() => [])).filter(
+      (indexer) => indexer.musicSearch,
+    );
     const run = (query: string) => {
-      if (tidarr) return getDownloadClient("tidarr").search(query);
       if (isProwlarrMusicQuery(query)) {
         return prowlarrClient.search(query, { type: "music", indexers });
       }
@@ -258,15 +254,10 @@ function nzbSource(id: NzbSourceId) {
       upgrade: upgrade !== null,
       readName: (entry: { raw: { release: UsenetRelease } }) => entry.raw.release.title,
     };
-    // A release is the exact tracklist, so an album with another track count cannot fill it.
-    const trackCount = albumGrab ? album.tracks.length : 0;
-    const allowed = (release: UsenetRelease) =>
-      !denied.has(releaseIdentity(release.guid)) &&
-      (!trackCount || release.tracks == null || release.tracks === trackCount);
+    const allowed = (release: UsenetRelease) => !denied.has(releaseIdentity(release.guid));
     const found: UsenetRelease[] = [];
     const seen = new Set<string>();
     let lastError = "";
-    // Tidarr lists an album once per quality, and every listing downloads as the same item.
     const ordered = () => {
       const identities = new Set<string>();
       return orderAdvertisedQualityCandidates(
@@ -283,10 +274,10 @@ function nzbSource(id: NzbSourceId) {
     };
     const fetchQueryReleases = async (query: string) => {
       try {
-        return await searchResults.load(`${id}\0${query}`, () => run(query));
+        return await searchResults.load(query, () => run(query));
       } catch (error) {
         lastError = failure(error);
-        logger.warn("usenet", `${searchLabel} search failed`, { query, error: lastError });
+        logger.warn("usenet", "Prowlarr search failed", { query, error: lastError });
         return [];
       }
     };
@@ -300,24 +291,22 @@ function nzbSource(id: NzbSourceId) {
     }
     const candidates = selectRankedUsenetCandidates(ordered(), MAX_CANDIDATES);
     if (candidates.length === 0 && lastError && found.length === 0)
-      throw new DownloadSourceError(`${searchLabel} search failed: ${lastError}`);
+      throw new DownloadSourceError(`Prowlarr search failed: ${lastError}`);
     return candidates.map(({ raw, score, resolvedAlbumName }) =>
       albumResult(raw.release, resolvedAlbumName, album.artist || context.artistName, score),
     );
   }
 
   return {
-    id,
-    staging: id,
+    id: "usenet",
+    staging: "usenet",
     manualInput: { label: "Search text", placeholder: "Artist and album" },
     albums: {
       search,
       async manualSearch(album, track, input?: string) {
         const query = input || buildUsenetSearchQueries(track)[0];
         if (!query) throw new DownloadSourceError("Type a search text for this track");
-        const releases = tidarr
-          ? await getDownloadClient("tidarr").search(query)
-          : await prowlarrClient.search(query, { limit: MANUAL_RESULTS });
+        const releases = await prowlarrClient.search(query, { limit: MANUAL_RESULTS });
         return releases.map((release) =>
           albumResult(release, null, album.artist || track.artistName, 0),
         );
@@ -326,16 +315,12 @@ function nzbSource(id: NzbSourceId) {
         const parsed = v.safeParse(releaseData, result.data);
         if (!parsed.success) throw new DownloadSourceError("No Usenet release URL available");
         const release = parsed.output;
-        const indexerClient = tidarr
-          ? null
-          : prowlarrClient.getIndexerDownloadClient(release.indexerId);
-        const client = tidarr ? getDownloadClient("tidarr") : getUsenetClient(indexerClient);
+        const indexerClient = prowlarrClient.getIndexerDownloadClient(release.indexerId);
+        const client = getUsenetClient(indexerClient);
         if (indexerClient && !client.isConfigured())
           throw new DownloadSourceError(`${client.name} is not set up`);
         try {
-          const nzb = tidarr
-            ? await getDownloadClient("tidarr").fetchNzb(release.guid)
-            : await prowlarrClient.downloadNzb(release.downloadUrl, release);
+          const nzb = await prowlarrClient.downloadNzb(release.downloadUrl, release);
           const { nzbId } = await client.appendNzb({
             name: release.title,
             content: nzb,
@@ -363,20 +348,21 @@ function nzbSource(id: NzbSourceId) {
       if (!item) {
         const queued = await queueState({ client, nzbId });
         if (queued === "locked")
-          throw new Failed(`${label} download failed: the release needs a password`);
+          throw new DownloadFailedError("Usenet download failed: the release needs a password");
         if (queued) return { done: false };
         item = await client.getHistoryItem(nzbId);
-        if (!item)
-          throw new DownloadUnlistedError(`The ${label} download left the download client`);
+        if (!item) throw new DownloadUnlistedError("The Usenet download left the download client");
       }
       const state = historyState(item);
       if (state === "pending") return { done: false };
       if (state === "failed")
-        throw new Failed(`${label} download failed: ${item.Status || item.status || "failed"}`);
+        throw new DownloadFailedError(
+          `Usenet download failed: ${item.Status || item.status || "failed"}`,
+        );
       const files = await handOver(item, client.key, directory);
       await cleanHandedOverDownload({ client, nzbId }, item);
       if (files === 0)
-        throw new DownloadSourceError(`${label} download completed without audio files`);
+        throw new DownloadSourceError("Usenet download completed without audio files");
       return { done: true };
     },
     // A download is in flight while its client's queue lists it. One that
@@ -385,7 +371,7 @@ function nzbSource(id: NzbSourceId) {
     async inFlight(ids) {
       const clientKey = (id: string) => id.slice(0, Math.max(0, id.indexOf(":")));
       const byClient = Map.groupBy(
-        ids.filter((id) => clientKey(id) === "tidarr" || isUsenetClientKey(clientKey(id))),
+        ids.filter((id) => isUsenetClientKey(clientKey(id))),
         clientKey,
       );
       const named = await Promise.all(
@@ -424,7 +410,7 @@ type UsenetAlbumResult = {
   id: string;
   title: string;
   artist: string;
-  trackCount: number | null;
+  trackCount?: number | null;
   size?: number | null;
   indexer?: string | null;
   format?: string | null;
@@ -467,7 +453,6 @@ function albumResult(
     id: releaseIdentity(release.guid) || data.downloadUrl || title,
     title: album || title,
     artist: String(artist || "").trim() || title,
-    trackCount: release.tracks ?? null,
     size: release.size ?? null,
     indexer: data.indexer,
     format: tierFormatName(tier),
@@ -476,8 +461,7 @@ function albumResult(
   };
 }
 
-export const usenetSource = nzbSource("usenet");
-export const tidarrSource = nzbSource("tidarr");
+export const usenetSource = createUsenetSource();
 
 const legacyStep = v.looseObject({
   phase: v.string(),

@@ -178,6 +178,7 @@ export default defineConfig({
         files: [
           "frontend/src/components/Layout.tsx",
           "frontend/src/pages/Login.tsx",
+          "frontend/src/pages/PairPage.tsx",
           "frontend/src/pages/SsoComplete.tsx",
           "frontend/src/hosted/screens.tsx",
         ],
@@ -186,6 +187,10 @@ export default defineConfig({
       {
         files: ["backend/**", "lib/**", "scripts/**", "eden/**", ".tests/**"],
         rules: { "import/extensions": ["error", "always", { ignorePackages: true }] },
+      },
+      {
+        files: [".tests/**", "eden/journeys/**"],
+        rules: { "aurral/no-fixed-wait": "error" },
       },
       {
         files: ["backend/**"],

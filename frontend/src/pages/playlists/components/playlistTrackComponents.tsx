@@ -63,6 +63,7 @@ import {
   shouldShowAddToLibrary,
 } from "../../../utils/trackAvailability.ts";
 import type { PlaybackSource } from "../../../hooks/useAlbumTrackListToolbar";
+import { catalogSong } from "../../../utils/catalogSong.ts";
 import type { PlaylistTrackRow } from "../playlistPageUtils.ts";
 import type { StaticPlaylist } from "../../../utils/playlistStats.ts";
 
@@ -786,6 +787,7 @@ function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
     libraryTrackId:
       props.getTrackFavoriteId || isPlaylistPreview(track) ? null : track.libraryTrackId,
     favoriteId: props.getTrackFavoriteId?.(track),
+    favoriteSong: catalogSong(track),
     downloadStatus: download?.status,
     renderMenu: buildTrackRowMenu({
       download,

@@ -75,7 +75,7 @@ A service that needs another brings it along. `lidarr` starts `nzbget`, `prowlar
 
 ## What Eden doesn't cover
 
-- Tidarr and deemix, which download from paid accounts.
+- deemix and Tidarr, which are plugins and download from paid accounts.
 - Plex and Google sign-in, which need accounts with those companies.
 - Cover art and artist photos for music outside the Library load directly from the internet.
 - Playing videos. Eden finds a video for every track, but the browser loads its still and player from YouTube, which has no video with that ID.
@@ -98,7 +98,7 @@ pnpm eden test
 
 When a journey fails, check the last polling error, download and worker jobs, and log tails printed before cleanup. Rerun the printed command to reproduce it in a fresh lab.
 
-Journeys in `eden/journeys/*.eden.test.ts` can poll real services until a deadline. Keep unit and integration tests event driven. CI runs the full suite nightly and on changes to Eden itself. Selected integration changes run the relevant services on pull requests.
+Journeys in `eden/journeys/*.eden.test.ts` can poll real services until a deadline. Keep unit and integration tests event driven. CI runs the full suite nightly and on changes to Eden itself. Every pull request that changes the app runs the player journey, which has to pass before it merges. Selected integration changes run the relevant services on pull requests.
 
 ## Change the lab
 

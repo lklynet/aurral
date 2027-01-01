@@ -26,6 +26,7 @@ type Options = {
   version: string | null;
   compileCache: string | null;
   onChange: (state: LocalServerState) => void;
+  onKeepAwake: (on: boolean) => void;
 };
 
 const READY_TIMEOUT_MS = 3 * 60_000;
@@ -170,6 +171,12 @@ export function createLocalServer(options: Options) {
     server.stdout?.on("data", capture);
     server.stderr?.on("data", capture);
     server.once("close", () => log.end());
+    server.on("message", (message) => {
+      if (isRecord(message) && message.type === "aurral:keep-awake") {
+        options.onKeepAwake(message.on === true);
+      }
+    });
+    server.once("exit", () => options.onKeepAwake(false));
 
     const outcome = await Promise.race([
       waitUntilReady(server).then((ready) => ({ ready, exitCode: server.exitCode })),

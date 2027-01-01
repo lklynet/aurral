@@ -492,8 +492,11 @@ test("only the worker with an overdue job is terminated", async () => {
     });
     vi.advanceTimersByTime(20);
     assert.deepEqual([...killed], []);
+    assert.equal(supervisor.isRunningJob("playback"), true);
+    assert.equal(supervisor.isRunningJob("maintenance"), false);
     vi.advanceTimersByTime(45);
     assert.deepEqual(killed, ["playback"]);
+    assert.equal(supervisor.isRunningJob("playback"), false);
     assert.deepEqual(supervisor.getGroups(), ["playback", "maintenance"]);
     assert.deepEqual(errors, [
       '[BackgroundWorkers] playback playback job 42 timed out; running playback job 42 {"kind":"disposable"}; last memory 300 MB RSS, 200 MB heap; restarting its worker',

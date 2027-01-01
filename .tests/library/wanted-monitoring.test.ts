@@ -341,6 +341,38 @@ test("Wanted lists a cancelled download so it can be searched again", async () =
   assert.equal(getJob(cancelledAlbumTrack).status, "cancelled");
 });
 
+test("Stop watching takes any missing track off the list until it is asked for again", async () => {
+  const flow = createActiveFlow();
+  const inLibrary = await createLibraryJob({ state: "failed" });
+  const standalone = await createLibraryJob({ state: "failed", jobHasAlbum: false });
+  const cancelled = await createLibraryJob({ state: "cancelled", jobHasAlbum: false });
+  const inFlow = await createLibraryJob({ state: "failed", playlistType: flow.id });
+  const other = await createLibraryJob({ state: "failed" });
+  const missingIds = async () =>
+    (
+      await request<{ items: { id: string }[] }>("/api/playlists/wanted/page?view=missing")
+    ).items.map((job) => job.id);
+  const stopped = [inLibrary, standalone, cancelled, inFlow];
+  assert.deepEqual(new Set(await missingIds()), new Set([...stopped, other]));
+
+  for (const id of stopped)
+    await request(`/api/playlists/jobs/${id}/stop-watching`, { method: "POST" });
+  assert.deepEqual(await missingIds(), [other]);
+  // A cancelled job would also end the daily search for the album's other tracks.
+  assert.equal(getJob(inLibrary).status, "failed");
+  assert.equal(await searchAllMissing(), 1);
+  assert.equal(getJob(other).status, "pending");
+
+  const again = await fetch(`${baseUrl}/api/playlists/jobs/${other}/stop-watching`, {
+    method: "POST",
+  });
+  assert.equal(again.status, 409);
+
+  await request(`/api/playlists/jobs/${standalone}/retry`, { method: "POST" });
+  downloadTracker.setFailed(standalone, "No matching source result");
+  assert.deepEqual(await missingIds(), [standalone]);
+});
+
 test("Wanted leaves out a cancelled upgrade", async () => {
   const base = await createLibraryJob();
   const upgrade = downloadTracker.addUpgradeJob(getJob(base));

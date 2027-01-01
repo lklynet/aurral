@@ -12,6 +12,7 @@ import type { QueueEntry, QueueTrackInput } from "../utils/audioQueue";
 import { getTrackAlbumLink, getTrackArtistLink } from "../utils/searchNavigation";
 import { downloadMenuItem } from "./TrackDownloadStatus";
 import { ListMusic, Music, Plus, User } from "./icons";
+import { catalogSong } from "../utils/catalogSong";
 import { groupMenuItems, type LibraryMenuItem } from "./LibraryItemMenu";
 import type { MusicMenu } from "./MusicItemMenu";
 import type { TrackListRow } from "./TrackList";
@@ -240,6 +241,7 @@ export function useSongMenu(
     });
     return {
       downloadStatus: download?.status,
+      favoriteSong: catalogSong(track),
       menu: {
         items: groupMenuItems(
           queueItems(queueTrack, { source }),

@@ -214,7 +214,7 @@ test("original non-Latin tag contradictions block import even with matching file
     const outcome = await validateDownloadedTrackFile({
       request: { artistName: "X", trackName, durationMs: 200000 },
       filePath: `/staging/${trackName}.flac`,
-      source: "deemix",
+      source: "plugin:tapes",
       options: { parseFile: stubParseFile(stubParsed({ title, artist: "X" }, 200)) },
     });
     assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED, `${trackName}/${title}`);
@@ -234,7 +234,9 @@ test("only slskd's duplicate suffix is ignored when checking the downloaded titl
     });
   assert.equal((await validate("Get Lucky")).valid, true);
   assert.ok((await validate("Lose Yourself to Dance")).contradictions?.includes("filename-title"));
-  assert.ok((await validate("Get Lucky", "deemix")).contradictions?.includes("filename-title"));
+  assert.ok(
+    (await validate("Get Lucky", "plugin:tapes")).contradictions?.includes("filename-title"),
+  );
 });
 
 test("a non-Latin filename contradiction blocks matching original tags", async () => {
@@ -328,7 +330,7 @@ test("strong original tags and matching duration verify", async () => {
   const outcome = await validateDownloadedTrackFile({
     request: GET_LUCKY,
     filePath: "/staging/Get Lucky.flac",
-    source: "deemix",
+    source: "plugin:tapes",
     options: {
       parseFile: stubParseFile(
         stubParsed({
@@ -352,7 +354,7 @@ test("recording IDs differing only in case verify", async () => {
   const outcome = await validateDownloadedTrackFile({
     request: { ...GET_LUCKY, recordingMbid: "A1234567-0000-4000-8000-000000000000" },
     filePath: "/staging/Get Lucky.flac",
-    source: "deemix",
+    source: "plugin:tapes",
     options: {
       parseFile: stubParseFile(
         stubParsed({
@@ -370,7 +372,7 @@ test("a downloaded file tagged as a different album sibling is conflicted", asyn
   const outcome = await validateDownloadedTrackFile({
     request: { ...GET_LUCKY, trackNumber: 2, albumTrackTitles: ["Other Song", "Get Lucky"] },
     filePath: "/staging/Get Lucky.flac",
-    source: "deemix",
+    source: "plugin:tapes",
     options: {
       parseFile: stubParseFile(
         stubParsed({
@@ -489,7 +491,7 @@ test("conflicting embedded recording MBID is a hard conflict", async () => {
   const outcome = await validateDownloadedTrackFile({
     request: { ...GET_LUCKY, recordingMbid: "861f126e-c469-4513-8f7e-9f2d74e7cf36" },
     filePath: "/staging/Get Lucky.flac",
-    source: "deemix",
+    source: "plugin:tapes",
     options: {
       parseFile: stubParseFile(
         stubParsed({
@@ -508,7 +510,7 @@ test("trackMbid from a resolved download request is checked as recording identit
   const outcome = await validateDownloadedTrackFile({
     request: { ...GET_LUCKY, trackMbid: "861f126e-c469-4513-8f7e-9f2d74e7cf36" },
     filePath: "/staging/Get Lucky.flac",
-    source: "deemix",
+    source: "plugin:tapes",
     options: {
       parseFile: stubParseFile(
         stubParsed({
@@ -550,7 +552,7 @@ test("strong tags with a near duration go to review, a far one is another record
     validateDownloadedTrackFile({
       request: GET_LUCKY,
       filePath: "/staging/Get Lucky.flac",
-      source: "deemix",
+      source: "plugin:tapes",
       options: {
         parseFile: stubParseFile(
           stubParsed(
@@ -605,7 +607,7 @@ test("an exact title and artist allow another edition's length, a partial title 
     validateDownloadedTrackFile({
       request: GET_LUCKY,
       filePath: "/staging/Get Lucky.flac",
-      source: "deemix",
+      source: "plugin:tapes",
       options: { parseFile: stubParseFile(stubParsed(tags, durationSec)), strict },
     });
   const strongTags = { title: "Get Lucky", artist: "Daft Punk", album: "Random Access Memories" };
@@ -927,7 +929,7 @@ test("unreadable files fail", async () => {
   const outcome = await validateDownloadedTrackFile({
     request: GET_LUCKY,
     filePath: "/staging/corrupt.flac",
-    source: "deemix",
+    source: "plugin:tapes",
     options: {
       parseFile: async () => {
         throw new Error("EACCES");
@@ -942,7 +944,7 @@ test("native validation verifies original tags without a Python runtime", async 
   const outcome = await validateDownloadedTrackFile({
     request: GET_LUCKY,
     filePath: "/staging/Get Lucky.flac",
-    source: "deemix",
+    source: "plugin:tapes",
     options: {
       parseFile: stubParseFile(stubParsed({ title: "Get Lucky", artist: "Daft Punk" })),
     },
@@ -1031,7 +1033,7 @@ test("real tagged audio: correct recording verifies end to end", { skip: !hasFfm
   const outcome = await validateDownloadedTrackFile({
     request: { ...GET_LUCKY, durationMs: 4000 },
     filePath,
-    source: "deemix",
+    source: "plugin:tapes",
   });
   assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED);
   assert.equal((outcome.actualDurationMs ?? 0) > 3000, true);
@@ -1249,7 +1251,7 @@ test("release selection preserves identity diagnostics when no file is usable", 
   const selection = await selectVerifiedDownloadedFile({
     request: { ...GET_LUCKY, recordingMbid: "aa8bf4d6-ee95-4407-8f7b-2efb65240a23" },
     filePaths: ["/staging/Get Lucky.flac"],
-    source: "deemix",
+    source: "plugin:tapes",
     options: {
       parseFile: stubParseFile(
         stubParsed({
@@ -1466,7 +1468,7 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
   const imported = await validateDownloadedTrackFile({
     request,
     filePath,
-    source: "tidarr",
+    source: "plugin:tidarr",
     options: {
       isrcRecordingMbid: recording,
       parseFile: stubParseFile(
@@ -1499,7 +1501,7 @@ test("an unambiguous ISRC uses the full duration window, and an unresolved ISRC 
         recordingMbid: recording,
       },
       filePath: "/staging/01 First Song.flac",
-      source: "tidarr",
+      source: "plugin:tidarr",
       options: {
         release,
         isrcRecordingMbid,
@@ -1680,7 +1682,7 @@ test("one track of an album verifies from its ISRC without a whole-album import"
       albumTrackCount: 2,
     },
     filePaths: [filePath],
-    source: "tidarr",
+    source: "plugin:tidarr",
     options: {
       release: twoTrackRelease,
       parseFile: stubParseFile(
@@ -1714,7 +1716,7 @@ test("one track of an album verifies from its ISRC without a whole-album import"
       recordingMbid: ISRC_SECOND,
     },
     filePath,
-    source: "tidarr",
+    source: "plugin:tidarr",
     options: {
       isrcRecordingMbid: selection.isrcRecordingMbid,
       parseFile: stubParseFile(

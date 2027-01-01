@@ -364,21 +364,18 @@ test("removing every track drops a download the provider will not cancel", async
   const f = fixture(t, 2);
   const { getDownloadClient } =
     await import("../../backend/services/download/downloadClientSettings.ts");
-  const client = getDownloadClient("deemix");
+  const client = getDownloadClient("sabnzbd");
   vi.spyOn(client, "isConfigured").mockImplementation(() => true);
-  vi.spyOn(client, "getQueue").mockImplementation(async () => ({
-    "refused-provider-work": { status: "downloading" },
-  }));
-  vi.spyOn(client, "removeFromQueue").mockImplementation(async () => {
-    throw new Error("deemix refused");
+  vi.spyOn(client, "deleteQueueItem").mockImplementation(async () => {
+    throw new Error("SABnzbd refused");
   });
   downloadPipelineQueue.enqueue({
     jobId: requireFixture(f.jobs[0]).id,
     playlistId: f.source.id,
     playlistGeneration: 0,
     phase: "poll",
-    source: "deemix",
-    pendingId: "refused-provider-work",
+    source: "usenet",
+    pendingId: "sabnzbd:refused-provider-work",
   });
   const result = await execute({
     ownerUserId: f.user.id,
@@ -413,8 +410,8 @@ test("bulk leader removal hands its album download to an unselected held peer", 
     playlistId: "library",
     playlistGeneration: 0,
     phase: "poll",
-    source: "deemix",
-    pendingId: "album-work-needed-by-peer",
+    source: "usenet",
+    pendingId: "sabnzbd:album-work-needed-by-peer",
     albumGrab: true,
     albumGroupJobIds: f.jobs.map((job) => job.id),
   });
@@ -435,7 +432,7 @@ test("bulk leader removal hands its album download to an unselected held peer", 
   const payload = requireFixture(downloadPipelineQueue.list()[0]).payload;
   assert.ok(payload != null);
   assert.equal(payload.jobId, requireFixture(f.jobs[1]).id);
-  assert.equal(payload.pendingId, "album-work-needed-by-peer");
+  assert.equal(payload.pendingId, "sabnzbd:album-work-needed-by-peer");
   assert.equal(
     requireFixture(config.flowPlaylistConfig.getStaticPlaylist(f.source.id)).tracks.length,
     1,

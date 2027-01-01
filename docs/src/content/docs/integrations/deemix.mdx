@@ -1,29 +1,32 @@
 ---
 title: deemix
-description: Download tagged tracks and albums from Deezer through deemix.
+description: Download songs and albums from Deezer through deemix with a plugin.
 ---
 
-[deemix](https://github.com/bambanah/deemix) is a self-hosted Deezer downloader that outputs tagged files with cover art. Aurral connects to the deemix web server to grab tracks, albums, playlists, flows, and quality upgrades.
+[deemix](https://github.com/bambanah/deemix) downloads music from Deezer. The official deemix plugin adds it to your download sources. Aurral searches Deezer through it, checks the files deemix downloads, and moves them into your Library.
 
-Aurral never stores your Deezer ARL — sign in once in the deemix web UI and Aurral reuses that session.
+## Set up
 
-## Setup
+1. Run deemix and sign in to Deezer from its web UI. Aurral never sees your Deezer login.
+2. Mount deemix's download folder in Aurral, for example at `/deemix`. Aurral needs to write to it. Keep it apart from your Library folder.
+3. In **Settings > Plugins**, install **deemix** from **Available**.
+4. Open **deemix** and enter its URL, the folder as Aurral sees it, and a quality your Deezer plan includes. FLAC needs a lossless plan.
+5. Select **Test**, then turn the plugin on.
 
-1. Run deemix, open its web UI, and sign in with your ARL.
-2. Mount deemix's download folder into Aurral (same container path, or add a mapping in **Settings > Downloads > Remote path mappings** with **Applies to** set to **deemix**).
-3. Open **Settings > Downloads > Add source > deemix**, enter your **Server URL** (e.g. `http://localhost:6595`), and pick a **Bitrate** (default FLAC).
-4. Select **Test connection**, then **Add source**.
+If downloads finish in deemix but Aurral finds no music, check that both apps mount the same folder.
 
-:::tip
-Make sure your Deezer plan supports the bitrate you picked — FLAC needs a lossless plan, and MP3 320 needs a high-quality plan. **Test connection** will warn you if your bitrate is above your plan, since deemix won't automatically downgrade.
-:::
+## Songs and albums
 
-## How it works
+Songs download on their own. When you already have part of an album, only the missing songs download. Aurral asks deemix for upgrades only when the quality you chose beats your file.
 
-- Aurral looks for a matching Deezer album first and queues only the tracks you need (or the full album when you requested every track), skipping tracks unavailable in your region and falling back to your next download source.
-- Finished files are verified against your [Quality](/using/playlists/#quality) profile, tagged, and moved into your Library folder, then cleared from the deemix queue.
-- For quality upgrades, Aurral only asks deemix when your configured bitrate can actually beat the file you already have.
+When you [choose a download yourself](/using/activity/), you can also paste a link to a Deezer track.
 
-## Download source priority
+The plugin removes its own downloads from deemix once Aurral has the files, and leaves your other deemix downloads alone.
 
-See [Download source priority and fallback](/integrations/usenet/#download-source-priority-and-fallback).
+To change when Aurral tries deemix, see [Download source priority and fallback](/integrations/usenet/#download-source-priority-and-fallback).
+
+## If you used the built-in deemix
+
+deemix used to be built into Aurral. The first time a newer version starts, Aurral installs the plugin, fills in your old address, quality, priority, and folder, and turns it on. You don't need to do anything.
+
+Aurral downloads the plugin from GitHub and asks deemix where it saves its files. If either doesn't answer, it tries again every 15 minutes, and deemix stays off until it works.

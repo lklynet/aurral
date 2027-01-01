@@ -374,6 +374,7 @@ export class DownloadWorker {
         (job) =>
           wanted.has(job.playlistType) &&
           !job.upgradeForJobId &&
+          !job.unwatched &&
           !(job.status === "cancelled" && job.requestGroupId),
       );
     const isUnmonitored = indexUnmonitoredJobs(missing);
@@ -386,6 +387,7 @@ export class DownloadWorker {
           !job ||
           !isMissingJobStatus(job.status) ||
           job.upgradeForJobId ||
+          job.unwatched ||
           !wanted.has(job.playlistType) ||
           isUnmonitored(job)
         )

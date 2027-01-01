@@ -356,9 +356,9 @@ test("choosing a download for a review keeps the held file until the manual pick
     jobId,
     mode: "review",
     blockedAt: trackedJob(downloadTracker, jobId).completedAt,
-    sourceOption: { id: "deemix", source: "deemix", label: "deemix", input: null },
+    sourceOption: { id: "plugin:tapes", source: "plugin:tapes", label: "Tapes", input: null },
     query: "Artist Song",
-    found: [{ raw, selection: { source: "deemix", candidate: { raw } } }],
+    found: [{ raw, selection: { source: "plugin:tapes", candidate: { raw } } }],
   });
   const choose = () =>
     fetch(url + "/select", {
@@ -423,9 +423,9 @@ test("choosing a download for a blocked replacement or upgrade review queues the
     jobId: replacementJobId,
     mode: "review",
     blockedAt: trackedJob(downloadTracker, replacementJobId).completedAt,
-    sourceOption: { id: "deemix", source: "deemix", label: "deemix", input: null },
+    sourceOption: { id: "plugin:tapes", source: "plugin:tapes", label: "Tapes", input: null },
     query: "Dorothy Parker Tombstones",
-    found: [{ raw, selection: { source: "deemix", candidate: { raw } } }],
+    found: [{ raw, selection: { source: "plugin:tapes", candidate: { raw } } }],
   });
   const enqueue = vi.spyOn(downloadTracker, "enqueuePipeline").mockReturnValue(true);
   t.onTestFinished(() => {

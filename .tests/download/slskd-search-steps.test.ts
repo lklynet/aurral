@@ -619,7 +619,8 @@ async function startSoulseek(t: import("vite-plus/test").TestContext) {
     integrations: {
       ...originalSettings.integrations,
       slskd: { enabled: true, url: server.url },
-      deemix: { enabled: true, url: "http://127.0.0.1:9" },
+      prowlarr: { enabled: true, url: "http://127.0.0.1:9", apiKey: "disposable" },
+      nzbget: { enabled: true, url: "http://127.0.0.1:9" },
     },
   });
   vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
@@ -900,7 +901,7 @@ for (const phase of ["search", "download"]) {
       next = await processPipelinePayload(next);
     }
     assert.ok(next != null);
-    assert.equal(next.source, "deemix");
+    assert.equal(next.source, "usenet");
     assert.ok(next != null);
     assert.equal(next.phase, "search");
     assert.ok(

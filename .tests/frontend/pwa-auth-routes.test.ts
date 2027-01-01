@@ -186,7 +186,7 @@ test("isCacheableSpaNavigation leaves other apps on the same origin alone", () =
 
 test("every app route opens from the cached shell unless it must reach the server", async () => {
   const app = await readFile(new URL("../../frontend/src/App.tsx", import.meta.url), "utf8");
-  const networkOnly = new Set(["/sso", "/share", "/welcome"]);
+  const networkOnly = new Set(["/sso", "/share", "/welcome", "/pair"]);
   const roots = new Set(
     Array.from(app.matchAll(/\bpath="(\/[^/":]*)/g), (match) => match[1] ?? "").filter(
       (root) => !networkOnly.has(root),

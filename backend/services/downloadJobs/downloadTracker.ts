@@ -308,6 +308,7 @@ const selectMissingCandidatesStmt = db.prepare<[], WantedRow>(`
     UNION ALL
     SELECT rowid AS sort_rowid, ${wantedColumns} FROM ${JOBS_TABLE}
     WHERE status = 'cancelled' AND request_group_id IS NULL AND upgrade_for_job_id IS NULL
+      AND unwatched = 0
   )
   ORDER BY created_at DESC, sort_rowid DESC
 `);
@@ -788,6 +789,7 @@ const STORED_FIELDS = {
   upgradeForJobId: text("upgrade_for_job_id"),
   manualReplacementSearch: flag("manual_replacement_search"),
   sourceVideoId: text("source_video_id"),
+  unwatched: flag("unwatched"),
 };
 type StoredFields = {
   [Key in keyof typeof STORED_FIELDS]: ReturnType<(typeof STORED_FIELDS)[Key]["read"]>;
@@ -839,6 +841,7 @@ type RowOnlyJobKey =
   | "slskdBatchId"
   | "upgradeForJobId"
   | "manualReplacementSearch"
+  | "unwatched"
   | Extract<keyof StoredFields, `quality${string}`>;
 export type DownloadJob = Omit<RowJob, RowOnlyJobKey | keyof DownloadJobState> &
   Partial<Pick<RowJob, RowOnlyJobKey>> &
@@ -988,6 +991,7 @@ function columnsOfStatus(job: DownloadJob) {
     ...(!queued && { retry_cycle: 0 }),
     ...(!queued && !isHeldUpgrade(job) && { queue_rank: 0 }),
     ...(job.status === "done" && { active_attempt_id: null }),
+    ...(job.status !== "cancelled" && { unwatched: 0 }),
   };
 }
 
@@ -2206,8 +2210,20 @@ export class DownloadTracker {
   setCancelled(id: string) {
     const job = this.getJob(id);
     const active = ["pending", "downloading", "cancel_requested", "blocked"];
-    if (!job || (!isFailedTrackRequest(job) && !active.includes(job.status))) return false;
+    if (!job || !active.includes(job.status)) return false;
     return this._end(job, { status: "cancelled", startedAt: null, stagingPath: null });
+  }
+
+  // Keeps a missing track off Missing until it is asked for again.
+  stopWatching(id: string) {
+    const job = this.getJob(id);
+    if (!job || !isMissingJobStatus(job.status) || job.upgradeForJobId) return false;
+    return this._end(job, {
+      status: "cancelled",
+      unwatched: true,
+      startedAt: null,
+      stagingPath: null,
+    });
   }
 
   setDone(

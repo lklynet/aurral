@@ -10,7 +10,7 @@ import {
   pruneFinishedJobs,
   recoverAbandonedJobs,
 } from "./jobs/queue.ts";
-import "./jobs/queues.ts";
+import { downloadPipelineQueue } from "./jobs/queues.ts";
 import { runDueSchedules } from "./jobs/schedules.ts";
 import { enqueueStartupTasks } from "./jobs/startup.ts";
 import { getWorkerStatuses, isShuttingDown, registerShutdownHandler } from "./jobs/worker.ts";
@@ -21,6 +21,7 @@ import {
   requestDownloadOwner,
 } from "./downloadJobs/downloadOwnerClient.ts";
 import { runYtdlpCommand, ytdlpClient } from "./ytdlpClient.ts";
+import { keepAwake, keepAwakeDuringPlayback } from "./keepAwake.ts";
 import { configureMediaWorkerClient } from "./mediaWorkerClient.ts";
 import { createMediaWorkerRelay } from "./mediaWorkerRelay.ts";
 import type { WorkerMessage } from "./backgroundProcessSupervisor.ts";
@@ -225,6 +226,7 @@ function startBackgroundWorkers({ logger = console }: { logger?: RuntimeLogger }
     return false;
   }
   backgroundWorkersStarted = true;
+  keepAwakeDuringPlayback();
   import("./aurralHistoryRequests.ts")
     .then(({ syncProcessingActivityHistory }) => syncProcessingActivityHistory())
     .catch((error) => {
@@ -249,6 +251,8 @@ function startBackgroundWorkers({ logger = console }: { logger?: RuntimeLogger }
     jobTimeoutsMs: Object.fromEntries(listQueues().map((queue) => [queue.name, queue.timeoutMs])),
     findGroupsWithWork: (now) => findGroupsWithWork(now, logger),
     onMessage(message, _group, child) {
+      // A worker sends a heartbeat every few seconds, so this lasts as long as the download.
+      if (createdSupervisor.isRunningJob(downloadPipelineQueue.name)) keepAwake();
       if (message.type === "log") {
         writeLogEntry(message.entry);
         return;

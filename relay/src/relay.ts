@@ -761,6 +761,13 @@ export function createRelayServer(options: RelayOptions = {}) {
     if (frame.type === FRAME_STREAM_RST) handleHttpStreamReset(tunnel, frame.streamId, stream);
   }
 
+  function sendToClient(ws: WebSocket, data: string | Uint8Array) {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    // One WebSocket can't be paused through the tunnel, so a client that stopped reading is dropped.
+    if (ws.bufferedAmount > maxStreamResponseBytes) ws.terminate();
+    else ws.send(data);
+  }
+
   function handleWsStreamFrame(
     tunnel: ActiveTunnel,
     ws: WebSocket,
@@ -778,11 +785,11 @@ export function createRelayServer(options: RelayOptions = {}) {
       return;
     }
     if (frame.type === FRAME_WS_DATA_TEXT) {
-      if (stream.ws.readyState === WebSocket.OPEN) stream.ws.send(decodeTextPayload(frame.payload));
+      sendToClient(stream.ws, decodeTextPayload(frame.payload));
       return;
     }
     if (frame.type === FRAME_WS_DATA_BIN) {
-      if (stream.ws.readyState === WebSocket.OPEN) stream.ws.send(frame.payload);
+      sendToClient(stream.ws, frame.payload);
       return;
     }
     if (frame.type === FRAME_WS_CLOSE) {
@@ -979,6 +986,19 @@ export function createRelayServer(options: RelayOptions = {}) {
     return tunnel;
   }
 
+  function sendToTunnel(
+    tunnel: ActiveTunnel,
+    frame: Uint8Array,
+    source: IncomingMessage | WebSocket,
+  ) {
+    if (tunnel.ws.bufferedAmount + frame.byteLength > maxBufferedBytes) {
+      source.pause();
+      tunnel.ws.send(frame, () => source.resume());
+    } else {
+      tunnel.ws.send(frame);
+    }
+  }
+
   function forwardHttpRequestBody(tunnel: ActiveTunnel, streamId: number, req: IncomingMessage) {
     req.on("data", (chunk: Buffer) => {
       if (tunnel.ws.readyState !== WebSocket.OPEN) return;
@@ -987,12 +1007,7 @@ export function createRelayServer(options: RelayOptions = {}) {
         streamId,
         new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
       );
-      if (tunnel.ws.bufferedAmount + frame.byteLength > maxBufferedBytes) {
-        req.pause();
-        tunnel.ws.send(frame, () => req.resume());
-      } else {
-        tunnel.ws.send(frame);
-      }
+      sendToTunnel(tunnel, frame, req);
     });
     req.on("end", () => {
       if (tunnel.ws.readyState === WebSocket.OPEN && tunnel.streams.has(streamId)) {
@@ -1160,7 +1175,7 @@ export function createRelayServer(options: RelayOptions = {}) {
             bytes,
           );
           if (wsStream.accepted) {
-            tunnel.ws.send(encoded);
+            sendToTunnel(tunnel, encoded, clientWs);
           } else if (
             wsStream.pendingFrames.length < MAX_PENDING_WS_FRAMES &&
             wsStream.pendingBytes + encoded.byteLength <= MAX_PENDING_WS_BYTES

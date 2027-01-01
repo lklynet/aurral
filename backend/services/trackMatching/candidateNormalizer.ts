@@ -9,15 +9,6 @@ import { foldDiacritics, getNormalizedText } from "../providers/metadataRanking.
 import { isSilenceTrack } from "./titleText.ts";
 
 export const SOURCE_CAPABILITIES = {
-  deemix: {
-    structuredArtist: true,
-    structuredAlbum: true,
-    structuredDuration: true,
-    providerTrackId: true,
-    filename: false,
-    directoryContext: false,
-    releaseContext: false,
-  },
   ytdlp: {
     structuredArtist: false,
     structuredAlbum: false,

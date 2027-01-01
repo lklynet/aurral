@@ -57,6 +57,7 @@ import {
   startTouchSelection,
   type TrackSelectionState,
 } from "../utils/trackSelection.ts";
+import type { CatalogSong } from "../utils/catalogSong.ts";
 import { playlistDragProps } from "../utils/playlistDrag.ts";
 
 const SortableTrackList = lazy(() => import("./SortableTrackList.tsx"));
@@ -180,6 +181,7 @@ export type TrackListRow = TrackPlayback & {
   titleLink?: { to: To; state?: unknown } | null;
   libraryTrackId?: number | string | null;
   favoriteId?: string | null;
+  favoriteSong?: CatalogSong | null;
   cover?: TrackCoverField | null;
   artist?: TrackLinkField | null;
   album?: TrackLinkField | null;
@@ -1268,7 +1270,7 @@ export function TrackList(rawProps: TrackListProps) {
       >
         <TrackRowCells
           row={
-            (row.libraryTrackId != null || row.favoriteId) && !row.favorite
+            (row.libraryTrackId != null || row.favoriteId || row.favoriteSong) && !row.favorite
               ? { ...row, favorite: favoriteFor(row) }
               : row
           }

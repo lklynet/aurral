@@ -39,22 +39,23 @@ On a server with a public address, passwords and the setup link travel unencrypt
 | ----------------------- | ---------------------------------------------------------------------------- |
 | `aurral up`             | Runs Aurral in the background. Run it again to restart or to change options. |
 | `aurral down`           | Stops it, and stops it from starting by itself.                              |
+| `aurral status`         | Shows whether it's running in the background, and where to open it.          |
+| `aurral logs`           | Shows its latest messages. Add `--follow` to keep showing new ones.          |
 | `aurral serve`          | Runs it in this terminal until you press **Ctrl+C**.                         |
 | `aurral update`         | [Updates it](#update).                                                       |
 | `aurral reset-password` | [Resets the admin password](/admin/users/#reset-the-admin-password).         |
+| `aurral uninstall`      | [Removes it](#uninstall), and keeps your data and music.                     |
 
-On Linux, `aurral up` runs a systemd service in your own account. To follow its messages, run `journalctl --user -u aurral -f`. If your system doesn't use systemd, start `aurral serve` from the service manager it has.
+On Linux, `aurral up` runs a systemd service in your own account. If your system doesn't use systemd, start `aurral serve` from the service manager it has.
 
 ## On a Mac
 
 `aurral up` starts Aurral when you log in to the Mac, not when it turns on. For a Mac nobody sits at:
 
 - Turn on automatic login in **System Settings > Users & Groups**, so Aurral comes back after a restart.
-- Keep the Mac from sleeping in **System Settings > Energy**. Aurral can't answer while it sleeps.
+- Keep the Mac from sleeping in **System Settings > Energy**. Aurral keeps it awake while music plays or downloads, but can't answer once it sleeps.
 
 macOS may ask to let Aurral find devices on your network or open a folder. Allow both, or Aurral can't reach your other servers or your music.
-
-To follow its messages, run `tail -f ~/.aurral/aurral.log`.
 
 ## Options
 
@@ -96,8 +97,7 @@ aurral update 3.6.0
 ## Uninstall
 
 ```bash
-aurral down
-rm -rf ~/.aurral/versions ~/.aurral/current ~/.local/bin/aurral
+aurral uninstall
 ```
 
-Your data stays in `~/.aurral/data`. Your music stays in your Library folder.
+This stops Aurral and removes it. Your music stays in your Library folder, and your data stays in `~/.aurral/data`. If you install Aurral again, it picks up where you left off. To remove your data and settings too, delete `~/.aurral`.

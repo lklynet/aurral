@@ -2881,7 +2881,7 @@
       "cold": 4,
       "warm": 4
     },
-    "bytes": 12492,
+    "bytes": 10776,
     "scans": [
       "job_schedules",
       "jobs"

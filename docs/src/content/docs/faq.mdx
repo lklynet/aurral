@@ -25,7 +25,7 @@ Aurral manages its own Library, handles single tracks as well as full albums (wh
 
 ### "Isn't this just SoulSync?"
 
-No. SoulSync is a sync and download bridge for Soulseek. Aurral is a full music platform (as a desktop app or one Docker container): discovery, scheduled Flows, daily mixes, playlist imports (Spotify, YouTube Music, Last.fm, ListenBrainz, and M3U), multi-source downloads (`slskd`, Usenet, qBittorrent, Tidarr, deemix, `yt-dlp`, and plugins), quality verification and upgrades, tagging, multi-user accounts with friends, Blends, and shared friend libraries, a built-in player with synced lyrics, and a Subsonic API.
+No. SoulSync is a sync and download bridge for Soulseek. Aurral is a full music platform (as a desktop app or one Docker container): discovery, scheduled Flows, daily mixes, playlist imports (Spotify, YouTube Music, Last.fm, ListenBrainz, and M3U), multi-source downloads (`slskd`, Usenet, qBittorrent, `yt-dlp`, and plugins such as Tidarr and deemix), quality verification and upgrades, tagging, multi-user accounts with friends, Blends, and shared friend libraries, a built-in player with synced lyrics, and a Subsonic API.
 
 ### "Does it have [insert genre, e.g. gospel]?"
 
@@ -89,7 +89,7 @@ A 24/7 `slskd` server sharing a well-tagged library back to the network gives ma
 
 No. [yt-dlp](/integrations/ytdlp/) is enabled out of the box as the **lowest-priority download source** so a fresh install actually works in two minutes without configuring three extra services first.
 
-Aurral natively supports [slskd (Soulseek)](/integrations/slskd/), [Usenet (Prowlarr + SABnzbd/NZBGet)](/integrations/usenet/), [qBittorrent (via Prowlarr)](/integrations/qbittorrent/), [Tidarr](/integrations/tidarr/), [deemix](/integrations/deemix/), [Lidarr (via plugin)](/integrations/lidarr/), and custom download plugins.
+Aurral natively supports [slskd (Soulseek)](/integrations/slskd/), [Usenet (Prowlarr + SABnzbd/NZBGet)](/integrations/usenet/), [qBittorrent (via Prowlarr)](/integrations/qbittorrent/), [deemix (via plugin)](/integrations/deemix/), [Tidarr (via plugin)](/integrations/tidarr/), [Lidarr (via plugin)](/integrations/lidarr/), and custom download plugins.
 
 - The default quality profile is **Lossless** (prefers FLAC, upgrades up to FLAC standard).
 - Aurral never trusts filenames or search-result bitrates. It inspects the actual downloaded audio file's format, bitrate, bit depth, and sample rate before accepting it.

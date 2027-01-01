@@ -70,6 +70,42 @@ test.each([
   },
 );
 
+test("MusicBrainz searches pause after refusals while lookups keep working", async () => {
+  clearApiCaches();
+  const get = vi.spyOn(http, "get").mockImplementation(async (url) => {
+    if (!url.endsWith("/artist")) return { status: 200, statusText: "", headers: {}, data: {} };
+    throw new HttpError(
+      "Request failed with status code 503",
+      { method: "GET", url },
+      { response: { status: 503, statusText: "", headers: { "retry-after": "1" }, data: null } },
+    );
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  onTestFinished(() => {
+    get.mockRestore();
+    vi.useRealTimers();
+    clearApiCaches();
+  });
+  const settle = async (request: Promise<unknown>) => {
+    const answer = outcome(request);
+    await vi.runAllTimersAsync();
+    return answer;
+  };
+  const search = (query: string) => settle(musicbrainzGet(v.unknown(), "/artist", { query }));
+
+  await search("one");
+  assert.equal(await search("two"), "PAUSED");
+  assert.equal(await search("three"), "PAUSED");
+  assert.equal(get.mock.calls.length, 3);
+
+  assert.equal(await settle(musicbrainzGet(v.unknown(), "/artist/1", {})), null);
+  assert.equal(get.mock.calls.length, 4);
+
+  vi.advanceTimersByTime(61_000);
+  await search("four");
+  assert.equal(get.mock.calls.length, 6);
+});
+
 test("ListenBrainz pauses on a browser check and caches only the recovered response", async () => {
   clearApiCaches();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });

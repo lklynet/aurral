@@ -449,7 +449,12 @@ const recommendFromMap = async (tasteMap: TasteMap, context: RefreshContext) => 
   const { feedback, likedArtists, blockedArtists, excludedKeys } = readFeedback(user.id);
   const preferSaved = context.listeningSince != null;
   const history = await collectUserSeeds(user, feedback, existing, excludedKeys, preferSaved);
-  const taste = collectTasteArtists(user.id, { ...history, likedArtists, excludedKeys });
+  const taste = collectTasteArtists(user.id, {
+    ...history,
+    likedArtists,
+    excludedKeys,
+    recentShare: tasteMap.recentShare,
+  });
 
   progress("building_genres", "Building your genre and tag profile", 30);
   const sourceHealth: SourceHealth = { success: 0, failure: 0 };

@@ -50,7 +50,9 @@ import { deferForInactiveOwner } from "./downloadJobs/playlistOwnerStatus.ts";
 import { enqueueSlskdWait, mustWaitForSlskd } from "./downloadJobs/slskdSearchSlots.ts";
 import { discardHeldFile } from "./downloadJobs/reviewFiles.ts";
 import { processShareDownload } from "./shareLinks/download.ts";
+import { isMovedIntegration } from "./plugins/integrationMoves.ts";
 import { processPluginPipelinePayload } from "./plugins/pluginDownloadSource.ts";
+import { PLUGIN_SOURCE_PREFIX } from "./plugins/pluginStore.ts";
 import {
   discardSourceWork as discardContractSourceWork,
   isSourceContractStep,
@@ -58,9 +60,7 @@ import {
   type SourcePayload,
 } from "./download/sourcePipeline.ts";
 import { contractSource, nativeDownloadSource } from "./download/nativeSources.ts";
-import { isNzbSource } from "./usenetClientCommon.ts";
 import { removeLegacyUsenetDownload } from "./usenetSource.ts";
-import { removeLegacyDeemixDownload } from "./deemixSource.ts";
 import { recordTrackJobFailed, recordTrackJobWaiting } from "./aurralHistoryService.ts";
 import { SourceBusyError, type DownloadSource } from "./download/downloadSource.ts";
 import { finalizeQualityUpgradeFailure } from "./qualityUpgradeOutcome.ts";
@@ -92,11 +92,6 @@ export type PipelinePayload = PipelineStep &
     parked?: boolean;
     waitsForSlskd?: boolean;
   };
-
-const removeLegacyDownload = (payload: PipelinePayload) =>
-  isNzbSource(payload.source)
-    ? removeLegacyUsenetDownload(payload)
-    : payload.source === "deemix" && removeLegacyDeemixDownload(payload);
 
 type SourceFields = Partial<
   Pick<
@@ -709,7 +704,7 @@ async function resolveAlbumGrabReleaseStep(
 async function dispatchContractSourceStep(
   payload: Parameters<typeof processSourcePipelinePayload>[0],
 ): Promise<PipelinePayload | null> {
-  if (await removeLegacyDownload(payload)) {
+  if (payload.source === "usenet" && (await removeLegacyUsenetDownload(payload))) {
     return { ...payload, ...sourceSearchReset(), source: payload.source };
   }
   const native = nativeDownloadSource(payload.source);
@@ -790,7 +785,15 @@ async function handleMissingAlbumReleaseMbid(
   };
 }
 
-async function processSourcePayload(payload: PipelinePayload): Promise<PipelinePayload | null> {
+// A step queued while its source was built in searches again with the plugin that replaced it.
+function searchWithMovedSource(queued: PipelinePayload): PipelinePayload {
+  return isMovedIntegration(queued.source)
+    ? { ...queued, ...sourceSearchReset(), source: `${PLUGIN_SOURCE_PREFIX}${queued.source}` }
+    : queued;
+}
+
+async function processSourcePayload(queued: PipelinePayload): Promise<PipelinePayload | null> {
+  const payload = searchWithMovedSource(queued);
   if (!isPipelinePayloadActive(payload)) return cleanupInactivePipelinePayload(payload);
   if ((payload.workerExits ?? 0) >= MAX_WORKER_EXITS) {
     logger.warn("downloads", WORKER_EXITS_REASON, {

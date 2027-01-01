@@ -13,6 +13,17 @@ export const catalogFavorite = v.variant("kind", [
     artistName: name,
     artistId: v.nullish(mbid),
   }),
+  // The ID is the MusicBrainz recording ID, which also keys the song once the Library has it.
+  v.object({
+    kind: v.literal("song"),
+    id: mbid,
+    name,
+    artistName: name,
+    artistId: v.nullish(mbid),
+    albumName: v.nullish(name),
+    albumId: v.nullish(mbid),
+    durationMs: v.nullish(v.pipe(v.number(), v.integer(), v.minValue(0))),
+  }),
   v.object({
     kind: v.literal("playlist"),
     id: name,

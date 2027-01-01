@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
 import { resolveDownloadsSubpage } from "../../frontend/src/pages/Settings/sections/DownloadsSection.tsx";
-import { PathMappingDetail } from "../../frontend/src/pages/Settings/sections/downloads/PathMappings.tsx";
+import {
+  PathMappingDetail,
+  readPathMappings,
+} from "../../frontend/src/pages/Settings/sections/downloads/PathMappings.tsx";
 
 const subpage = (item: string | null, mapping: { index: number | null } | null) =>
   resolveDownloadsSubpage({
@@ -27,4 +30,10 @@ test("the edit mapping route opens the mapping form at that index", () => {
 
 test("an item without a mapping route still falls back to the Downloads page", () => {
   assert.equal(subpage("downloads", null), null);
+});
+
+test("a mapping for a source that isn't offered anymore keeps that source", () => {
+  const mapping = { source: "tidarr", remote: "/downloads", local: "/tidal" };
+  const settings = { pathMappings: [mapping] } as Parameters<typeof readPathMappings>[0];
+  assert.deepEqual(readPathMappings(settings), [mapping]);
 });

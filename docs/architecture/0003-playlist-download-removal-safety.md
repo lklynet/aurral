@@ -34,7 +34,7 @@ Treat playlist removal as a durable cancellation boundary.
 - Library-track deletion unlinks a file only when Aurral's Library folder holds it. Files in read-only folders stay in place.
 - A flow job whose file is a Library file outside `_flows/` only links that file. It is never the source of an upgrade or a replacement, and an upgrade it already owns finishes without deleting the file. Only the Library's own job replaces a Library file.
 - Library-track and album deletion remove the static playlist tracks that referenced the deleted library jobs, under each playlist's download locks. Quick and full library refreshes remove any remaining static playlist track whose referenced job no longer exists, so a failed or older deletion cannot leave a hidden track that still blocks adding the same song.
-- slskd submissions, album downloads from every download source, and downloads that a source hands to its client, like deemix's, use the import lock. Each handler records the provider ID before releasing the lock, and cancellation reads the current job metadata after it acquires the lock, so it always sees the ID to clean up.
+- slskd submissions, album downloads from every download source, and downloads that a source hands to its client, like a plugin's, use the import lock. Each handler records the provider ID before releasing the lock, and cancellation reads the current job metadata after it acquires the lock, so it always sees the ID to clean up.
 
 When a flow is created again with the same ID, Aurral advances the generation. Payloads from the removed flow remain invalid even if their queued jobs survive a restart.
 
@@ -53,13 +53,12 @@ A static playlist is a list of references to Library downloads. Adding a track c
 Aurral cancels provider work when the adapter exposes a verified operation:
 
 - slskd searches recorded durably or found in the pipeline payload are deleted; transfer IDs found in the pipeline payload are also deleted.
-- deemix queue items are removed.
 - SABnzbd and NZBGet queue and history deletion checks the response status. If the client reports that it removed nothing, Aurral confirms that the item is absent before treating cleanup as complete.
 - A source on the download source contract, like yt-dlp, qBittorrent, or a plugin, has its staging folder removed and is told to discard a pending download. A download running in Aurral, like yt-dlp's, stops within a second, and its step removes what it wrote.
 
 A provider that is disabled, unreachable, failing, or no longer knows the download never blocks a cancellation. Aurral logs a warning, leaves that work on the provider, and still removes its own jobs, files, and playlists. A user must always be able to cancel a download and remove what it was for, and a provider Aurral can't reach can't be cleaned up by waiting on it. An slskd search that could not be deleted stays recorded. Aurral tries it again the next time that job is cancelled, and at its next start once the job is gone.
 
-Aurral does not delete a source file merely because a Usenet provider reports its path. A path mapping can point into a shared library. The provider response does not prove that Aurral owns the file. deemix keeps no finished files, so Aurral moves them out of its folder when a download finishes, and copies one that sits in the Library folder or a read-only folder. Cancellation prevents import, while provider-specific cleanup handles work that Aurral can identify.
+Aurral does not delete a source file merely because a Usenet provider reports its path. A path mapping can point into a shared library. The provider response does not prove that Aurral owns the file. Cancellation prevents import, while provider-specific cleanup handles work that Aurral can identify.
 
 Subsonic playlist edits follow the static playlist rules above. A song the client removes leaves the playlist and keeps its file, so a client that removes songs and adds them back in a later request can still name them. If flow cleanup cannot be queued, Aurral restores only the cancellation markers created by that request; a failed flow disable also restores its previous enabled state.
 

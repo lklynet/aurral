@@ -37,10 +37,17 @@ async function loadFavorites(
   type: Filter,
   page: number,
   direction: "asc" | "desc",
+  songs: boolean,
   signal: AbortSignal,
 ) {
   const { pages, ...result } = await fetchFavoritePage(
-    { type, page: String(page), pageSize: String(LIBRARY_PAGE_SIZE), direction },
+    {
+      type,
+      page: String(page),
+      pageSize: String(LIBRARY_PAGE_SIZE),
+      direction,
+      songs: songs ? "1" : undefined,
+    },
     signal,
   );
   return {
@@ -138,7 +145,7 @@ function useFavoriteRows(
 }
 
 function useFavoritesView() {
-  const { user } = useAuth();
+  const { user, hasFeature } = useAuth();
   const [params, setParams] = useSearchParams();
   const type = favoriteFilter(params);
   const { grid, direction } = favoriteListParams(params, user?.id);
@@ -152,7 +159,8 @@ function useFavoritesView() {
   });
   const options = queryOptions({
     queryKey,
-    queryFn: ({ signal }) => loadFavorites(type, page, direction, signal),
+    queryFn: ({ signal }) =>
+      loadFavorites(type, page, direction, hasFeature("songFavorites"), signal),
   });
   const query = useQuery(options);
   const view = useLibraryViewData(query.data, false);

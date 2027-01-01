@@ -8,6 +8,7 @@ import {
   nativeTheme,
   net,
   powerMonitor,
+  powerSaveBlocker,
   screen,
   session,
   shell,
@@ -449,6 +450,16 @@ function start() {
   const emit = <K extends keyof DesktopEvents>(channel: K, payload: DesktopEvents[K]) =>
     window?.webContents.send(channel, payload);
 
+  let sleepBlocker: number | null = null;
+  const keepAwake = (on: boolean) => {
+    if (on) {
+      sleepBlocker ??= powerSaveBlocker.start("prevent-app-suspension");
+    } else if (sleepBlocker !== null) {
+      powerSaveBlocker.stop(sleepBlocker);
+      sleepBlocker = null;
+    }
+  };
+
   const server = createLocalServer({
     layout: serverLayout(),
     dataDir,
@@ -462,6 +473,7 @@ function start() {
       emit("server:changed", state);
       refreshTray();
     },
+    onKeepAwake: keepAwake,
   });
 
   const signIn = createSignIn({
