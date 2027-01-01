@@ -27,6 +27,7 @@ const [
   { api },
   { scrobbleConnectionStore },
   { logger },
+  { getTopFavoriteArtists },
 ] = await setupIsolatedBackend(
   "canonical-favorites-route",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -36,6 +37,7 @@ const [
   () => import("../../backend/routes/api.ts"),
   () => import("../../backend/services/scrobbleConnectionStore.ts"),
   () => import("../../backend/services/logger.ts"),
+  () => import("../../backend/services/discovery/favoriteArtists.ts"),
 );
 
 const {
@@ -558,4 +560,68 @@ test("Favorites pages interleave saves with playable music before paging and iso
   assert.deepEqual((await page("pageSize=2")).entries, first.entries);
   assert.equal(libraryService.getStarred(listener).song.length, 1);
   assert.equal((await page("type=playlists", library(user))).total, 0);
+});
+
+test("a song outside the Library stays a favorite without downloading and carries over once added", async () => {
+  const listener = userOps.getUserById(userOps.createUser("bookmarks", "hash")!.id)!;
+  const app = library(listener);
+  const song = {
+    kind: "song",
+    id: "66666666-6666-4666-8666-666666666666",
+    name: "Heard Once",
+    artistName: "New Artist",
+    artistId: "77777777-7777-4777-8777-777777777777",
+    albumName: "New Album",
+    albumId: "88888888-8888-4888-8888-888888888888",
+    durationMs: 180000,
+  } as const;
+  const save = (starred: boolean) =>
+    app.request("/discover/favorites", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ item: song, starred }),
+    });
+  const entries = async (query: string) => {
+    const response = await app.request("/library/favorites/page?" + query);
+    const data: InferResponseType<LibraryRoutes["favorites"]["page"]["$get"], 200> =
+      await response.json();
+    return data.entries;
+  };
+  const saved = async () => (await app.request("/discover/favorites")).json();
+
+  assert.equal((await save(true)).status, 200);
+  assert.deepEqual(await saved(), { keys: [`song:recording:${song.id}`], favorites: [] });
+  for (const type of ["all", "tracks"])
+    assert.deepEqual(await entries(`songs=1&type=${type}`), [{ kind: "catalog", item: song }]);
+  assert.deepEqual(await entries("songs=1&type=albums"), []);
+  assert.deepEqual(await entries("type=all"), [], "apps that never ask for songs don't get them");
+  assert.deepEqual(getTopFavoriteArtists(listener.id, 5), [
+    { artistName: song.artistName, mbid: song.artistId, playcount: 1 },
+  ]);
+  assert.equal(db.prepare("SELECT count(*) FROM download_jobs").pluck().get(), 0);
+  assert.equal(libraryService.getStarred(listener).song.length, 0);
+
+  const added = upsertLibraryTrack({
+    identityKey: `recording:${song.id}`,
+    mbid: song.id,
+    title: song.name,
+    artistName: song.artistName,
+  });
+  const album = db
+    .prepare<[], number>("SELECT id FROM library_albums WHERE identity_key = 'favorite-album'")
+    .pluck()
+    .get()!;
+  linkLibraryAlbumTrack({ albumId: album, trackId: added.id, trackNumber: 9 });
+  upsertLibraryMediaFile({
+    trackId: added.id,
+    source: "aurral",
+    path: "/library/New Artist/New Album/09 Heard Once.flac",
+    format: "flac",
+    available: true,
+  });
+  assert.deepEqual(await entries("songs=1"), [{ kind: "tracks", id: added.id }]);
+  assert.equal(libraryService.getStarred(listener).song.length, 1);
+
+  assert.equal((await save(false)).status, 200);
+  assert.deepEqual(await entries("songs=1"), []);
 });

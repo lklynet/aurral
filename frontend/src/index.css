@@ -9678,7 +9678,7 @@ button.playlist-detail__cover {
 
 @container (min-width: 31rem) {
   .global-player__save-slot {
-    width: 2rem;
+    min-width: 2rem;
   }
 }
 

@@ -22,7 +22,7 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useSwipeToRemove } from "../hooks/useSwipeToRemove.ts";
 import { queueEntryToSong, useSongMenu } from "./TrackActions";
 import type { FavoriteControl } from "./FavoriteButton";
-import { useTrackFavorites } from "../hooks/useTrackFavorites";
+import { useTrackFavorites, queueFavorite } from "../hooks/useTrackFavorites";
 import {
   useAudioQueue,
   useAudioQueueActions,
@@ -292,7 +292,7 @@ const QueueList = memo(function QueueList({ entries, className = "", onReorder }
 
   const virtualItems = windowed ? virtualizer.getVirtualItems() : [];
   const visibleIndexes = windowed ? virtualItems.map((item) => item.index) : undefined;
-  const tracks = useMemo(() => entries.map(({ track }) => track), [entries]);
+  const tracks = useMemo(() => entries.map(({ track }) => queueFavorite(track)), [entries]);
   const favoriteFor = useTrackFavorites(tracks, visibleIndexes);
   const phone = useMediaQuery("(max-width: 767px)");
   useSwipeToRemove(listNode, { enabled: phone, onRemove: removeFromQueue });
@@ -355,11 +355,7 @@ const QueueList = memo(function QueueList({ entries, className = "", onReorder }
                   pinnedTop={pinned?.index === item.index ? pinned.start - scrollMargin : undefined}
                   addedBy={addedByEntryId.get(entry.track.entryId)}
                   menu={menuFor(entry.track)}
-                  favorite={
-                    entry.track.isPreview && !entry.track.favoriteId
-                      ? null
-                      : favoriteFor(entry.track)
-                  }
+                  favorite={favoriteFor(queueFavorite(entry.track))}
                   onPlay={skipTo}
                   onRemove={removeFromQueue}
                 />
@@ -372,9 +368,7 @@ const QueueList = memo(function QueueList({ entries, className = "", onReorder }
                 queueIndex={entry.index}
                 addedBy={addedByEntryId.get(entry.track.entryId)}
                 menu={menuFor(entry.track)}
-                favorite={
-                  entry.track.isPreview && !entry.track.favoriteId ? null : favoriteFor(entry.track)
-                }
+                favorite={favoriteFor(queueFavorite(entry.track))}
                 onPlay={skipTo}
                 onRemove={removeFromQueue}
               />
