@@ -77,7 +77,10 @@ const list = db.prepare<
  FROM subsonic_stars s
  LEFT JOIN library_artists ar ON s.entity_kind='artist' AND ar.identity_key=s.entity_key
  LEFT JOIN library_albums al ON s.entity_kind='album' AND al.identity_key=s.entity_key
- WHERE s.user_id=? AND s.entity_kind IN ('artist','album','playlist')
+ WHERE s.user_id=? AND (
+   s.entity_kind IN ('artist','album','playlist')
+   OR (s.entity_kind='song' AND s.catalog_json IS NOT NULL)
+ )
  ORDER BY s.created_at DESC
 `);
 export function getCatalogFavorites(userId: number) {
@@ -85,7 +88,7 @@ export function getCatalogFavorites(userId: number) {
   const favorites: CatalogFavorite[] = [];
   for (const row of list.all(userId)) {
     keys.push(row.entity_kind + ":" + row.entity_key);
-    if (row.owned || !row.catalog_json) continue;
+    if (row.owned || !row.catalog_json || row.entity_kind === "song") continue;
     const item = readFavorite(row.catalog_json);
     if (item) favorites.push(item);
   }

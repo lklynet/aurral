@@ -40,6 +40,7 @@ import { MusicCard } from "../components/MusicCard";
 import { ChartAlbumsRail } from "./ChartCards";
 import "./TrendingPage.css";
 import StatePanel from "../components/StatePanel";
+import { catalogSong } from "../utils/catalogSong";
 import {
   TRENDING_REGION_CHOICES,
   WORLDWIDE_REGION,
@@ -333,6 +334,7 @@ function TrendingTopSongsSection({
             favorite: favoriteFor({
               libraryTrackId: track.libraryTrackId,
               title: track.trackName,
+              favoriteSong: catalogSong(track),
             }),
             ...menuFor(track, queueTrack),
           }))}
@@ -478,6 +480,7 @@ function TrendingChartsBody({
           favorite={favoriteFor({
             libraryTrackId: leadTrack.libraryTrackId,
             title: leadTrack.trackName,
+            favoriteSong: catalogSong(leadTrack),
           })}
           menu={menuFor(leadTrack, leadSong)}
         />

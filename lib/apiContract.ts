@@ -37,6 +37,7 @@ export const API_FEATURES = [
   "activityActions",
   "trackRetries",
   "stopWatchingMissing",
+  "songFavorites",
   "friendLibraries",
   "streamMp4",
   "historyRetryAll",

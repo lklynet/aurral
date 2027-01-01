@@ -15,9 +15,21 @@ type Entry = { kind: Kind; id: number } | { kind: "catalog"; item: CatalogFavori
 type Options = {
   type: (typeof FAVORITE_FILTERS)[number];
   direction: "asc" | "desc";
+  songs?: "1";
   page?: string;
   pageSize?: string;
 };
+
+function catalogRows(userId: number, { type, songs }: Options, playable: Set<string>) {
+  return savedCatalogItems(userId, playable).flatMap(({ item, time }) => {
+    // Apps from before song favorites don't know the kind, so a client asks for it.
+    if (item.kind === "song" && !songs) return [];
+    const filter = item.kind === "song" ? "tracks" : item.kind + "s";
+    return type === "all" || type === filter
+      ? [{ time, entry: { kind: "catalog" as const, item } }]
+      : [];
+  });
+}
 
 function favoriteRows(user: RequestUser, options: Options) {
   const { keys, favorites } = getLibraryStars(user);
@@ -35,12 +47,7 @@ function favoriteRows(user: RequestUser, options: Options) {
       rows.push({ time, entry: { kind, id } });
     }
   }
-  if (options.type !== "tracks") {
-    for (const { item, time } of savedCatalogItems(user.id, playable)) {
-      if (options.type === "all" || options.type === item.kind + "s")
-        rows.push({ time, entry: { kind: "catalog", item } });
-    }
-  }
+  rows.push(...catalogRows(user.id, options, playable));
   return { keys, rows, trackTotal };
 }
 

@@ -21,7 +21,7 @@ function artwork(item: CatalogFavorite & { image?: string }) {
   if (item.kind === "artist")
     return selectBestArtistImage(cachedArtist(item.id)?.images ?? [])?.url;
   if (item.kind === "album") return cachedAlbum(item.id)?.cover;
-  return item.artworkUrl;
+  return item.kind === "playlist" ? item.artworkUrl : null;
 }
 
 function saveFeedback(change: (current: DiscoveryFeedbackEntry[]) => DiscoveryFeedbackEntry[]) {

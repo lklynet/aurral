@@ -30,6 +30,7 @@ import type { useLibraryActions } from "../library/useLibraryActions.tsx";
 import type { PlaylistSelection } from "../../components/TrackPlaylistMenu";
 import { groupMenuItems } from "../../components/LibraryItemMenu";
 import type { MusicMenu } from "../../components/MusicItemMenu";
+import { catalogSong } from "../../utils/catalogSong.ts";
 import { trackCountLabel } from "../../utils/playlistTrackChanges.ts";
 import { releasePlaylistTrack, releaseTrackPayload } from "../../utils/releasePlaylistTracks.ts";
 import { reserveUniquePlaylistName } from "../../utils/staticPlaylists.ts";
@@ -319,6 +320,7 @@ export function useReleaseTracks({
       missing: !isOwned,
       ...preview.previewPlayback(track, index),
       downloadStatus: download?.status,
+      favoriteSong: catalogSong({ ...membershipTrack, libraryOwned: isOwned }),
       trailing: isOwned ? (
         <OwnedTrackMark />
       ) : (

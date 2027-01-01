@@ -82,6 +82,25 @@ export function useCatalogFavoriteChange(key = "") {
   };
 }
 
+export function useCatalogFavoriteControls(enabled: boolean) {
+  const { mutate } = useCatalogFavoriteChange();
+  const { pending } = useFavoriteChanges();
+  const { data, isError, refetch } = useCatalogFavorites(enabled);
+  return (item: CatalogFavorite) => {
+    const key = favoriteKey(item);
+    const saving = pending.find((change) => change?.id === key);
+    const active = saving?.starred ?? Boolean(data?.keys.has(key));
+    return {
+      active,
+      pending: Boolean(saving) || (!data && !isError),
+      onToggle: (source?: "menu") => {
+        if (!data) void refetch();
+        else if (!saving) mutate({ item, starred: !active }, source);
+      },
+    };
+  };
+}
+
 export function useCatalogFavorite(item: CatalogFavorite | null, image?: string | null) {
   const key = item ? favoriteKey(item) : "";
   const { mutate, isPending, saving } = useCatalogFavoriteChange(key);

@@ -468,6 +468,10 @@ function showPreviewAction(action: DownloadAction | null) {
   return Boolean(action?.status);
 }
 
+// A song already in one of your playlists shows its heart until its download needs attention.
+const showPreviewDownload = (track: QueueTrack, action: DownloadAction | null) =>
+  track.isPreview && (!track.favoriteId || showPreviewAction(action));
+
 function MiniPreviewAction({
   action,
   visible,
@@ -638,7 +642,7 @@ function NowPlayingSheetMeta({
             {currentTrack.title}
           </PlayerOriginLink>
         </h2>
-        {currentTrack.isPreview && (!favorite || showPreviewAction(downloadAction)) ? (
+        {showPreviewDownload(currentTrack, downloadAction) ? (
           <PreviewDownloadButton
             action={downloadAction}
             className="global-player__preview-download"
@@ -648,7 +652,7 @@ function NowPlayingSheetMeta({
           <button
             type="button"
             className={`now-playing__icon-button now-playing__favorite${favorite.active ? " is-active" : ""}`}
-            onClick={() => void favorite.onToggle()}
+            onClick={() => favorite.onToggle()}
             disabled={favorite.pending}
             aria-pressed={favorite.active}
             aria-label={favoriteLabel}
@@ -1081,39 +1085,37 @@ function DesktopPlayerTrackInfo({
 }
 
 function DesktopPlayerSaveOrFavorite({
-  isPreview,
+  track,
   downloadAction,
   favorite,
 }: {
-  isPreview: boolean;
+  track: QueueTrack;
   downloadAction: DownloadAction | null;
   favorite: PlayerFavoriteState;
 }) {
-  if (isPreview && (!favorite || showPreviewAction(downloadAction))) {
-    return (
-      <PreviewDownloadButton
-        action={downloadAction}
-        className="btn btn-secondary btn-sm btn-icon global-player__control"
-        tooltipPlacement="top"
-      />
-    );
-  }
-  const active = Boolean(favorite?.active);
-  let label = "Only Library tracks can be favorites";
-  if (favorite) {
-    label = favoriteActionLabel(active);
-  }
-  return (
-    <TooltipButton
+  const download = showPreviewDownload(track, downloadAction) && (
+    <PreviewDownloadButton
+      action={downloadAction}
+      className="btn btn-secondary btn-sm btn-icon global-player__control"
       tooltipPlacement="top"
-      label={label}
-      aria-pressed={active}
-      onClick={favorite ? () => void favorite.onToggle() : undefined}
-      disabled={!favorite || favorite.pending}
-      className={`btn btn-secondary btn-sm btn-icon global-player__control global-player__favorite${active ? " is-active" : ""}`}
-    >
-      <Heart className="artist-icon-sm" fill={active ? "currentColor" : "none"} />
-    </TooltipButton>
+    />
+  );
+  if (track.isPreview && !favorite) return download;
+  const active = Boolean(favorite?.active);
+  return (
+    <>
+      {download}
+      <TooltipButton
+        tooltipPlacement="top"
+        label={favorite ? favoriteActionLabel(active) : "This track can’t be a favorite"}
+        aria-pressed={active}
+        onClick={favorite ? () => favorite.onToggle() : undefined}
+        disabled={!favorite || favorite.pending}
+        className={`btn btn-secondary btn-sm btn-icon global-player__control global-player__favorite${active ? " is-active" : ""}`}
+      >
+        <Heart className="artist-icon-sm" fill={active ? "currentColor" : "none"} />
+      </TooltipButton>
+    </>
   );
 }
 
@@ -1164,14 +1166,14 @@ function DesktopTransport({ compact = false }: { compact?: boolean }) {
 }
 
 function DesktopPlayerControls({
-  isPreview,
+  track,
   repeatMode,
   favorite,
   downloadAction,
   onStop,
   onToggleRepeat,
 }: {
-  isPreview: boolean;
+  track: QueueTrack;
   repeatMode: RepeatMode;
   favorite: PlayerFavoriteState;
   downloadAction: DownloadAction | null;
@@ -1200,7 +1202,7 @@ function DesktopPlayerControls({
       </TooltipButton>
       <span className="global-player__save-slot">
         <DesktopPlayerSaveOrFavorite
-          isPreview={isPreview}
+          track={track}
           downloadAction={downloadAction}
           favorite={favorite}
         />
@@ -1257,7 +1259,7 @@ function DesktopPlayerBar({
 
       <div className="global-player__main">
         <DesktopPlayerControls
-          isPreview={Boolean(currentTrack.isPreview)}
+          track={currentTrack}
           repeatMode={repeatMode}
           favorite={favorite}
           downloadAction={downloadAction}
