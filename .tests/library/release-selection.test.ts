@@ -134,3 +134,26 @@ test("translated editions with a local bonus song do not outvote the album's own
   assert.equal(selectAlbumRelease({ title, releases })?.title, title);
   assert.equal(selectAlbumRelease({ title: "Another title", releases })?.tracks.length, 4);
 });
+
+test("translated editions do not outvote the original when the album shows its English title", () => {
+  const edition = (id: string, title: string, nativeTitle: string, tracks: number) => ({
+    ...fixtureRelease({
+      id,
+      format: "CD",
+      discs: 1,
+      lengths: Array.from({ length: tracks }, () => 180000),
+    }),
+    title,
+    nativeTitle,
+  });
+  const album = {
+    title: "First Love",
+    nativeTitle: "初恋",
+    releases: [
+      edition("original", "First Love", "初恋", 3),
+      edition("korean", "First Love", "첫사랑", 4),
+      edition("korean-reissue", "First Love", "첫사랑", 4),
+    ],
+  };
+  assert.equal(selectAlbumRelease(album)?.id, "original");
+});

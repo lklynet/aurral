@@ -1,5 +1,6 @@
 import { db } from "../config/db-sqlite.ts";
 import type { LibraryAlbumsRow } from "../db/rows.ts";
+import { isVariousArtistsCredit } from "../../lib/artistCredit.ts";
 import createCache from "./apiClients/simpleCache.ts";
 import { getAlbumByMbid, isMetadataNotFoundError } from "./providers/metadataProvider.ts";
 import { invalidateLibraryQueryCache } from "./libraryQueryService.ts";
@@ -302,4 +303,14 @@ function chooseRelease(group: NormalizedAlbum, groupMbid: string, job: ResolverJ
   }
   const held = holdingRelease(group, job);
   return held ? holding(group, held, job) : null;
+}
+
+// A compilation's tracks name their own artists, since the album names none.
+export function albumTrackArtistNameFor(group: NormalizedAlbum) {
+  const artists = new Map<string | null | undefined, string>(
+    group.artists.map((artist) => [artist.id, artist.name]),
+  );
+  const compilation = isVariousArtistsCredit(artists.get(group.artistId), group.artistId);
+  return (track: { artistId?: string | null }) =>
+    (compilation && artists.get(track.artistId)) || null;
 }

@@ -123,6 +123,7 @@ export function CollectionPlayButtons({
 interface CollectionHeaderProps {
   cover: ReactNode;
   title: ReactNode;
+  nativeTitle?: string | null;
   subtitle?: ReactNode;
   meta?: ReactNode;
   status?: ReactNode;
@@ -131,9 +132,22 @@ interface CollectionHeaderProps {
   embedded?: boolean;
 }
 
+export function NativeName({
+  name,
+  shown,
+  className,
+}: {
+  name: string | null | undefined;
+  shown: ReactNode;
+  className: string;
+}) {
+  return name && name !== shown ? <p className={className}>{name}</p> : null;
+}
+
 export function CollectionHeader({
   cover,
   title,
+  nativeTitle,
   subtitle,
   meta,
   status,
@@ -162,6 +176,7 @@ export function CollectionHeader({
       <div className="native-library-detail__body">
         <div className="collection-header__info">
           <Title className="collection-header__title">{title}</Title>
+          <NativeName name={nativeTitle} shown={title} className="collection-header__native" />
           {subtitleNode}
           {meta ? <p className="native-library-detail__meta">{meta}</p> : null}
           {status}

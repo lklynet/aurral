@@ -30,6 +30,8 @@ export interface LibraryMetadata {
   albumType?: string | null;
   releaseType?: string | null;
   disambiguation?: string | null;
+  nativeName?: string | null;
+  nativeTitle?: string | null;
   secondaryTypes?: string[];
   edition?: string;
   requestedRelease?: string | null;
@@ -113,6 +115,8 @@ const NULLABLE_STRING_KEY_SET = new Set<string>([
   "albumType",
   "releaseType",
   "disambiguation",
+  "nativeName",
+  "nativeTitle",
   "requestedRelease",
 ]);
 

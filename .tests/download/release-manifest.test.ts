@@ -881,6 +881,34 @@ test("editions include pseudo-releases separately from official pressings withou
   assert.equal(editionOf(editions, enPseudo)?.id, "en-pseudo");
 });
 
+test("a release answers to its original names, so files in either language match", () => {
+  const manifest = toReleaseManifest(
+    {
+      id: GROUP,
+      title: "First Love",
+      nativeTitle: "初恋",
+      artists: [{ id: "band", name: "Hikaru Utada", aliases: ["宇多田ヒカル"] }],
+    },
+    {
+      id: "japanese-cd",
+      title: "First Love",
+      nativeTitle: "初恋",
+      tracks: [
+        { ...track("The Way", "way", 1, 210000), nativeTitle: "道" },
+        track("Automatic", "automatic", 2, 210000),
+      ],
+    },
+  );
+  assert.deepEqual(manifest?.albumAliases, ["初恋"]);
+  assert.deepEqual(
+    manifest?.tracks.map((entry) => [entry.title, entry.titleAliases, entry.artistAliases]),
+    [
+      ["The Way", ["道"], ["宇多田ヒカル"]],
+      ["Automatic", undefined, ["宇多田ヒカル"]],
+    ],
+  );
+});
+
 test("unavailable metadata leaves the request unresolved instead of guessing a tracklist from the jobs", async (t) => {
   await stubMetadata(t, []);
   assert.equal(

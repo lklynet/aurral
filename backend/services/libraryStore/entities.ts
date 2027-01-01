@@ -32,6 +32,9 @@ import type {
   LibraryTracksRow,
 } from "../../db/rows.ts";
 import {
+  albumNames,
+  artistNameKeys,
+  artistNames,
   buildFallbackIdentityKey,
   buildIdentityKey,
   bumpResolvedArtistsVersion,
@@ -54,6 +57,7 @@ import {
   removeScanResolvedArtist,
   resolveManualIdentityKey,
   stringify,
+  trackNames,
 } from "./core.ts";
 
 type ArtistIdentity = Pick<LibraryArtistsRow, "id" | "identity_key">;
@@ -300,9 +304,7 @@ export function hasLibraryArtistByKey(identityKey: string | null) {
 
 function isLiveResolvedArtistForKey(row: LibraryArtistsRow, fallbackKey: string) {
   return Boolean(
-    row.mbid &&
-    MBID_PATTERN.test(row.mbid) &&
-    buildFallbackIdentityKey("artist", row.name) === fallbackKey,
+    row.mbid && MBID_PATTERN.test(row.mbid) && artistNameKeys(row).includes(fallbackKey),
   );
 }
 
@@ -336,7 +338,7 @@ function findResolvedArtistByName(fallbackKey: string | null, artistName: string
   if (exact.length === 1) return exact[0] ?? null;
   const matches = selectResolvedArtistsForLookupStmt
     .all(MBID_GLOB)
-    .filter((row) => buildFallbackIdentityKey("artist", row.name) === fallbackKey);
+    .filter((row) => fallbackKey !== null && artistNameKeys(row).includes(fallbackKey));
   return matches.length === 1 ? (matches[0] ?? null) : null;
 }
 
@@ -679,6 +681,33 @@ function finalizeUpsertedAlbum(
   syncAlbumSearchOnce(upserted.id, searchFieldsChanged);
 }
 
+// Files tagged with the original name keep saying it. The Library already knows
+// that name, so the row stays under the one it has.
+const keepName = ([current = "", ...others]: string[], incoming: string) =>
+  others.some((name) => isSameLibraryName(name, incoming)) ? current : incoming;
+
+const artistsNamedStmt = db.prepare<[string], Pick<LibraryArtistsRow, "name" | "metadata_json">>(
+  "SELECT name, metadata_json FROM library_artists WHERE name = ? COLLATE NOCASE",
+);
+
+function keepCreditName(current: string | null, incoming: string | null) {
+  if (!current || !incoming || current === incoming) return incoming;
+  const known = artistsNamedStmt
+    .all(current)
+    .some((artist) => keepName(artistNames(artist), incoming) !== incoming);
+  return known ? current : incoming;
+}
+
+function keepAlbumNames(
+  existing: LibraryAlbumsRow,
+  given: { albumTitle: string; albumArtistName: string | null },
+) {
+  return {
+    albumTitle: keepName(albumNames(existing), given.albumTitle),
+    albumArtistName: keepCreditName(existing.album_artist, given.albumArtistName),
+  };
+}
+
 export function upsertLibraryAlbum(options: {
   identityKey: string | null;
   mbid?: string | null;
@@ -693,19 +722,19 @@ export function upsertLibraryAlbum(options: {
   const timestamp = now();
   const {
     key,
-    albumTitle,
     numericArtistId,
     albumMbid,
     albumReleaseGroupMbid,
-    albumArtistName,
     albumReleaseDate,
     metadata,
     syncSearch,
     metadataText,
+    ...given
   } = normalizeAlbumUpsertInput(options);
 
   const { row, changed, created } = runInTransaction(() => {
     const existing = selectAlbumByKeyStmt.get(key);
+    const { albumTitle, albumArtistName } = existing ? keepAlbumNames(existing, given) : given;
     const mergedMetadataText =
       existing && metadata
         ? stringify({ ...readRawLibraryMetadata(existing.metadata_json), ...metadata })
@@ -836,12 +865,31 @@ function normalizeUpsertTrackInput(options: UpsertLibraryTrackOptions) {
   };
 }
 
+function keepTrackNames(
+  existing: LibraryTracksRow,
+  input: ReturnType<typeof normalizeUpsertTrackInput>,
+) {
+  const names = trackNames(existing);
+  const [, nativeTitle] = names;
+  return {
+    ...input,
+    trackArtistName: keepCreditName(existing.artist_name, input.trackArtistName),
+    ...(nativeTitle && {
+      trackTitle: keepName(names, input.trackTitle),
+      metadataText:
+        input.metadataText &&
+        stringify({ nativeTitle, ...readRawLibraryMetadata(input.metadataText) }),
+    }),
+  };
+}
+
 export function upsertLibraryTrack(options: UpsertLibraryTrackOptions) {
   const timestamp = now();
-  const input = normalizeUpsertTrackInput(options);
+  const given = normalizeUpsertTrackInput(options);
 
   const { row, changed } = runInTransaction(() => {
-    const existing = selectTrackByKeyStmt.get(input.key);
+    const existing = selectTrackByKeyStmt.get(given.key);
+    const input = existing ? keepTrackNames(existing, given) : given;
     if (existing && isTrackUnchanged(existing, input)) {
       if (input.syncSearch && !queueBatchSearchTrack(existing.id)) {
         syncLibrarySearchTrack(existing.id);
@@ -1473,7 +1521,9 @@ export function chooseLibraryAlbum(albums: LibraryAlbumsRow[], titles: string[])
     ? albums.filter((album) => {
         const tracks = albumTracksStmt.all(album.id);
         return titles.every((title) =>
-          tracks.some((track) => isSameLibraryName(track.title, title)),
+          tracks.some((track) =>
+            trackMatchTitles(track).some((name) => isSameLibraryName(name, title)),
+          ),
         );
       })
     : [];
@@ -1495,7 +1545,7 @@ export function findLibraryAlbumByArtistTitle(
   if (!normalizeText(title) || !Number.isSafeInteger(Number(artistId))) return null;
   const matches = selectAlbumsByArtistIdStmt
     .all(Number(artistId))
-    .filter((album) => isSameLibraryName(album.title, title));
+    .filter((album) => albumNames(album).some((name) => isSameLibraryName(name, title)));
   return chooseLibraryAlbum(matches, trackTitle ? [trackTitle] : []);
 }
 

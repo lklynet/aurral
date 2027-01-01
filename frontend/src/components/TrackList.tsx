@@ -162,6 +162,7 @@ export type TrackListRow = TrackPlayback & {
   key: string | number;
   section?: ReactNode;
   title: string;
+  nativeTitle?: string | null;
   number: ReactNode;
   year?: string | null;
   time?: ReactNode;
@@ -473,16 +474,26 @@ function TrackName({
 
 function TrackSubtitle({ row }: { row: TrackListRow }) {
   const status = trackStatus(row);
-  if (!row.subtitle && !status && !row.downloadStatus) return null;
+  const nativeTitle = row.nativeTitle === row.title ? null : row.nativeTitle;
+  const subtitle =
+    nativeTitle && row.subtitle ? (
+      <>
+        {nativeTitle}
+        <span className="native-library-track__subtitle"> · {row.subtitle}</span>
+      </>
+    ) : (
+      nativeTitle || row.subtitle
+    );
+  if (!subtitle && !status && !row.downloadStatus) return null;
   return (
-    <small>
+    <small className={nativeTitle ? "native-library-track__native" : undefined}>
       {status ? (
         <span className="native-library-track__mobile-status">
           {status.label}
-          {row.subtitle || row.downloadStatus ? " · " : null}
+          {subtitle || row.downloadStatus ? " · " : null}
         </span>
       ) : null}
-      <TrackDownloadDetail status={row.downloadStatus}>{row.subtitle}</TrackDownloadDetail>
+      <TrackDownloadDetail status={row.downloadStatus}>{subtitle}</TrackDownloadDetail>
     </small>
   );
 }

@@ -5,6 +5,7 @@ import { createServer, type ServerResponse } from "node:http";
 import { selectAlbumCover } from "../../backend/services/imageRanking.ts";
 import { genreSlug } from "../../backend/services/providers/metadataMappers.ts";
 import {
+  artistAliases,
   toV1Album,
   toV1Images,
   toV1Links,
@@ -14,6 +15,7 @@ import {
   shownListeners,
 } from "../catalogue/catalogue.ts";
 import { catalogue, music } from "../catalogue/fixtures.ts";
+import { originalName } from "../catalogue/names.ts";
 import { releaseDate, type Music } from "../outside/music.ts";
 import { buildPlaylistPools } from "./playlistPools.ts";
 import {
@@ -272,6 +274,7 @@ function buildV1ArtistAlbumRef(ref: NonNullable<CatalogueArtist["Albums"]>[numbe
   return {
     id: ref.Id,
     title: album ? album.title : (ref.Title ?? ""),
+    nativeTitle: originalName(ref.Id),
     ...artistAlbumClassification(album, ref),
     firstReleaseDate: album ? (album.releasedate ?? null) : null,
     rating: toV1Rating(album?.rating),
@@ -305,13 +308,14 @@ function buildV1Artist(artist: CatalogueArtist) {
   return {
     id: artist.id,
     name: artist.artistname,
+    nativeName: originalName(artist.id),
     sortName: artist.sortname ?? artist.artistname,
     type: artist.type ?? null,
     status: "active",
     disambiguation: artist.disambiguation ?? "",
     overview: artist.overview ?? "",
     genres: artist.genres ?? [],
-    aliases: artist.artistaliases ?? [],
+    aliases: artistAliases(artist),
     images: toV1Images(artist.images),
     links: toV1Links(artist.links),
     rating: toV1Rating(artist.rating),
@@ -613,6 +617,33 @@ function handleChartRoute(url: URL, response: ServerResponse) {
   return true;
 }
 
+function namesFor(params: URLSearchParams) {
+  const ids = (key: string) => (params.get(key) ?? "").split(",").filter(Boolean);
+  return {
+    albums: ids("albums").filter((id) => originalName(id)),
+    artists: ids("artists").flatMap((id) => {
+      const nativeName = originalName(id);
+      const name = catalogue.artists.get(id)?.artistname;
+      return name && nativeName ? [{ id, name, nativeName }] : [];
+    }),
+  };
+}
+
+function handleLookupRoute(url: URL, response: ServerResponse): boolean {
+  if (url.pathname === "/v1/ids") {
+    const keys = (url.searchParams.get("keys") ?? "").split(",");
+    send(response, 200, {
+      ids: Object.fromEntries(keys.flatMap((key) => linkedIds(key).map((ids) => [key, ids]))),
+    });
+    return true;
+  }
+  if (url.pathname === "/v1/name-lookup") {
+    send(response, 200, namesFor(url.searchParams));
+    return true;
+  }
+  return false;
+}
+
 function handleCatalogueInfoRoute(url: URL, response: ServerResponse): boolean {
   if (url.pathname === "/v1/pool-stats") {
     send(response, 200, POOL_STATS_RESPONSE);
@@ -630,13 +661,7 @@ function handleCatalogueInfoRoute(url: URL, response: ServerResponse): boolean {
     send(response, 200, { shows: artists.flatMap(tourFor) });
     return true;
   }
-  if (url.pathname === "/v1/ids") {
-    const keys = (url.searchParams.get("keys") ?? "").split(",");
-    send(response, 200, {
-      ids: Object.fromEntries(keys.flatMap((key) => linkedIds(key).map((ids) => [key, ids]))),
-    });
-    return true;
-  }
+  if (handleLookupRoute(url, response)) return true;
   if (url.pathname === "/v1/fresh-releases") {
     send(response, 200, {
       releases: music.fresh.map((album) => {

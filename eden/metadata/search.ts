@@ -1,12 +1,14 @@
 import type { Music } from "../outside/music.ts";
 import { selectAlbumCover, selectBestArtistImage } from "../../backend/services/imageRanking.ts";
 import {
+  artistAliases,
   toV1Images,
   type Catalogue,
   type CatalogueAlbum,
   type CatalogueArtist,
   shownListeners,
 } from "../catalogue/catalogue.ts";
+import { originalName } from "../catalogue/names.ts";
 
 export const searchKey = (value: string | null | undefined) =>
   (value ?? "")
@@ -54,7 +56,7 @@ export function searchArtists(catalogue: Catalogue, query: string, limit: number
     (artist) =>
       Math.max(
         matchScore(searchKey(artist.artistname), key),
-        ...(artist.artistaliases ?? []).map((alias) => matchScore(searchKey(alias), key) - 5),
+        ...artistAliases(artist).map((alias) => matchScore(searchKey(alias), key) - 5),
       ),
     limit,
   ).map(({ Albums: _albums, ...artist }): Omit<CatalogueArtist, "Albums"> => artist);
@@ -72,7 +74,13 @@ export function searchAlbums(
     (album.artists ?? []).some((artist) => searchKey(artist.artistname).includes(artistKey));
   return ranked(
     catalogue.albums.values(),
-    (album) => (artistKey && !creditedTo(album) ? 0 : matchScore(searchKey(album.title), key)),
+    (album) =>
+      artistKey && !creditedTo(album)
+        ? 0
+        : Math.max(
+            matchScore(searchKey(album.title), key),
+            matchScore(searchKey(originalName(album.id)), key),
+          ),
     limit,
   ).map((album): CatalogueAlbum => ({ ...album, releases: [] }));
 }
@@ -84,7 +92,7 @@ export function searchV1Artists(catalogue: Catalogue, query: string, limit: numb
     (artist) =>
       Math.max(
         matchScore(searchKey(artist.artistname), key),
-        ...(artist.artistaliases ?? []).map((alias) => matchScore(searchKey(alias), key) - 5),
+        ...artistAliases(artist).map((alias) => matchScore(searchKey(alias), key) - 5),
       ),
     limit,
   ).map((artist) => ({
@@ -94,7 +102,7 @@ export function searchV1Artists(catalogue: Catalogue, query: string, limit: numb
     type: artist.type ?? null,
     disambiguation: artist.disambiguation ?? "",
     genres: artist.genres ?? [],
-    aliases: artist.artistaliases ?? [],
+    aliases: artistAliases(artist),
     image: selectBestArtistImage(toV1Images(artist.images))?.url ?? null,
     listeners: shownListeners(artist.rating),
   }));

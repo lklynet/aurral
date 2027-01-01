@@ -27,6 +27,7 @@ import {
   editorialTracksSchema,
   freshReleasesSchema,
   genreLookupSchema,
+  nameLookupSchema,
   genreSchema,
   idLookupSchema,
   labelDetailSchema,
@@ -239,6 +240,7 @@ const POOL_STATS_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const POOL_STATS_STALE_TTL_SECONDS = 30 * 24 * 60 * 60;
 const ID_LOOKUP_PATH = "/v1/ids";
 const GENRE_LOOKUP_PATH = "/v1/genre-lookup";
+const NAME_LOOKUP_PATH = "/v1/name-lookup";
 const ID_LOOKUP_KEYS = 100;
 const METADATA_NOT_FOUND_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const METADATA_CACHE_MAX_ENTRIES = 20_000;
@@ -397,6 +399,7 @@ function isEntityMetadataPath(path: string) {
   return (
     path.startsWith("/v1/recording/") ||
     path === GENRE_LOOKUP_PATH ||
+    path === NAME_LOOKUP_PATH ||
     path === PLAYLIST_INDEX_PATH ||
     path.startsWith(PLAYLIST_ARTISTS_PATH) ||
     path === EDITORIAL_INDEX_PATH ||
@@ -1621,6 +1624,24 @@ export async function lookupCatalogGenres(
     }
   }
   return result;
+}
+
+// Which of up to 100 albums and artists have an original name beside their
+// English one.
+export async function lookupCatalogNames(
+  { albums, artists }: { albums: readonly string[]; artists: readonly string[] },
+  { signal }: MetadataRequestOptions = {},
+) {
+  if (!albums.length && !artists.length) return { albums: [], artists: [] };
+  return request(
+    nameLookupSchema,
+    NAME_LOOKUP_PATH,
+    {
+      ...(albums.length && { albums: albums.join(",") }),
+      ...(artists.length && { artists: artists.join(",") }),
+    },
+    { signal },
+  );
 }
 
 const MUSICBRAINZ_RELEASE_BROWSE_LIMIT = 100;

@@ -60,6 +60,32 @@ test("a Subsonic client browses the seeded Library and plays a track", async () 
   assert.equal(await stream.text(), "fLaC");
 });
 
+test("an artist, album and song with two names are found by either one", async () => {
+  const either = [
+    { artist: "Japanese Breakfast", album: "Jubilee", song: "Paprika" },
+    { artist: "ジャパニーズ・ブレックファスト", album: "ジュビリー", song: "パプリカ" },
+  ];
+  const page = v.looseObject({
+    artist: v.optional(v.array(v.looseObject({ name: v.string() })), []),
+    album: v.optional(v.array(v.looseObject({ name: v.string() })), []),
+    song: v.optional(v.array(v.looseObject({ title: v.string() })), []),
+  });
+  const find = async (query: string) =>
+    v.parse(
+      answer({ searchResult3: page }),
+      await subsonic(ports, LOGIN, "search3", [["query", query]]),
+    )["subsonic-response"].searchResult3;
+  await until(
+    "the Library to learn the original names",
+    async () => (await find("ジュビリー")).album.length > 0,
+  );
+  for (const { artist, album, song } of either) {
+    assert.ok((await find(artist)).artist.some(({ name }) => name === "Japanese Breakfast"));
+    assert.ok((await find(album)).album.some(({ name }) => name === "Jubilee"));
+    assert.ok((await find(song)).song.some(({ title }) => title === "Paprika"));
+  }
+});
+
 test("search, lyrics, discovery and charts fill from Eden's catalogue", async () => {
   const search = v.parse(
     v.looseObject({ top: v.looseObject({ type: v.string(), name: v.string() }) }),

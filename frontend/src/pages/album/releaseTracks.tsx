@@ -319,6 +319,7 @@ export function useReleaseTracks({
       key,
       number,
       title,
+      nativeTitle: track.nativeTitle,
       subtitle: preview.creditFor(track),
       time: formatDuration(track.length) || "—",
       missing: !isOwned,

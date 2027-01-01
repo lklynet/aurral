@@ -39,12 +39,14 @@ import {
 import { selectAlbumRelease } from "./providers/metadataRanking.ts";
 import type { NormalizedAlbum } from "./providers/metadataMappers.ts";
 import { mapWithConcurrency } from "./discovery/helpers.ts";
-import { COMBINED_ARTIST_CREDIT_PATTERN, isVariousArtistsCredit } from "../../lib/artistCredit.ts";
+import { COMBINED_ARTIST_CREDIT_PATTERN } from "../../lib/artistCredit.ts";
 import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
 import { removePlaylistTracksWithoutDownloads } from "./playlists/trackRemoval.ts";
 import { isLibrarySearchIndexDirty, rebuildLibrarySearchIndex } from "./librarySearchIndex.ts";
 import { rebuildLibraryGenreStats } from "./libraryQueryService.ts";
 import { recordCatalogGenres } from "./libraryCatalogGenres.ts";
+import { recordAlbumNames } from "./libraryCatalogNames.ts";
+import { albumTrackArtistNameFor } from "./releaseResolver.ts";
 import type { LibraryScanRequest } from "./libraryScanRequest.ts";
 import { musicbrainzGetArtistNameByMbid } from "./apiClients/index.ts";
 import { matchLibraryArtist } from "./artistMatch.ts";
@@ -352,15 +354,13 @@ function storeAlbumTrackListFromMetadata(
     ? chooseLibraryAlbumRelease(album, validMetadata.releases, selectAlbumRelease(validMetadata))
     : null;
   const release = chosen && { ...chosen, title: chosen.title || validMetadata?.title };
-  const artists = new Map<string | null | undefined, string>(
-    (metadata?.artists || []).map((artist) => [artist.id, artist.name]),
-  );
-  const compilation = isVariousArtistsCredit(artists.get(metadata?.artistId), metadata?.artistId);
-  return storeLibraryAlbumTrackList(album.id, {
+  const stored = storeLibraryAlbumTrackList(album.id, {
     release,
     basis: album.basis,
-    artistNameFor: (track) => (compilation ? artists.get(track.artistId) : null) || null,
+    artistNameFor: metadata ? albumTrackArtistNameFor(metadata) : undefined,
   });
+  if (validMetadata) recordAlbumNames(album.releaseGroupMbid, validMetadata);
+  return stored;
 }
 
 async function completeLibraryTrackLists() {

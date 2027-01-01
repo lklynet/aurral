@@ -66,6 +66,7 @@ const artistRelationSchema = v.looseObject({
 const artistSchema = v.looseObject({
   id: v.string(),
   name: text,
+  nativeName: text,
   sortName: text,
   type: text,
   status: text,
@@ -118,6 +119,7 @@ const releaseLabelSchema = v.looseObject({
 const releaseSchema = v.looseObject({
   id: v.string(),
   title: text,
+  nativeTitle: text,
   status: text,
   country: texts,
   label: texts,
@@ -155,6 +157,7 @@ const recordingRelationEntrySchema = v.looseObject({
 export const albumSchema = v.looseObject({
   id: v.string(),
   title: text,
+  nativeTitle: text,
   artistId: text,
   artists: v.nullish(v.array(artistSchema)),
   type: text,
@@ -460,6 +463,14 @@ export const idLookupSchema = v.looseObject({
 export const genreLookupSchema = v.looseObject({
   albums: v.optional(v.record(v.string(), texts), {}),
   artists: v.optional(v.record(v.string(), texts), {}),
+});
+
+export const nameLookupSchema = v.looseObject({
+  albums: v.optional(v.array(v.string()), []),
+  artists: v.optional(
+    v.array(v.looseObject({ id: v.string(), name: v.string(), nativeName: v.string() })),
+    [],
+  ),
 });
 
 export const searchArtistItemSchema = v.looseObject({
@@ -832,9 +843,11 @@ function toNormalizedRecordingRelations(
 
 export function toNormalizedArtist(raw: v.InferOutput<typeof artistDetailSchema>) {
   const artistRelations = toNormalizedArtistRelations(raw.relations);
+  const nativeName = clean(raw.nativeName);
   return {
     id: raw.id,
     name: clean(raw.name),
+    ...(nativeName && { nativeName }),
     sortName: clean(raw.sortName || raw.name),
     type: clean(raw.type) || null,
     status: clean(raw.status) || null,
@@ -930,9 +943,11 @@ function toNormalizedReleaseLabels(
 }
 
 function toNormalizedRelease(raw: v.InferOutput<typeof releaseSchema>) {
+  const nativeTitle = clean(raw.nativeTitle);
   return {
     id: raw.id,
     title: clean(raw.title),
+    ...(nativeTitle && { nativeTitle }),
     status: clean(raw.status) || null,
     country: cleanList(raw.country),
     label: cleanList(raw.label),
@@ -999,9 +1014,11 @@ export function toNormalizedAlbum(raw: v.InferOutput<typeof albumSchema>) {
   const images = toNormalizedImages(raw.images);
   const recordingCredits = toNormalizedRecordingCredits(raw.recordingCredits);
   const recordingRelations = toNormalizedRecordingRelations(raw.recordingRelations);
+  const nativeTitle = clean(raw.nativeTitle);
   return {
     id: raw.id,
     title: clean(raw.title),
+    ...(nativeTitle && { nativeTitle }),
     artistId: clean(raw.artistId) || artists[0]?.id || null,
     artists,
     type: normalizeType(raw.type),
@@ -1071,7 +1088,9 @@ function toLegacyReleases(releases: NormalizedAlbum["releases"] | undefined, alb
 
 export function toLegacyReleaseGroupSummary(
   album: Pick<NormalizedAlbum, "id" | "title" | "type" | "secondaryTypes" | "rating"> &
-    Partial<Pick<NormalizedAlbum, "releaseDate" | "releases" | "artistId" | "listeners">> & {
+    Partial<
+      Pick<NormalizedAlbum, "nativeTitle" | "releaseDate" | "releases" | "artistId" | "listeners">
+    > & {
       artistName?: string | null;
       firstReleaseDate?: string | null;
     },
@@ -1082,6 +1101,7 @@ export function toLegacyReleaseGroupSummary(
   return {
     id: album.id,
     title: album.title,
+    ...(album.nativeTitle && { nativeTitle: album.nativeTitle }),
     "primary-type": album.type || "Album",
     "secondary-types": album.secondaryTypes,
     "first-release-date": album.releaseDate || album.firstReleaseDate || null,

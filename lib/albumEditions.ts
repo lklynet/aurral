@@ -115,13 +115,17 @@ function cleanEditionLabel(value: string) {
   return /[\p{L}\p{N}]/u.test(trimmed) ? trimmed : "";
 }
 
-function releaseTitleLabel(group: NormalizedAlbum, release: NormalizedRelease) {
-  const title = release.title.trim();
-  const named = title.toLowerCase().startsWith(group.title.toLowerCase())
-    ? title.slice(group.title.length)
+function titleLabel(albumTitle: string, releaseTitle: string) {
+  const title = releaseTitle.trim();
+  const named = title.toLowerCase().startsWith(albumTitle.toLowerCase())
+    ? title.slice(albumTitle.length)
     : title;
   return cleanEditionLabel(named);
 }
+
+const releaseTitleLabel = (group: NormalizedAlbum, release: NormalizedRelease) =>
+  titleLabel(group.title, release.title) ||
+  titleLabel(group.nativeTitle || group.title, release.nativeTitle || "");
 
 function editionName(
   group: NormalizedAlbum,

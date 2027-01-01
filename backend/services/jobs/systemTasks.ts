@@ -159,6 +159,8 @@ const SYSTEM_TASKS = {
         scheduleAudioAnalysis();
         const { scheduleLibraryGenreSync } = await import("../libraryCatalogGenres.ts");
         await scheduleLibraryGenreSync({ delayMs: 2000 });
+        const { scheduleLibraryNameSync } = await import("../libraryCatalogNames.ts");
+        await scheduleLibraryNameSync();
       }
     },
   },
@@ -172,6 +174,23 @@ const SYSTEM_TASKS = {
       return syncLibraryCatalogGenres({ signal });
     },
     afterComplete: scheduleNextGenreSync,
+  },
+  "library-name-sync": {
+    queue: "maintenance",
+    label: "Library name sync",
+    description: "Adds original names beside the English ones in the Library.",
+    interruptible: true,
+    async run(_payload, { signal }) {
+      const { syncLibraryCatalogNames } = await import("../libraryCatalogNames.ts");
+      return syncLibraryCatalogNames({ signal });
+    },
+    afterComplete(_payload, result) {
+      if (!v.is(v.looseObject({ remaining: v.literal(true) }), result)) return;
+      maintenanceTaskQueue.enqueue(
+        { kind: "library-name-sync" },
+        { delayMs: 2000, priority: -5, dedupeKey: "library-name-sync" },
+      );
+    },
   },
   "release-metadata-refresh": {
     queue: "releaseMetadata",
