@@ -12,6 +12,7 @@ changed() {
 case "$2" in
   ci)
     echo "image=$(changed "${image[@]}" .github/workflows/ci.yml)"
+    echo "player=$(changed backend frontend lib eden .github/workflows/ci.yml .github/actions/install-ffmpeg "${workspace[@]}")"
     echo "relay=$(changed relay lib .dockerignore "${workspace[@]}")"
     echo "hub=$(changed hub lib .github/workflows/hub.yml .github/scripts/check-hub.sh "${workspace[@]}")"
     echo "workflows=$(changed .github)"
