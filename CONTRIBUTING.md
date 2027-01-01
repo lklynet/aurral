@@ -98,9 +98,12 @@ Aurral uses [Vite+](https://viteplus.dev) for formatting, linting, tests, and fr
 ```sh
 pnpm run check             # formatting, lint, UI style, and type checks
 pnpm test                  # unit tests
+pnpm run test:changed      # only the unit tests your branch can affect
 pnpm run test:integration  # integration tests
 pnpm run build             # frontend build
 ```
+
+`test:changed` follows imports from the files that differ from `origin/main`. It misses tests that read a file from disk, such as a shell script or a workflow, so run `pnpm test` before you push.
 
 Aurral is written in TypeScript and Node runs the `.ts` files directly, so use only type syntax that Node can strip: no `enum`, `namespace`, or constructor parameter properties. In code that Node runs, such as `backend/`, `lib/`, and the tests, write relative imports with their `.ts` extension.
 
