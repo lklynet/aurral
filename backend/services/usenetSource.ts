@@ -27,7 +27,6 @@ import {
   isProwlarrMusicQuery,
   newznabQueryText,
   rankUsenetReleases,
-  selectRankedUsenetCandidates,
   selectUsenetAlbumCandidates,
   type UsenetRelease,
   type UsenetSearchContext,
@@ -277,7 +276,6 @@ function completeAlbumDuration(album: AlbumQuery, track: ResolvedTrack | null) {
   if (tracks.some((entry) => !entry.durationMs)) return 0;
   return tracks.reduce((sum, entry) => sum + (entry.durationMs || 0), 0);
 }
-
 
 const cleanupFingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
 
