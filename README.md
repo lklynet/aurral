@@ -33,15 +33,39 @@
 
 ## Install
 
-**Desktop app:** [Download Aurral](https://aurral.org/download) for macOS, Windows or Linux.
+### On your computer
 
-**Server:** On Linux or a Mac, this installs the `aurral` command. Then `aurral up` starts it.
+[Download Aurral](https://aurral.org/download) for macOS, Windows or Linux. Open it and pick a folder for your music.
+
+### On a server
+
+On Linux, or a Mac with Apple silicon, this installs the `aurral` command. You don't need Docker.
 
 ```bash
 curl -fsSL https://aurral.org/install.sh | sh
 ```
 
-To try it once, run `npx aurral`. See the [server guide](https://docs.aurral.org/getting-started/server/), or use [Docker](https://docs.aurral.org/getting-started/docker/).
+Then start Aurral, and open the link it prints to create your account:
+
+```bash
+aurral up
+```
+
+It keeps running in the background. The [server guide](https://docs.aurral.org/getting-started/server/) covers updates, options and moving from Docker.
+
+To try it once, run `npx aurral`. If you prefer containers, [use Docker](https://docs.aurral.org/getting-started/docker/).
+
+### On your phone
+
+[Get Aurral Pocket](https://github.com/dylfrancis/aurral-pocket#install), in beta for iPhone and Android, and connect it to your Aurral. If Aurral runs on your computer, [share it on your network](https://docs.aurral.org/using/desktop/#running-aurral-on-this-computer) first. To listen away from home, use [Aurral Connect](https://docs.aurral.org/using/connect/), Tailscale or your own domain.
+
+## Help and contributing
+
+- Start with the [docs](https://docs.aurral.org/) and [troubleshooting](https://docs.aurral.org/admin/troubleshooting/), or ask on [Discord](https://discord.gg/cpPYfgVURJ).
+- [Report a bug or suggest a feature](https://github.com/lklynet/aurral/issues/new/choose).
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. Features need approval first.
+
+Aurral is open source under the [MIT License](LICENSE).
 
 ---
 
