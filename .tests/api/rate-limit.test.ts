@@ -89,3 +89,39 @@ test("signed-in requests count against their account, and every other request ag
   vi.advanceTimersByTime(60_000);
   assert.equal((await send(1)).status, 200);
 });
+
+test("a client over the limit is reported once per window, even when an earlier request then succeeds", async () => {
+  const reported: string[] = [];
+  const pending = Promise.withResolvers<void>();
+  const app = new Hono<AppEnv>()
+    .use(async (c, next) => {
+      c.set("clientIp", "203.0.113.9");
+      await next();
+    })
+    .use(
+      rateLimit({
+        windowMs: 60_000,
+        limit: 1,
+        skipSuccessfulRequests: true,
+        onLimit: (c) => reported.push(c.req.path),
+      }),
+    )
+    .post("/slow", async (c) => {
+      await pending.promise;
+      return c.body(null, 200);
+    })
+    .post("/login", (c) => c.body(null, 401));
+  const attempt = async () => (await app.request("/login", { method: "POST" })).status;
+
+  const slow = app.request("/slow", { method: "POST" });
+  assert.equal(await attempt(), 429);
+  pending.resolve();
+  assert.equal((await slow).status, 200);
+  assert.equal(await attempt(), 429);
+  assert.deepEqual(reported, ["/login"]);
+
+  vi.advanceTimersByTime(60_000);
+  assert.equal(await attempt(), 401);
+  assert.equal(await attempt(), 429);
+  assert.equal(reported.length, 2);
+});
