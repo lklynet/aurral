@@ -30,6 +30,7 @@ if (device) {
   if (device === "mobile") {
     primary.hidden = true;
     send.hidden = false;
+    document.getElementById("try").hidden = false;
     document.getElementById("have").hidden = false;
     build.textContent = "Free for macOS, Windows and Linux";
     document.querySelector(".getpage p").textContent =

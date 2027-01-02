@@ -15,6 +15,7 @@
 
 <p align="center">
   <a href="https://aurral.org/download"><strong>Download</strong></a> ·
+  <a href="https://music.aurral.org/">Try it</a> ·
   <a href="https://docs.aurral.org/getting-started/docker/">Docker</a> ·
   <a href="https://github.com/dylfrancis/aurral-pocket">Mobile</a> ·
   <a href="https://docs.aurral.org/">Docs</a> ·
@@ -30,6 +31,10 @@
 **Where do downloads come from?** Sources you choose. A built-in one works right away, and you can connect your own Soulseek, Usenet or qBittorrent. Or turn downloads off and play the music you already have.
 
 **Does my computer have to stay on?** Yes, while you listen on other devices. If you already run a server, install Aurral there.
+
+## Try it
+
+Open [music.aurral.org](https://music.aurral.org/) to explore and play previews in your browser. No install or account needed.
 
 ## Install
 
