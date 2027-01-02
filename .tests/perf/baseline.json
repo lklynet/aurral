@@ -2772,16 +2772,12 @@
   },
   "flow templates": {
     "queries": {
-      "cold": 6,
-      "warm": 5
-    },
-    "rows": {
-      "cold": 437,
+      "cold": 2,
       "warm": 2
     },
-    "sorts": {
-      "cold": 1,
-      "warm": 0
+    "rows": {
+      "cold": 2,
+      "warm": 2
     },
     "bytes": 1115,
     "scans": []

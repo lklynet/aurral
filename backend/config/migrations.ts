@@ -2348,6 +2348,12 @@ const rememberUnwatchedDownloads: Migration = (db) => {
     db.exec("ALTER TABLE download_jobs ADD COLUMN unwatched INTEGER NOT NULL DEFAULT 0");
 };
 
+// IDs are rowids. The last row for a listener can be an import with an older play date.
+const indexLatestTastePlay: Migration = (db) =>
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_latest_taste_play ON play_events(user_id) WHERE include_in_taste = 1",
+  );
+
 // A database remembers the migrations it ran by these names. Renaming one runs it again on every
 // install. The keys are the names because the build shortens function names.
 export const migrations: NamedMigration[] = Object.entries({
@@ -2449,6 +2455,7 @@ export const migrations: NamedMigration[] = Object.entries({
   storePlaylistSourceVideoIds,
   storeYoutubeMatches,
   rememberUnwatchedDownloads,
+  indexLatestTastePlay,
 }).map(([name, run]) => ({ name, run }));
 
 const userVersion = (db: Database.Database) => Number(db.pragma("user_version", { simple: true }));

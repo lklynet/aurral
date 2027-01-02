@@ -23,7 +23,7 @@ export const emitUserDiscoveryUpdate = (
 
 export const enqueueUserRefreshJob = (
   userId: number,
-  { reason, delaySeconds }: { reason: string; delaySeconds: number },
+  { reason, delaySeconds = USER_REFRESH_DELAY_SECONDS }: { reason: string; delaySeconds?: number },
 ) => {
   const requestedAt = Date.now();
   markDiscoveryRefreshRequested(getUserDiscoveryNamespace(userId), requestedAt);
@@ -53,15 +53,12 @@ export const markInterruptedUserDiscoveryRefresh = (userId: number, error: strin
 
 export const requestUserDiscoveryRefresh = (
   userId: number | null,
-  {
-    reason = "manual",
-    delaySeconds = USER_REFRESH_DELAY_SECONDS,
-  }: { reason?: string; delaySeconds?: number } = {},
+  { reason = "manual", delaySeconds }: { reason?: string; delaySeconds?: number } = {},
 ) => {
   if (userId == null || userId <= 0) {
     return { enqueued: false, reason: "not_configured" };
   }
-  const { metadata } = dbOps.getDiscoveryCache(getUserDiscoveryNamespace(userId));
+  const { metadata } = dbOps.getDiscoveryRefreshSource(getUserDiscoveryNamespace(userId));
   if (getDiscoveryRefreshState(metadata).pending) {
     return { enqueued: false, reason: "queued" };
   }

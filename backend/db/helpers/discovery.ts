@@ -92,7 +92,7 @@ export interface DiscoveryCacheUpdate extends DiscoveryMetadata {
   metadata?: DiscoveryMetadata;
 }
 
-interface DiscoveryRefreshSource {
+export interface DiscoveryRefreshSource {
   metadata: DiscoveryMetadata;
   lastUpdated: string | null;
 }
@@ -100,6 +100,9 @@ interface DiscoveryRefreshSource {
 export interface DiscoveryCacheOps {
   getDiscoveryBasedOn: (cacheNamespace: string) => DiscoveryBasedOn[];
   getDiscoveryRefreshSource: (cacheNamespace?: string | null) => DiscoveryRefreshSource;
+  getDiscoverySeedSource: (
+    cacheNamespace: string,
+  ) => DiscoveryRefreshSource & { basedOn: DiscoveryBasedOn[] };
   getDiscoveryCache: (cacheNamespace?: string | null) => DiscoveryCache;
   updateDiscoveryCache: (discovery: DiscoveryCacheUpdate, cacheNamespace?: string | null) => void;
   getLinkedHistory: (cacheNamespace: string) => LinkedHistory[];
@@ -177,28 +180,53 @@ const readCached = <Schema extends v.GenericSchema>(key: string, schema: Schema)
 
 const readMetadata = (prefix: string): DiscoveryMetadata =>
   readCached(`${prefix}metadata`, metadataSchema) ?? {};
-
 const readBasedOn = (prefix: string) => readCached(`${prefix}basedOn`, listOf(basedOnSchema)) ?? [];
+
+const getDiscoverySourceStmt = db.prepare<
+  [string, string | null, string, string | null, string | null],
+  { metadata: string | null; lastUpdated: string | null; basedOn: string | null }
+>(`
+  SELECT (SELECT value FROM discovery_cache WHERE key = ?) AS metadata,
+         COALESCE(
+           NULLIF((SELECT value FROM discovery_cache WHERE key = ?), ''),
+           NULLIF((SELECT last_updated FROM discovery_cache WHERE key = ?), ''),
+           NULLIF((SELECT last_updated FROM discovery_cache WHERE key = ?), '')
+         ) AS lastUpdated,
+         (SELECT value FROM discovery_cache WHERE key = ?) AS basedOn
+`);
+
+function readDiscoverySource(cacheNamespace: string | null, includeSeeds = false) {
+  const prefix = cacheNamespace ? `${cacheNamespace}:` : "";
+  const row = getDiscoverySourceStmt.get(
+    `${prefix}metadata`,
+    cacheNamespace ? `${prefix}lastUpdated` : null,
+    `${prefix}recommendations`,
+    cacheNamespace ? null : "globalTop",
+    includeSeeds ? `${prefix}basedOn` : null,
+  );
+  return {
+    metadata: parseCached(`${prefix}metadata`, row?.metadata, metadataSchema) ?? {},
+    lastUpdated: row?.lastUpdated ?? null,
+    basedOn: row?.basedOn,
+  };
+}
 
 export const discoveryOps: DiscoveryCacheOps = {
   getDiscoveryBasedOn(cacheNamespace) {
     return readBasedOn(`${cacheNamespace}:`);
   },
-
-  getDiscoveryRefreshSource(cacheNamespace = null) {
-    const prefix = cacheNamespace ? `${cacheNamespace}:` : "";
-    const keys = cacheNamespace
-      ? [`${prefix}metadata`, `${prefix}lastUpdated`, `${prefix}recommendations`]
-      : [`${prefix}metadata`, `${prefix}recommendations`, `${prefix}globalTop`];
-    const entries = readCacheBatch(keys);
+  getDiscoverySeedSource(cacheNamespace) {
+    const { metadata, lastUpdated, basedOn } = readDiscoverySource(cacheNamespace, true);
     return {
-      metadata:
-        parseCached(`${prefix}metadata`, entries.get(`${prefix}metadata`)?.value, metadataSchema) ??
-        {},
-      lastUpdated: readBatchLastUpdated(entries, cacheNamespace, prefix),
+      metadata,
+      lastUpdated,
+      basedOn: parseCached(`${cacheNamespace}:basedOn`, basedOn, listOf(basedOnSchema)) ?? [],
     };
   },
-
+  getDiscoveryRefreshSource(cacheNamespace = null) {
+    const { metadata, lastUpdated } = readDiscoverySource(cacheNamespace);
+    return { metadata, lastUpdated };
+  },
   getDiscoveryCache(cacheNamespace = null) {
     const prefix = cacheNamespace ? `${cacheNamespace}:` : "";
 

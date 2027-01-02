@@ -20,6 +20,7 @@ const [
   discovery,
   libraryStore,
   { api },
+  { getRecentListeningArtists },
 ] = await setupIsolatedBackend(
   "user-discovery",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -29,6 +30,7 @@ const [
   () => import("../../backend/services/discovery/index.ts"),
   () => import("../../backend/services/libraryMediaStore.ts"),
   () => import("../../backend/routes/api.ts"),
+  () => import("../../backend/services/flows/flowTemplates.ts"),
 );
 
 type DiscoverBody = InferResponseType<
@@ -41,6 +43,32 @@ beforeEach(() => {
   dbOps.invalidateSettingsCache();
 });
 afterAll(() => cleanupIsolatedState(state));
+
+test("Listening History uses the current user's discovery seeds and the same global fallback", () => {
+  dbOps.updateDiscoveryCache({
+    basedOn: [
+      { name: "Starter Artist", source: "charts" },
+      { name: "Global Artist", source: "lastfm" },
+    ],
+  });
+  persistedDiscovery.reloadDiscoveryPersistedCache();
+  assert.deepEqual(getRecentListeningArtists(7), ["Global Artist"]);
+  dbOps.updateDiscoveryCache(
+    {
+      recommendations: [],
+      basedOn: [
+        { name: "Starter Artist", source: "charts" },
+        { name: "Library Artist", source: "library" },
+        { name: "Imported Artist", source: "spotify" },
+        { name: "IMPORTED ARTIST", source: "lastfm" },
+        { artistName: "Recent Artist", source: "lastfm" },
+      ],
+    },
+    "user:7",
+  );
+  assert.deepEqual(getRecentListeningArtists(7), ["Imported Artist", "Recent Artist"]);
+  assert.deepEqual(getRecentListeningArtists(8), ["Global Artist"]);
+});
 
 test("cached discovery keeps library artists, excludes artists the listener already knows, and paginates", async () => {
   const knownMbid = "00000000-0000-4000-8000-000000000041";
