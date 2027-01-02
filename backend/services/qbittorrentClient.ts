@@ -6,7 +6,7 @@ import type { SettingsRow } from "../db/rows.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import { readMany } from "./integrationData.ts";
-import { prowlarrClient } from "./prowlarrClient.ts";
+import { prowlarrClient, type SeedLimits } from "./prowlarrClient.ts";
 import { normalizeBaseUrl } from "./usenetClientCommon.ts";
 
 export const IMPORTED_TAG = "aurral-imported";
@@ -159,6 +159,24 @@ function torrentInfoHash(torrent: { magnet: string } | { file: Buffer }): string
   return "magnet" in torrent ? magnetInfoHash(torrent.magnet) : bencodeInfoHash(torrent.file);
 }
 
+function addTorrentForm(
+  torrent: { magnet: string } | { file: Buffer },
+  tag: string,
+  category: string,
+  { seedRatio, seedMinutes }: SeedLimits,
+) {
+  const form = new FormData();
+  if ("magnet" in torrent) form.append("urls", torrent.magnet);
+  else form.append("torrents", new Blob([new Uint8Array(torrent.file)]), "release.torrent");
+  if (category) form.append("category", category);
+  form.append("tags", tag);
+  form.append("stopCondition", "MetadataReceived");
+  // A limit left out follows qBittorrent's own.
+  if (seedRatio) form.append("ratioLimit", String(seedRatio));
+  if (seedMinutes) form.append("seedingTimeLimit", String(seedMinutes));
+  return form;
+}
+
 const account = (settings: Settings) => `${settings.url}\0${settings.username}`;
 
 function savedCookie(settings: Settings) {
@@ -277,14 +295,9 @@ export class QbittorrentClient {
   async addTorrent(
     torrent: { magnet: string } | { file: Buffer },
     tag: string,
+    limits: SeedLimits = {},
   ): Promise<string | null> {
-    const { category } = this._getSettings();
-    const form = new FormData();
-    if ("magnet" in torrent) form.append("urls", torrent.magnet);
-    else form.append("torrents", new Blob([new Uint8Array(torrent.file)]), "release.torrent");
-    if (category) form.append("category", category);
-    form.append("tags", tag);
-    form.append("stopCondition", "MetadataReceived");
+    const form = addTorrentForm(torrent, tag, this._getSettings().category, limits);
     const response = await this._request(
       "/api/v2/torrents/add",
       { method: "POST", body: form },

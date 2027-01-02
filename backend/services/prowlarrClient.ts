@@ -238,11 +238,23 @@ function indexerCapabilities(indexer: ProwlarrIndexer) {
   };
 }
 
+export type SeedLimits = { seedRatio?: number | undefined; seedMinutes?: number | undefined };
+
+function indexerSeedLimits(indexer: ProwlarrIndexer): SeedLimits {
+  const limit = (name: string) => {
+    const field = indexer.fields?.find((entry) => entry.name === `torrentBaseSettings.${name}`);
+    const value = Number(field?.value);
+    return value > 0 && Number.isFinite(value) ? value : undefined;
+  };
+  return { seedRatio: limit("seedRatio"), seedMinutes: limit("seedTime") };
+}
+
 function normalizeIndexer(indexer: ProwlarrIndexer, settings: ProwlarrSettings = getSettings()) {
   const override = settings.indexers[String(indexer.id)];
   const enabledInProwlarr = indexer.enable === true;
   return {
     ...indexerCapabilities(indexer),
+    ...indexerSeedLimits(indexer),
     id: indexer.id,
     name: trimmedOrNull(indexer.name) ?? `Indexer ${indexer.id}`,
     protocol: indexer.protocol ?? "",
@@ -440,8 +452,15 @@ class ProwlarrClient {
         `Prowlarr search failed: HTTP ${response.status}${detail ? `: ${detail}` : ""}`,
       );
     }
+    const indexersById = new Map(indexers.map((indexer) => [indexer.id, indexer]));
     return readMany(releaseSchema, response.data, { service: "Prowlarr", endpoint })
-      .map(normalizeRelease)
+      .map((release) => {
+        const indexer = indexersById.get(release.indexerId ?? -1);
+        return {
+          ...normalizeRelease(release),
+          ...(indexer && { seedRatio: indexer.seedRatio, seedMinutes: indexer.seedMinutes }),
+        };
+      })
       .filter(
         (release) =>
           release.protocol === protocol &&

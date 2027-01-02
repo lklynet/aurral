@@ -21,8 +21,9 @@ const [
   { dbOps },
   { qbittorrentSource, removeSeededTorrents, torrentSearches },
   { qbittorrentClient },
+  { prowlarrClient },
   { DownloadSourceError },
-  { processSourcePipelinePayload },
+  { processSourcePipelinePayload, resolveTrack },
   { downloadTracker },
 ] = await setupIsolatedBackend(
   "qbittorrent-source",
@@ -30,6 +31,7 @@ const [
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/services/qbittorrentSource.ts"),
   () => import("../../backend/services/qbittorrentClient.ts"),
+  () => import("../../backend/services/prowlarrClient.ts"),
   () => import("../../backend/services/download/downloadSource.ts"),
   () => import("../../backend/services/download/sourcePipeline.ts"),
   () => import("../../backend/services/downloadJobs/downloadTracker.ts"),
@@ -74,6 +76,7 @@ async function startFake() {
     musicReleases: null as Record<string, unknown>[] | null,
     unavailable: new Set<string>(),
     searches: [] as (string | null)[],
+    indexerFields: [] as { name: string; value?: unknown }[],
     added: [] as FormData[],
     duplicateStatus: null as 200 | 409 | null,
     started: [] as string[],
@@ -209,6 +212,7 @@ async function startFake() {
           enable: true,
           protocol: "torrent",
           supportsSearch: true,
+          fields: fake.indexerFields,
           capabilities: {
             categories: [{ id: 3000 }],
             musicSearchParams: ["q", "artist", "album"],
@@ -442,6 +446,52 @@ test("a download hands qBittorrent the torrent file, or the magnet Prowlarr's li
   );
   assert.deepEqual(fake.deletedTags, [fake.offeredTags[2]]);
 });
+
+test.for([
+  { set: "both limits", ratio: 1.5, time: 4320, expected: ["1.5", "4320"] },
+  { set: "only a seed time", ratio: undefined, time: 4320, expected: [null, "4320"] },
+  { set: "zeros", ratio: 0, time: 0, expected: [null, null] },
+])(
+  "an indexer with $set in Prowlarr passes on only what is set, for automatic and manual picks",
+  async ({ ratio, time, expected }) => {
+    fake.indexerFields = [
+      { name: "torrentBaseSettings.seedRatio", value: ratio },
+      { name: "torrentBaseSettings.seedTime", value: time },
+    ];
+    // Prowlarr's indexer list is kept for a few minutes.
+    await prowlarrClient.listIndexers("torrent", { force: true });
+    const context = {
+      album: ALBUM,
+      directory: path.join(folder, "staging"),
+      signal: new AbortController().signal,
+    };
+    fake.releases = [release("automatic", "Glass Coast - Lowlands [FLAC]", 5)];
+    const [automatic] = await qbittorrentSource.albums.search(ALBUM, {
+      upgrade: null,
+      track: null,
+      denied: new Set(),
+      release: null,
+    });
+    const jobId = createTrackedJob(
+      downloadTracker,
+      { artistName: ALBUM.artist, trackName: "Tide", albumName: ALBUM.title },
+      "qbittorrent-source",
+    );
+    const [manual] = await qbittorrentSource.albums.manualSearch(
+      ALBUM,
+      resolveTrack({}, trackedJob(downloadTracker, jobId)),
+      "Glass Coast Lowlands",
+    );
+    assert.ok(automatic && manual);
+    for (const result of [automatic, manual])
+      await qbittorrentSource.albums.download({ result, ...context });
+
+    assert.deepEqual(
+      fake.added.map((form) => [form.get("ratioLimit"), form.get("seedingTimeLimit")]),
+      [expected, expected],
+    );
+  },
+);
 
 const hexHash = "0123456789abcdef0123456789abcdef01234567";
 const base32Hash = "AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH";
