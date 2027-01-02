@@ -333,6 +333,26 @@ test("an explicit different artist cannot be rescued by exact title and duration
   assert.ok(result.candidates[0]?.contradictions.includes("artist"));
 });
 
+test("numbered song parts remain distinct during candidate selection", () => {
+  const wanted = {
+    title: "Another Brick in the Wall, Part 3",
+    artists: ["Pink Floyd"],
+    durationMs: 77533,
+  };
+  const candidates = [
+    { ...wanted, title: "Another Brick in the Wall, Pt. 2" },
+    { ...wanted, title: "Another Brick in the Wall, Pt. 3" },
+  ];
+  const result = decideRecording(wanted, candidates);
+  assert.equal(result.decision, "selectable");
+  assert.equal(result.selectedIndex, 1);
+  assert.ok(
+    result.candidates
+      .find((candidate) => candidate.index === 0)
+      ?.contradictions.includes("numbered-part"),
+  );
+});
+
 test("missing evidence is not counted as agreement", () => {
   const result = decideRecording(request, [{ title: "Hoppipolla" }]);
   assert.notEqual(result.decision, "selectable");

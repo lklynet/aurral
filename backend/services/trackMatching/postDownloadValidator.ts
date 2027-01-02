@@ -34,10 +34,12 @@ import {
   parseFilenameArtistTitle,
 } from "./candidateNormalizer.ts";
 import {
+  bestArtistSimilarity,
   MATCH_POLICY,
   parseListingTitle,
   readIsrc,
   readRecordingMbid,
+  titleMatchText,
   titleSimilarity,
   verifyDownloadedRecording,
 } from "./nativeMatcher.ts";
@@ -490,6 +492,7 @@ function isDurationOnlyReviewableConflict(
 
 function runDownloadedRecordingVerification(params: {
   actual: ReturnType<typeof buildActualFileCandidate>;
+  parsed: IAudioMetadata;
   trackRequest: ReturnType<typeof normalizeValidationRequest>;
   source: string | undefined;
   options: ValidationOptions;
@@ -500,6 +503,7 @@ function runDownloadedRecordingVerification(params: {
 }) {
   const {
     actual,
+    parsed,
     trackRequest,
     source,
     options,
@@ -511,11 +515,13 @@ function runDownloadedRecordingVerification(params: {
   const hasYtdlpIdFilename =
     source === "ytdlp" && getFileBaseName(actual.filename) === readTagText(actual.provider.id);
   const importedRelease = options.albumImport === true ? options.release : null;
+  const taggedRemix =
+    source === "ytdlp" && matchingDatedRemixTitle(parsed, trackRequest, actual.durationMs);
   return verifyDownloadedRecording(
     recordingRequest(trackRequest, importedRelease),
     {
-      title: youtube ? youtube.title : actual.title,
-      versionTitle: youtube?.versionTitle,
+      title: taggedRemix || (youtube ? youtube.title : actual.title),
+      versionTitle: youtube?.versionTitle || (taggedRemix ? actual.title : undefined),
       fileNameTitle: resolveCandidateFilenameTitle(
         actual.filename,
         trackRequest,
@@ -534,6 +540,38 @@ function runDownloadedRecordingVerification(params: {
     },
     options.release ? { ...MATCH_POLICY, maxDurationGapMs: releaseDurationGapMs } : MATCH_POLICY,
   );
+}
+
+function matchingDatedRemixTitle(
+  { common }: IAudioMetadata,
+  request: ReturnType<typeof normalizeValidationRequest>,
+  actualDurationMs: number | null,
+) {
+  if (
+    !common.album ||
+    !common.title ||
+    !request.trackName ||
+    !actualDurationMs ||
+    !request.durationMs ||
+    Math.abs(actualDurationMs - request.durationMs) > MATCH_POLICY.selectedDurationGapMs
+  ) {
+    return null;
+  }
+  // Catalogue tags sometimes put the year and guest in one group. Keep the
+  // year and the full remix name, and require the guest in the artist tags.
+  const match = /^(.+?) \((\d{4}) with ([^()]+)\)(\s+[[(][^\])]+ remix[\])])$/iu.exec(common.title);
+  if (!match) return null;
+  const [, title, year, guest, remix] = match;
+  if (titleMatchText(`${title} ${year}${remix}`) !== titleMatchText(request.trackName)) return null;
+  const { artist, artists = [] } = common;
+  const credits = [artist, ...artists];
+  const requiredCredits = [
+    [request.artistName, ...request.artistAliases],
+    [guest],
+    ...request.featuredArtists.map((name) => [name]),
+  ];
+  if (!requiredCredits.every((names) => bestArtistSimilarity(names, credits) === 1)) return null;
+  return request.trackName;
 }
 
 function isExactReleaseIdentity(params: {
@@ -706,6 +744,7 @@ function evaluateDownloadedRecordingIdentity(params: {
   );
   const verification = runDownloadedRecordingVerification({
     actual,
+    parsed,
     trackRequest,
     source,
     options,

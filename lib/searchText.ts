@@ -28,6 +28,7 @@ export function foldDiacritics(value: unknown) {
   const str = String(value || "");
   if (!str || !hasNonAscii(str)) return str;
   return str
+    .replaceAll("\u2060", "")
     .normalize("NFD")
     .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
     .normalize("NFC")

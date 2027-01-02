@@ -350,6 +350,39 @@ test("strong original tags and matching duration verify", async () => {
   assert.ok(outcome.native?.evidence.includes("duration"));
 });
 
+test("word joiners in catalogue titles do not send an exact YouTube recording to review", async () => {
+  for (const [catalogueTitle, audioTitle, requestedMs, actualSeconds] of [
+    ["T\u2060ouching the Sky", "Touching The Sky", 185000, 185.65],
+    ["S\u2060e fue", "Se Fue", 240000, 240.215],
+  ] as const) {
+    const outcome = await validateDownloadedTrackFile({
+      request: {
+        artistName: "Rauw Alejandro",
+        trackName: catalogueTitle,
+        albumName: "Cosa nuestra",
+        durationMs: requestedMs,
+      },
+      filePath: "/staging/abc123DEF45.m4a",
+      source: "ytdlp",
+      options: {
+        parseFile: stubParseFile(
+          stubParsed(
+            { title: audioTitle, artist: "Rauw Alejandro", album: "Cosa Nuestra" },
+            actualSeconds,
+            {
+              lossless: false,
+              bitrate: 128000,
+              container: "MPEG-4",
+              codec: "AAC",
+            },
+          ),
+        ),
+      },
+    });
+    assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, catalogueTitle);
+  }
+});
+
 test("recording IDs differing only in case verify", async () => {
   const outcome = await validateDownloadedTrackFile({
     request: { ...GET_LUCKY, recordingMbid: "A1234567-0000-4000-8000-000000000000" },
@@ -875,6 +908,44 @@ test("a file name that puts the artist and album before the title is read by its
   assert.equal(
     (await validate("Nirvana [Nevermind] 05 - Lithium.flac")).decision,
     POST_DOWNLOAD_DECISIONS.CONFLICTED,
+  );
+});
+
+test("a collaboration credit preserves the duo's name on another official album", async () => {
+  const validate = (artist: string, duration: number) =>
+    validateDownloadedTrackFile({
+      request: {
+        artistName: "Suzan & Freek",
+        trackName: "De Overkant",
+        albumName: "De Overkant",
+        durationMs: 167000,
+      },
+      candidate: { raw: { song: true } },
+      filePath: "/staging/abc123DEF45.m4a",
+      source: "ytdlp",
+      options: {
+        strict: true,
+        parseFile: stubParseFile(
+          stubParsed({ title: "De Overkant", artist, album: "Dromen In Kleur" }, duration, {
+            lossless: false,
+            bitrate: 128000,
+            container: "MPEG-4",
+            codec: "AAC",
+          }),
+        ),
+      },
+    });
+  assert.equal(
+    (await validate("Suzan & Freek, Snelle", 167.884)).decision,
+    POST_DOWNLOAD_DECISIONS.VERIFIED,
+  );
+  assert.notEqual(
+    (await validate("Suzan, The Freek Trio, Snelle", 167.884)).decision,
+    POST_DOWNLOAD_DECISIONS.VERIFIED,
+  );
+  assert.notEqual(
+    (await validate("Suzan & Freek, Snelle", 171)).decision,
+    POST_DOWNLOAD_DECISIONS.VERIFIED,
   );
 });
 
@@ -1844,6 +1915,83 @@ test("two tracks with the same title on one album each take the file at their ow
       },
     });
     assert.equal(selection.filePath, filePath);
+  }
+});
+
+test("numbered song parts allow standard abbreviations and reject a different part", async () => {
+  const validate = (title: string, filePath = "/staging/12.flac", duration = 74.533) =>
+    validateDownloadedTrackFile({
+      request: {
+        artistName: "Pink Floyd",
+        trackName: "Another Brick in the Wall, Part 3",
+        albumName: "The Wall",
+        durationMs: 77533,
+      },
+      filePath,
+      source: "usenet",
+      options: {
+        strict: true,
+        parseFile: stubParseFile(
+          stubParsed({ title, artist: "Pink Floyd", album: "The Wall" }, duration),
+        ),
+      },
+    });
+
+  assert.equal((await validate("Another Brick in the Wall, Pt. 3")).valid, true);
+  for (const result of [
+    await validate("Another Brick in the Wall, Pt. 2", undefined, 77.533),
+    await validate(
+      "Another Brick in the Wall, Part 3",
+      "/staging/Pink Floyd - Another Brick in the Wall, Pt. 2.flac",
+      77.533,
+    ),
+  ]) {
+    assert.equal(result.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED);
+    assert.ok(result.contradictions?.includes("numbered-part"));
+  }
+});
+
+test("a dated named remix can include its credited guest beside the year", async () => {
+  const validate = (
+    tag: string,
+    artist = "Michael Jackson, Akon",
+    duration = 254.166,
+    featuredArtists: string[] = [],
+  ) =>
+    validateDownloadedTrackFile({
+      request: {
+        artistName: "Michael Jackson",
+        trackName: "Wanna Be Startin' Somethin' 2008 (Thriller 25th Anniversary Remix)",
+        albumName: "Thriller 25 - Super Deluxe Edition",
+        durationMs: 254000,
+        featuredArtists,
+      },
+      filePath: "/staging/abc123DEF45.m4a",
+      source: "ytdlp",
+      options: {
+        strict: true,
+        parseFile: stubParseFile(
+          stubParsed({ title: tag, artist, album: "Thriller 40" }, duration, {
+            lossless: false,
+            bitrate: 128000,
+            container: "MPEG-4",
+            codec: "AAC",
+          }),
+        ),
+      },
+    });
+
+  const title = "Wanna Be Startin' Somethin' (2008 with Akon) (Thriller 25th Anniversary Remix)";
+  const verified = await validate(title);
+  assert.equal(verified.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, verified.reason ?? "");
+  for (const result of [
+    await validate(title, "Michael Jackson"),
+    await validate(title, undefined, undefined, ["A Different Guest"]),
+    await validate(title.replace("2008", "2009")),
+    await validate(title.replace("Thriller 25th Anniversary Remix", "Club Remix")),
+    await validate(title, undefined, 257),
+  ]) {
+    assert.equal(result.valid, false);
   }
 });
 
