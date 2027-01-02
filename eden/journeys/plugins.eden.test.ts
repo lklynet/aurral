@@ -8,7 +8,7 @@ import { test } from "vite-plus/test";
 import { AurralApi } from "../aurral.ts";
 import { local } from "../services/service.ts";
 import { LISTENER, LOGIN, REPO_ROOT, runId } from "../state.ts";
-import { api, aurralRows, has, ports, until } from "./eden.ts";
+import { api, aurralRows, has, ports, until, worldRelease } from "./eden.ts";
 
 async function signInBrowser(page: Page) {
   await page.goto(local(ports.aurralWeb));
@@ -226,6 +226,19 @@ test.skipIf(!has("plugins"))(
         await page.getByText(/of \d+ tracks in Library/).waitFor();
         await page.getByRole("button", { name: "Save as favorite" }).first().click();
         await page.getByText("Saved favorite").waitFor();
+
+        // An album outside the Library -> More -> the plugin's album action gets what the page knows.
+        const catalog = worldRelease(12);
+        await page.goto(`${local(ports.aurralWeb)}/album/${catalog.id}`);
+        await page.getByRole("heading", { name: catalog.album }).waitFor();
+        await page
+          .getByRole("button", { name: `${catalog.album} options` })
+          .first()
+          .click();
+        await page.getByRole("menuitem", { name: "Eden: open this album" }).click();
+        await page
+          .getByText(`${catalog.album} by ${catalog.artist} isn't in the Library`)
+          .waitFor();
 
         // Artist page -> Both Eden Fixture & Eden Setlists sections coexist -> Open tour -> Preview playlist modal.
         await page.goto(`${local(ports.aurralWeb)}/artist/${artistMbid}`);

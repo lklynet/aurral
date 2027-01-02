@@ -39,7 +39,8 @@ const action = (target) => async (input) => {
     return { message: name, links: [{ title: name, url: `https://eden.test/artists/${mbid}` }] };
   }
   if (target === "album") {
-    const { title, mbid } = input.album;
+    const { id, title, artist, mbid } = input.album;
+    if (id === null) return { message: `${title} by ${artist} isn't in the Library` };
     return { message: title, open: `https://eden.test/releases/${mbid}` };
   }
   return { message: `Eden Fixture noted the ${target}` };

@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 import {
+  getLibraryAlbumIdsByReference,
   getLibraryForAlbumIds,
   getLibraryForArtistReferences,
   getLibraryForTrackIds,
@@ -18,6 +19,9 @@ export class PluginTargetMissing extends Error {}
 export type PluginActionTargetInput = {
   playlistId?: string;
   albumId?: string | number;
+  releaseGroupMbid?: string;
+  albumTitle?: string;
+  artistName?: string;
   artistId?: string | number;
   trackIds?: (string | number)[];
   page?: string;
@@ -104,6 +108,38 @@ export function albumTarget(albumId: unknown) {
   return albumContext(album, library);
 }
 
+export function tryTarget<Result>(fn: () => Result): Result | null {
+  try {
+    return fn();
+  } catch (error) {
+    if (error instanceof PluginTargetMissing) return null;
+    throw error;
+  }
+}
+
+// The Library's album when it has one, else what the page knows about an album outside it.
+export function albumOrCatalogTarget({
+  albumId,
+  releaseGroupMbid,
+  albumTitle,
+  artistName,
+}: Pick<PluginActionTargetInput, "albumId" | "releaseGroupMbid" | "albumTitle" | "artistName">) {
+  for (const id of [albumId, ...getLibraryAlbumIdsByReference([releaseGroupMbid]).values()]) {
+    const owned = id ? tryTarget(() => albumTarget(id)) : null;
+    if (owned) return owned;
+  }
+  if (!releaseGroupMbid && !albumTitle) return null;
+  return {
+    id: null,
+    title: albumTitle?.trim() || "",
+    artist: artistName?.trim() || null,
+    mbid: null,
+    releaseGroupMbid: releaseGroupMbid ?? null,
+    year: null,
+    tracks: [],
+  };
+}
+
 export function artistTarget(artistId: unknown) {
   const library = getLibraryForArtistReferences({ references: [artistId] });
   const artist = library.artists[0];
@@ -139,7 +175,11 @@ export async function actionTarget(
     if (!input.playlistId) throw new PluginTargetMissing("Choose a playlist");
     return { playlist: await playlistContext(user, input.playlistId) };
   }
-  if (target === "album") return { album: albumTarget(input.albumId) };
+  if (target === "album") {
+    const album = albumOrCatalogTarget(input);
+    if (!album) throw new PluginTargetMissing("Album not found");
+    return { album };
+  }
   if (target === "artist") return { artist: artistTarget(input.artistId) };
   return { tracks: tracksTarget(input.trackIds ?? []) };
 }

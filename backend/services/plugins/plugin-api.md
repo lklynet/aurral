@@ -157,7 +157,7 @@ An action is a menu entry, a page/section row button, or a page `form` submit ha
 | ----------- | ------------------------------------------------ | ------------------------------------------------------------------- |
 | `playlist`  | Playlist and flow menus                          | `playlist`                                                          |
 | `playlists` | The Playlists page's Create playlist menu        | nothing extra                                                       |
-| `album`     | Library album menus                              | `album`                                                             |
+| `album`     | Library album menus and every album page         | `album`                                                             |
 | `artist`    | Library artist menus                             | `artist`                                                            |
 | `track`     | Library, playlist, queue, and player track menus | `tracks`                                                            |
 | `page`      | Page headers, section rows, and `form` sections  | `page` or `placement`, optional `sectionId`, `itemId` and `payload` |
@@ -191,7 +191,7 @@ Return **at most one primary effect** (`destination`, `playback`, or `open`/`lin
 ### Action target shapes
 
 - **playlist**: `id`, `name`, `kind` (`playlist` or `flow`), `file`, and `tracks` (`path`, `title`, `artist`, optional `album`, `durationMs`, `mbid`).
-- **album**: `id`, `title`, `artist`, `mbid`, `releaseGroupMbid`, `year`, and `tracks`.
+- **album**: `id`, `title`, `artist`, `mbid`, `releaseGroupMbid`, `year`, and `tracks`. For an album that isn't in the Library, `id`, `mbid` and `year` are null and `tracks` is empty. Aurral 3.6.0 and earlier only send Library albums.
 - **artist**: `id`, `name`, `mbid`, and `albums` (`id`, `title`, `mbid`, `year`).
 - **tracks**: each has `id`, `path`, `title`, `artist`, `album`, `durationMs`, `mbid`, `trackNumber`, `discNumber`. Multi-select sends up to 500 selected Library tracks.
 - **page**: `page` (opaque page key string), plus optional `itemId` (when triggered from a section item button) and `payload` (key/value map from the button's `payload`).

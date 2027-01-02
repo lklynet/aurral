@@ -93,6 +93,7 @@ import { useLibraryAlbumState } from "./useLibraryAlbumState.ts";
 import { useReleaseCover } from "./useReleaseCover.ts";
 import { useAlbumEditions } from "./useAlbumEditions.tsx";
 import { AlbumGroupTabs, groupAlbumEntries, useAlbumGroups } from "./albumGroups.tsx";
+import { usePluginActions } from "../../hooks/usePluginActions.ts";
 import PluginContextualSections from "../../components/PluginContextualSections.tsx";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
 import { LibraryScanProgress } from "../library/LibraryScanProgress.tsx";
@@ -470,6 +471,7 @@ function buildAlbumMenuItems(params: {
   artistName: string;
   releaseTracks: ReleaseGroupTrack[];
   addToPlaylistItem: LibraryMenuItem | null;
+  pluginItems: LibraryMenuItem[];
 }): LibraryMenuItem[] {
   if (params.libraryAlbum) {
     return params.actions.albumMenuItems(params.libraryAlbum, params.libraryArtist, {
@@ -510,6 +512,7 @@ function buildAlbumMenuItems(params: {
           params.title,
         ),
     },
+    ...params.pluginItems,
   ];
 }
 
@@ -1592,6 +1595,22 @@ const albumNativeTitle = (
   details: { nativeTitle?: string } | undefined,
 ) => nativeTitleOf(libraryAlbum) || details?.nativeTitle;
 
+function useCatalogAlbumPluginItems(rel: {
+  releaseGroupMbid?: string | null;
+  title?: string | null;
+  artistName?: string | null;
+}) {
+  const { hasFeature } = useAuth();
+  const pluginActions = usePluginActions();
+  const { releaseGroupMbid, title, artistName } = rel;
+  if (!releaseGroupMbid || !title || !hasFeature("pluginCatalogAlbumActions")) return [];
+  return pluginActions("album", {
+    releaseGroupMbid,
+    albumTitle: title,
+    artistName: artistName || undefined,
+  });
+}
+
 function renderAlbumHeaderTitle(headerPending: boolean, title: string) {
   if (headerPending) return <SkeletonText width="8em" />;
   return title || "Unknown Album";
@@ -1629,6 +1648,7 @@ function AlbumPage() {
     libraryQueryKey: lib.libraryQueryOptions.queryKey,
     reloadLibraryAlbumTracks: lib.albumState.reloadLibraryAlbumTracks,
   });
+  const pluginItems = useCatalogAlbumPluginItems(rel);
   const view = useAlbumPresentation({
     lib,
     rel,
@@ -1769,6 +1789,7 @@ function AlbumPage() {
               artistName: rel.artistName,
               releaseTracks: view.releaseTracks,
               addToPlaylistItem: view.addToPlaylistItem,
+              pluginItems,
             })}
           />
         }
