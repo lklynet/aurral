@@ -28,6 +28,7 @@ const [
   { newznabQueryText, rankUsenetReleases, selectRankedUsenetCandidates },
   { dbOps },
   { db },
+  metadataProvider,
 ] = await setupIsolatedBackend(
   "usenet-integration",
   () => import("../../backend/services/prowlarrClient.ts"),
@@ -42,10 +43,12 @@ const [
   () => import("../../backend/services/downloadJobs/usenetReleaseSearch.ts"),
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/config/db-sqlite.ts"),
+  () => import("../../backend/services/providers/metadataProvider.ts"),
 );
 
 beforeEach(() => {
   resetDatabase(db);
+  vi.spyOn(metadataProvider, "searchTracks").mockResolvedValue([]);
 });
 
 afterAll(async () => {
@@ -1146,6 +1149,422 @@ test("a Usenet search runs every query in one step, and says why it found nothin
   }
 });
 
+test("Usenet retries a track with its core title and keeps the original recording checks", async () => {
+  vi.spyOn(prowlarrClient, "getEnabledUsenetIndexers").mockResolvedValue([]);
+  const search = vi.spyOn(prowlarrClient, "search").mockImplementation(async (query) => {
+    if (query !== "Dead or Alive You Spin Me Round Like a Record") return [];
+    return [
+      releaseFixture({
+        guid: "original",
+        title: "Dead Or Alive - You Spin Me Round (Like a Record) - VINYL FLAC",
+        downloadUrl: "https://nzb.invalid/original",
+      }),
+      releaseFixture({
+        guid: "wrong-artist",
+        title: "Another Artist - You Spin Me Round (Like a Record) - VINYL FLAC",
+        downloadUrl: "https://nzb.invalid/wrong-artist",
+      }),
+      releaseFixture({
+        guid: "remix",
+        title: "Dead Or Alive - You Spin Me Round (Like a Record) (Club Remix) - VINYL FLAC",
+        downloadUrl: "https://nzb.invalid/remix",
+      }),
+    ];
+  });
+  const jobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Dead or Alive",
+      albumName: "You Spin Me Round (Promo CD)",
+      trackName: 'You Spin Me Round (Like a Record) (Original 7" Mix)',
+      durationMs: 180000,
+    },
+    "usenet-core-title",
+  );
+  const result = await runPipeline({ phase: "search", source: "usenet", jobId });
+  assert.deepEqual(guids(result), ["original"]);
+  assert.deepEqual(
+    search.mock.calls.map(([query]) => query),
+    [
+      "Dead or Alive You Spin Me Round Promo CD",
+      "Dead or Alive You Spin Me Round Like a Record Original 7 Mix",
+      "Dead or Alive You Spin Me Round Like a Record",
+    ],
+  );
+});
+
+test("Prowlarr retries with the EP title or lead performer when the normal queries miss", async () => {
+  vi.spyOn(prowlarrClient, "getEnabledUsenetIndexers").mockResolvedValue([]);
+  for (const [request, query, title] of [
+    [
+      { artistName: "Coldplay", albumName: "The Blue Room E.P.", trackName: "See You Soon" },
+      "Coldplay Blue Room",
+      "Coldplay-The Blue Room-1999-UBE",
+    ],
+    [
+      {
+        artistName: "Gwen Stefani feat. Akon",
+        albumName: "Hip Hop The 2008 Collection",
+        trackName: "The Sweet Escape",
+      },
+      "Gwen Stefani Sweet Escape",
+      "Gwen Stefani-The Sweet Escape-Deluxe Edition-16BIT-WEB-FLAC-2006-LSM",
+    ],
+  ] as const) {
+    const search = vi.spyOn(prowlarrClient, "search").mockImplementation(async (text) =>
+      text === query
+        ? [
+            releaseFixture({ guid: "wanted", title, downloadUrl: "https://nzb.invalid/wanted" }),
+            releaseFixture({
+              guid: "unrelated",
+              title: `Unrelated Artist - ${request.trackName} FLAC`,
+              downloadUrl: "https://nzb.invalid/unrelated",
+            }),
+          ]
+        : [],
+    );
+    const jobId = createTrackedJob(downloadTracker, request, "usenet-alias-search");
+    const result = await runPipeline({ phase: "search", source: "usenet", jobId });
+    assert.deepEqual(guids(result), ["wanted"], request.trackName);
+    assert.equal(search.mock.calls.at(-1)?.[0], query);
+    search.mockRestore();
+  }
+});
+
+test("Usenet keeps searching when early EP listings are oversized or low-rate", async () => {
+  vi.spyOn(prowlarrClient, "getEnabledUsenetIndexers").mockResolvedValue([]);
+  vi.spyOn(prowlarrClient, "search").mockImplementation(async (query) => {
+    const releases =
+      query === "Test Band Short EP"
+        ? [
+            ["oversized", "FLAC Collection", 5600, 1],
+            ["undersized", "MP3", 14, 1],
+          ]
+        : query === "Test Band Short"
+          ? [
+              ["first-usable", "FLAC", 32, 1],
+              ["other-indexer", "", 34, 2],
+            ]
+          : [];
+    return releases.map(([guid, suffix, size, indexerId]) =>
+      releaseFixture({
+        guid: String(guid),
+        title: `Test Band - Short EP ${suffix}`,
+        size: Number(size) * 1024 ** 2,
+        indexerId: Number(indexerId),
+        downloadUrl: `https://nzb.invalid/${guid}`,
+      }),
+    );
+  });
+  const job = trackedJob(
+    downloadTracker,
+    createTrackedJob(
+      downloadTracker,
+      {
+        artistName: "Test Band",
+        albumName: "Short EP",
+        trackName: "Third Song",
+      },
+      "usenet-ep-order",
+    ),
+  );
+  const track = resolveTrack({}, job);
+  const candidates = await usenetSource.albums.search(
+    {
+      ...albumOf(null, job),
+      releaseMbid: "ep-manifest",
+      tracks: ["First Song", "Second Song", "Third Song"].map((title, index) => ({
+        title,
+        trackNumber: index + 1,
+        discNumber: 1,
+        durationMs: 390000,
+      })),
+    },
+    { track, denied: new Set(), upgrade: null, release: null },
+  );
+  assert.deepEqual(
+    candidates.slice(0, 2).map((candidate) => candidate.id),
+    ["first-usable", "other-indexer"],
+  );
+});
+
+test("Usenet searches an EP's linked source album only when it contains the exact recording", async (t) => {
+  const recordingId = "00ffffff-1111-4111-8111-001111111111";
+  const singleId = "00ffffff-1111-4111-8111-002222222222";
+  const otherAlbumId = "00ffffff-1111-4111-8111-003333333333";
+  const sourceAlbumId = "00ffffff-1111-4111-8111-004444444444";
+  const album = (id: string, title: string, recording: string) =>
+    brainzmashGroup({
+      id,
+      title,
+      artist: "Catalogue Usenet Artist",
+      releases: [
+        { id: `${id}-edition`, tracks: [{ title: "Catalogue Song", recordingId: recording }] },
+      ],
+    });
+  const http = await serveGroups(t, [
+    album(otherAlbumId, "Same Song Different Recording", "another-recording"),
+    album(sourceAlbumId, "Source Album", recordingId),
+  ]);
+  const lookup = http.getMockImplementation();
+  assert.ok(lookup);
+  http.mockImplementation(async (url, ...args) => {
+    if (new URL(url).pathname !== `/ws/2/release-group/${singleId}`) return lookup(url, ...args);
+    return {
+      status: 200,
+      statusText: "OK",
+      headers: {},
+      data: {
+        relations: [
+          [otherAlbumId, "Same Song Different Recording"],
+          [sourceAlbumId, "Source Album"],
+        ].map(([id, title]) => ({
+          "type-id": "fcf680a9-6871-4519-8c4b-8c6549575b35",
+          direction: "forward",
+          release_group: { id, title },
+        })),
+      },
+    };
+  });
+  vi.spyOn(prowlarrClient, "getEnabledUsenetIndexers").mockResolvedValue([]);
+  const search = vi.spyOn(prowlarrClient, "search").mockImplementation(async (query) =>
+    query === "Catalogue Usenet Artist Source Album"
+      ? [
+          releaseFixture({
+            guid: "source-album",
+            title: "Catalogue Usenet Artist - Source Album FLAC",
+            downloadUrl: "https://nzb.invalid/source-album",
+          }),
+          releaseFixture({
+            guid: "wrong-artist",
+            title: "Wrong Artist - Source Album FLAC",
+            downloadUrl: "https://nzb.invalid/wrong-artist",
+          }),
+        ]
+      : [],
+  );
+  const job = trackedJob(
+    downloadTracker,
+    createTrackedJob(
+      downloadTracker,
+      {
+        artistName: "Catalogue Usenet Artist",
+        albumName: "Catalogue EP",
+        trackName: "Catalogue Song",
+        albumMbid: singleId,
+        trackMbid: recordingId,
+        albumTrackCount: 3,
+      },
+      "usenet-other-album",
+    ),
+  );
+  const track = resolveTrack({}, job);
+  const candidates = await usenetSource.albums.search(albumOf(null, job), {
+    track,
+    denied: new Set(),
+    upgrade: null,
+    release: null,
+  });
+  assert.deepEqual(
+    candidates.map((candidate) => candidate.id),
+    ["source-album"],
+  );
+  assert.deepEqual(
+    search.mock.calls.map(([query]) => query),
+    [
+      "Catalogue Usenet Artist Catalogue EP",
+      "Catalogue Usenet Artist Catalogue Song",
+      "Catalogue Usenet Artist Catalogue",
+      "Catalogue Usenet Artist Source Album",
+    ],
+  );
+  assert.equal(track.albumMbid, singleId);
+  assert.equal(track.trackMbid, recordingId);
+});
+
+test.each([false, true])(
+  "Usenet can find the studio album for a track without an ID (%s ambiguous)",
+  async (ambiguous) => {
+    vi.mocked(metadataProvider.searchTracks).mockRestore();
+    const artist = ambiguous ? "Other Catalogue Band" : "Missing ID Band";
+    const recordingId = "10ffffff-1111-4111-8111-001111111114";
+    const item = {
+      recordingId,
+      title: "Its Own Song",
+      artistName: artist,
+      albumId: "20ffffff-1111-4111-8111-001111111114",
+      albumTitle: "The Studio Album",
+      durationMs: 214000,
+    };
+    vi.spyOn(http, "get").mockImplementation(async (url) => {
+      assert.equal(new URL(url).pathname, "/v1/search/track");
+      const other = { ...item, recordingId: "10ffffff-1111-4111-8111-001111111115" };
+      const tracks = [
+        item,
+        { ...other, artistName: "Cover Band" },
+        { ...other, durationMs: 190000 },
+      ];
+      if (ambiguous) tracks.push(other);
+      return { status: 200, statusText: "OK", data: { tracks }, headers: {} };
+    });
+    vi.spyOn(prowlarrClient, "getEnabledUsenetIndexers").mockResolvedValue([]);
+    const studio = `${artist} Studio Album`;
+    vi.spyOn(prowlarrClient, "search").mockImplementation(async (query) => {
+      if (!ambiguous && query === `${artist} ${item.title}`) {
+        return [
+          releaseFixture({
+            title: `Radio Archive - ${artist} - ${item.title} MP3`,
+            guid: "loose-track",
+            downloadUrl: "https://nzb.invalid/track",
+          }),
+        ];
+      }
+      if (query !== studio) return [];
+      return ["LP", "WEB"].map((source) =>
+        releaseFixture({
+          title: `${artist} - The Studio Album ${source === "WEB" ? "24-192-WEB-FLAC" : "LP-24BIT-FLAC"}`,
+          guid: `studio-${source.toLowerCase()}`,
+          downloadUrl: `https://nzb.invalid/studio-${source}`,
+        }),
+      );
+    });
+    const job = trackedJob(
+      downloadTracker,
+      createTrackedJob(
+        downloadTracker,
+        {
+          artistName: artist,
+          trackName: item.title,
+          albumName: "A Compilation",
+          durationMs: 211000,
+        },
+        "usenet-missing-recording-id",
+      ),
+    );
+    const track = resolveTrack({}, job);
+    const candidates = await usenetSource.albums.search(albumOf(null, job), {
+      track,
+      denied: new Set(),
+      upgrade: null,
+      release: null,
+    });
+    assert.deepEqual(
+      candidates.map((entry) => entry.id),
+      ambiguous ? [] : ["studio-web", "studio-lp", "loose-track"],
+    );
+    assert.equal(track.trackMbid ?? null, null);
+  },
+);
+
+test.each([0, 1, 2])("Usenet searches alternate albums with %i primary hits", async (count) => {
+  const suffix = String(count + 1);
+  const original = `10ffffff-1111-4111-8111-00111111111${suffix}`;
+  const duplicate = `10ffffff-1111-4111-8111-00222222222${suffix}`;
+  const clean = `10ffffff-1111-4111-8111-00333333333${suffix}`;
+  const code = `GBZZZ240012${suffix}`;
+  const title = "Strict Catalogue Track";
+  const artist = `Catalogue Band ${suffix}`;
+  const transport = vi.spyOn(http, "get").mockImplementation(async (url, options) => {
+    const { pathname } = new URL(url);
+    let data: unknown;
+    if (pathname === `/ws/2/recording/${original}`) {
+      data = { id: original, title, disambiguation: "explicit", isrcs: [code] };
+    } else if (pathname === `/ws/2/isrc/${code}`) {
+      data = {
+        recordings: [
+          { id: clean, title, disambiguation: "clean" },
+          { id: duplicate, title },
+        ],
+      };
+    } else {
+      assert.equal(pathname, "/ws/2/release");
+      const recording = options?.query?.recording;
+      assert.notEqual(recording, clean);
+      data =
+        recording === original
+          ? { releases: [] }
+          : {
+              releases: [
+                "Compilation One",
+                "Compilation Two",
+                "Compilation Three",
+                "Later Catalogue Album",
+              ].map((album, index) => ({
+                id: `official-release-${index}`,
+                title: album,
+                status: "Official",
+                "release-group": {
+                  id: `album-${index}`,
+                  title: album,
+                  "first-release-date": index < 2 ? "1994" : index === 2 ? "2014" : "2004",
+                  "secondary-types": index < 2 ? ["Compilation"] : [],
+                },
+                media: [
+                  {
+                    position: 1,
+                    tracks: [{ id: "release-track", recording: { id: duplicate } }],
+                  },
+                ],
+              })),
+            };
+    }
+    return { status: 200, statusText: "OK", data, headers: {} };
+  });
+  vi.spyOn(prowlarrClient, "getEnabledUsenetIndexers").mockResolvedValue([]);
+  const search = vi.spyOn(prowlarrClient, "search").mockImplementation(async (query) => {
+    if (query === `${artist} Original Catalogue Album`) {
+      return Array.from({ length: count }, (_, index) =>
+        releaseFixture({
+          title: `${artist} - Original Catalogue Album FLAC`,
+          guid: `original-album-${index}`,
+          downloadUrl: `https://nzb.invalid/original-album-${index}`,
+        }),
+      );
+    }
+    if (query !== `${artist} Later Catalogue Album`) return [];
+    const alternate = releaseFixture({
+      title: `${artist} - Later Catalogue Album FLAC`,
+      guid: "same-isrc-album",
+      downloadUrl: "https://nzb.invalid/same-isrc-album",
+    });
+    if (count === 0) return [alternate];
+    return [{ ...alternate, guid: "original-album-0" }, alternate];
+  });
+  const job = trackedJob(
+    downloadTracker,
+    createTrackedJob(
+      downloadTracker,
+      {
+        albumName: "Original Catalogue Album",
+        artistName: artist,
+        trackName: title,
+        trackMbid: original,
+        albumTrackCount: 6,
+      },
+      "usenet-isrc-album",
+    ),
+  );
+  const track = resolveTrack({}, job);
+  const candidates = await usenetSource.albums.search(albumOf(null, job), {
+    track,
+    denied: new Set(),
+    upgrade: null,
+    release: null,
+  });
+  const expected = Array.from({ length: count }, (_, index) => `original-album-${index}`);
+  if (count < 2) expected.push("same-isrc-album");
+  assert.deepEqual(
+    candidates.map((entry) => entry.id),
+    expected,
+  );
+  assert.equal(transport.mock.calls.length, count < 2 ? 4 : 0);
+  assert.equal(
+    search.mock.calls.some(([query]) => query.includes("Compilation")),
+    false,
+  );
+  assert.equal(track.trackMbid, original);
+});
+
 test("a Usenet compilation grab searches as VA and by its title, never by a track artist", async (t) => {
   vi.spyOn(prowlarrClient, "getEnabledUsenetIndexers").mockImplementation(async () => [
     musicIndexer,
@@ -1220,6 +1639,37 @@ function admitted(titles: string[], context: Parameters<typeof rankUsenetRelease
     .filter((entry) => entry.releaseAdmissible)
     .map((entry) => [entry.raw.release.title, entry.resolvedAlbumName ? "album" : "track"]);
 }
+
+test("a Usenet songbook cannot count its songwriter as the performer", () => {
+  const album = "Bill Withers - Still Bill (1972) FLAC AOS";
+  assert.deepEqual(
+    admitted(
+      [
+        "Sabrina Starke - Lean On Me The Songs Of Bill Withers",
+        "Sabrina.Starke-Lean.On.Me.The.Songs.Of.Bill.Withers-FLAC",
+        album,
+      ],
+      { artistName: "Bill Withers", albumName: "Still Bill", trackName: "Lean On Me" },
+    ),
+    [[album, "album"]],
+  );
+});
+
+test("Usenet album posts can spell an artist's ampersand as Dutch en", () => {
+  const album = "Suzan_En_Freek-Dromen_In_Kleur-NL-24BIT-WEB-FLAC-2021-AOVF_Classics";
+  assert.deepEqual(
+    admitted(
+      [
+        album,
+        "Suzan_En_Snelle-Dromen_In_Kleur-NL-FLAC-2021",
+        "Suzan_En_Freek-Dromen_In_Kleur-Live-NL-FLAC-2021",
+        "Suzan_En_Freek-De_Overkant-NL-FLAC-2020",
+      ],
+      { artistName: "Suzan & Freek", albumName: "Dromen In Kleur", trackName: "De Overkant" },
+    ),
+    [[album, "album"]],
+  );
+});
 
 test("Usenet release titles match by their words, not by overall similarity", () => {
   const normalIsnt = admitted(

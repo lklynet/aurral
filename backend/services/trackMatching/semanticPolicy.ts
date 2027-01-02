@@ -900,7 +900,7 @@ export function stripPromoDescriptors(value: string | null | undefined) {
   return text.replace(/\s+/g, " ").trim();
 }
 
-function getCoreTitle(value: string | null | undefined) {
+export function getCoreTitle(value: string | null | undefined) {
   let text = String(value || "").trim();
   text = stripPromoDescriptors(text);
   // Leading track numbers ("07. Song", "01 - Song"). A bare space after the
