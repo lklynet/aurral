@@ -919,21 +919,25 @@ export class FlowTrackSource {
       );
       cursor = nextCursor;
       const eligible = await this._keepByTags(batch, filters, blockedTags);
-      const entries = await Promise.all(
-        eligible.map(async ({ artist, name }) => {
-          const picked = await pick(artist, name).catch(() => null);
-          return picked
-            ? this._buildTrackEntry({
-                artistMbid: artistMbidOf(artist),
-                ...picked,
-                artistName: name,
-                reason: artist.reason,
-              })
-            : null;
-        }),
-      );
-      for (const entry of entries) {
-        if (entry && tracks.length < limit) tracks.push(entry);
+      const candidates = eligible.map(({ artist, name }) => ({
+        artist,
+        name,
+        pending: Promise.resolve()
+          .then(() => pick(artist, name))
+          .catch(() => null),
+      }));
+      // Consume in ranked order, so only lookups needed to fill the plan can delay it.
+      for (const { artist, name, pending } of candidates) {
+        const picked = await pending;
+        if (!picked) continue;
+        const entry = this._buildTrackEntry({
+          artistMbid: artistMbidOf(artist),
+          ...picked,
+          artistName: name,
+          reason: artist.reason,
+        });
+        if (entry) tracks.push(entry);
+        if (tracks.length >= limit) break;
       }
     }
     return tracks;

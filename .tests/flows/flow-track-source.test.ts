@@ -123,6 +123,41 @@ const years = (source: FlowTrackSource, yearFrom: number, yearTo: number) => ({
   yearTo,
 });
 
+test("fills a Flow in candidate order without waiting for unused lookups", async () => {
+  const source = new FlowTrackSource();
+  const trailing = Promise.withResolvers<null>();
+  const first = Promise.withResolvers<{ trackName: string; albumName: null }>();
+  let completed: string[] | undefined;
+  const plan = source
+    ._harvestArtists(
+      ["First", "Second", "Unused"].map((name) => ({ name, reason: "Focus" })),
+      2,
+      {
+        filters: source._buildFilters({}, new Set()),
+        excludeArtistKeys: new Set(),
+        pick: async (_artist, name) => {
+          if (name === "First") return first.promise;
+          if (name === "Unused") return trailing.promise;
+          return { trackName: "Second song", albumName: null };
+        },
+      },
+    )
+    .then((tracks) => {
+      completed = tracks.map(({ artistName }) => artistName);
+    });
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(completed, undefined);
+    first.resolve({ trackName: "First song", albumName: null });
+    await vi.advanceTimersByTimeAsync(0);
+    assert.deepEqual(completed, ["First", "Second"]);
+  } finally {
+    first.resolve({ trackName: "First song", albumName: null });
+    trailing.resolve(null);
+    await plan;
+  }
+});
+
 test("year range matching accepts bounds and rejects unknown years when set", () => {
   const source = new FlowTrackSource();
   assert.equal(source._matchesYearRange("1985", null, null), true);
