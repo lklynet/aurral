@@ -15,6 +15,7 @@ import {
 import { createRequestFailureLogger } from "../../middleware/requestFailureLogger.ts";
 import type { AppEnv } from "../../middleware/requestUser.ts";
 import { appOrigin, connectSecurityHeaders, corsHeaders } from "../../middleware/security.ts";
+import { logSignInLimit } from "../../middleware/signInLog.ts";
 import { api, handleError } from "../../routes/api.ts";
 import subsonic from "../../routes/subsonic.ts";
 import { withLogContext } from "../logger.ts";
@@ -31,6 +32,7 @@ function createConnectApp() {
     windowMs: FIFTEEN_MINUTES,
     limit: 10,
     skipSuccessfulRequests: true,
+    onLimit: logSignInLimit,
   });
   const shareApp = createShareApp();
 

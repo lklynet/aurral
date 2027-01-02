@@ -167,6 +167,31 @@ Some account changes need a recent sign-in:
 
 If you signed in more than 15 minutes ago, Aurral asks for your current password first. If your account has no local password, sign out and sign in again, then retry.
 
+## Block repeated failed sign-ins
+
+Aurral stops accepting sign-ins from an address for up to 15 minutes after 10 failed attempts. It also logs each failure, so a tool such as CrowdSec or fail2ban can block the address for longer. Point the tool at `logs/aurral.log` in the data folder (`/config/logs/aurral.log` in Docker). Each line is one JSON object:
+
+```json
+{
+  "ts": "2027-01-02T00:00:00.000Z",
+  "level": "warn",
+  "cat": "auth",
+  "msg": "Sign-in failed",
+  "data": { "ip": "203.0.113.7", "endpoint": "/api/auth/login" }
+}
+```
+
+| `msg`                       | When                                                                                                        |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `Sign-in failed`            | A wrong password or pairing code, a disabled account, or a Subsonic app's wrong password, token, or API key |
+| `Too many sign-in attempts` | An address reaches the sign-in limit. Logged once until the limit resets                                    |
+
+Real lines have a few more fields, such as `proc`, `fp`, and `req`. The username is left out, because people sometimes type their password there.
+
+Subsonic apps have no such limit, and an app with an old password can fail many times in a row. Allow for that before you block an address on your own network.
+
+If every line shows your proxy's address, set [`TRUST_PROXY`](/admin/environment/#authentication).
+
 ## Sign-in page with SSO
 
 When OIDC or Google sign-in is configured, the sign-in page leads with it and hides the username and password form behind **Sign in with a local account instead**, so local accounts and the recovery admin cannot be locked out.

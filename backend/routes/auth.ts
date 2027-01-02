@@ -24,6 +24,7 @@ import {
   buildPermissions,
 } from "../services/auth.ts";
 import { hashPassword, verifyPassword, needsRehash } from "../services/passwordHash.ts";
+import { logFailedSignIn } from "../middleware/signInLog.ts";
 import { validate } from "../middleware/validate.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import {
@@ -163,9 +164,11 @@ export default new Hono<AppEnv>()
       }
       const user = userOps.getUserByUsername(username);
       if (!user || !verifyPassword(password, user.passwordHash)) {
+        logFailedSignIn(c);
         return c.json({ error: "Invalid username or password" }, 401);
       }
       if (user.status !== "active") {
+        logFailedSignIn(c);
         return c.json({ error: "This account has been suspended or disabled" }, 403);
       }
       const updates: Parameters<typeof userOps.updateUser>[1] = { subsonicPassword: password };
@@ -186,6 +189,7 @@ export default new Hono<AppEnv>()
     const user =
       issued && isSessionLive(issued.sessionId) ? userOps.getUserById(issued.userId) : null;
     if (!user || user.status !== "active") {
+      logFailedSignIn(c);
       return c.json({ error: "That code is wrong or has expired" }, 401);
     }
     return c.json(signedIn(c, user, false), 200);
@@ -321,6 +325,7 @@ export default new Hono<AppEnv>()
       );
     }
     if (!verifyPassword(body.currentPassword || "", user.passwordHash)) {
+      logFailedSignIn(c);
       return c.json({ error: "Current password is incorrect" }, 400);
     }
     return finish(user.id);
