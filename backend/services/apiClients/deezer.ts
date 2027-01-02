@@ -629,34 +629,15 @@ const withoutTrailingEdition = (title: string) =>
 
 const searchTerm = (value: string) => value.replaceAll('"', "");
 
-export async function findDeezerAlbumCover(
-  artistName: string,
-  albumTitle: string,
-  trackTitle?: string,
-) {
-  const artist = artistNameKey(artistName);
-  if (!artist) return null;
-  const titles = [...new Set([albumTitle.trim(), withoutTrailingEdition(albumTitle)])].filter(
-    Boolean,
+const leadingArtistCreditKeys = (credit: string) =>
+  new Set(
+    Array.from(
+      credit.matchAll(/[,;]\s*|\s+(?:[&+]|and|feat\.?|ft\.?|featuring|with)\s+/giu),
+      (joiner) => artistNameKey(credit.slice(0, joiner.index)),
+    ).filter(Boolean),
   );
-  for (const title of titles) {
-    const wanted = normalizeTitle(title);
-    const albums = await deezerList(deezerAlbumSearchSchema, "/search/album", {
-      query: {
-        q: `artist:"${searchTerm(artistName)}" album:"${searchTerm(title)}"`,
-      },
-      timeoutMs: 5000,
-    });
-    const cover = albums
-      .filter(
-        (album) =>
-          artistNameKey(album.artist?.name) === artist && normalizeTitle(album.title) === wanted,
-      )
-      .map((album) => album.cover_xl || album.cover_big || album.cover_medium)
-      .find(Boolean);
-    if (cover) return cover;
-  }
-  if (!trackTitle) return null;
+
+async function findDeezerTrackAlbumCover(artistName: string, titles: string[], trackTitle: string) {
   const albums = new Set(titles.map(artistNameKey));
   const track = artistNameKey(trackTitle);
   const tracks = await deezerList(deezerTrackSchema, "/search/track", {
@@ -673,6 +654,43 @@ export async function findDeezerAlbumCover(
       .map((candidate) => candidate.album?.cover_xl || candidate.album?.cover_medium)
       .find(Boolean) ?? null
   );
+}
+
+async function findDeezerCoverByAlbumSearch(artistName: string, titles: string[]) {
+  const artist = artistNameKey(artistName);
+  const leadingCredits = leadingArtistCreditKeys(artistName);
+  const collaborationCovers = new Set<string>();
+  for (const title of titles) {
+    const wanted = normalizeTitle(title);
+    const albums = await deezerList(deezerAlbumSearchSchema, "/search/album", {
+      query: {
+        q: `artist:"${searchTerm(artistName)}" album:"${searchTerm(title)}"`,
+      },
+      timeoutMs: 5000,
+    });
+    for (const album of albums) {
+      const cover = album.cover_xl || album.cover_big || album.cover_medium;
+      if (!cover || normalizeTitle(album.title) !== wanted) continue;
+      const creditedArtist = artistNameKey(album.artist?.name);
+      if (creditedArtist === artist) return cover;
+      // Deezer can return the collaboration for the full query but list only its lead artist.
+      if (leadingCredits.has(creditedArtist)) collaborationCovers.add(cover);
+    }
+  }
+  return collaborationCovers.size === 1 ? collaborationCovers.values().next().value : undefined;
+}
+
+export async function findDeezerAlbumCover(
+  artistName: string,
+  albumTitle: string,
+  trackTitle?: string,
+) {
+  if (!artistName.trim()) return null;
+  const titles = [...new Set([albumTitle.trim(), withoutTrailingEdition(albumTitle)])].filter(
+    Boolean,
+  );
+  const cover = await findDeezerCoverByAlbumSearch(artistName, titles);
+  return cover ?? (trackTitle ? findDeezerTrackAlbumCover(artistName, titles, trackTitle) : null);
 }
 
 async function resolveDeezerAlbumForPreview({
