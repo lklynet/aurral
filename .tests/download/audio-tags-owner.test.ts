@@ -168,3 +168,25 @@ test("retries a tag write the share briefly hides", async () => {
     warn.mockRestore();
   }
 });
+
+test("writes the cover and the delivered album's remaining tags after import", async () => {
+  const file = await makeSong();
+  await writeAudioTags(file, {
+    album: "Delivered Album",
+    albumArtist: "Various Artists",
+    trackNumber: 8,
+  });
+  const cover = Buffer.from("cover-art");
+  await writeImportedFileMetadata(
+    file,
+    { trackName: "New title", albumName: "Requested Album", trackNumber: 3 },
+    { keepSourceAlbum: true, cover: { data: cover, format: "image/jpeg" } },
+  );
+  const parsed = await parseFile(file);
+  expect(parsed.common.title).toBe("New title");
+  expect(parsed.common.album).toBe("Delivered Album");
+  expect(parsed.common.trackNumber).toBe(8);
+  expect(parsed.common.picture?.length).toBe(1);
+  expect(parsed.common.picture?.[0]?.format).toBe("image/jpeg");
+  expect(Buffer.from(parsed.common.picture?.[0]?.data ?? [])).toEqual(cover);
+});

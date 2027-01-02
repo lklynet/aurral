@@ -16,6 +16,19 @@ import {
 import { requireFixture } from "../playlists/fixtures.ts";
 import { recordRejectedSource } from "../../backend/services/downloadJobs/rejectedSources.ts";
 
+const taggedFiles = vi.hoisted(() => [] as string[]);
+
+vi.mock("music-metadata/node", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("music-metadata/node")>();
+  return {
+    ...actual,
+    updateFile: async (...args: Parameters<typeof actual.updateFile>) => {
+      taggedFiles.push(args[0].toString());
+      return actual.updateFile(...args);
+    },
+  };
+});
+
 const [
   state,
   { db },
@@ -137,6 +150,7 @@ let current = recorded;
 let songSearches: string[] = [];
 
 beforeEach(async () => {
+  taggedFiles.length = 0;
   resetDatabase(db);
   failureReason = "";
   songSearches = [];
@@ -722,10 +736,21 @@ async function importDreams() {
   const { jobId, next } = await search(dreams);
   const finalize = await runPipeline({ ...next, destination: "ytdlp-cover" });
   assert.ok(finalize);
+  assert.ok(
+    "downloadedPath" in finalize && typeof finalize.downloadedPath === "string",
+    "expected a downloaded file to import",
+  );
+  const sourcePath = finalize.downloadedPath;
+  taggedFiles.length = 0;
   await runPipeline(finalize);
   const job = downloadTracker.getJob(jobId);
   assert.equal(job?.status, "done", job?.error || "");
   assert.ok(job.finalPath);
+  assert.ok(
+    taggedFiles.includes(job.finalPath),
+    `expected tags and artwork at the Library destination, not ${JSON.stringify(taggedFiles)}`,
+  );
+  assert.ok(!taggedFiles.includes(sourcePath), "the downloaded file should not be tagged");
   return (await parseFile(job.finalPath)).common;
 }
 
