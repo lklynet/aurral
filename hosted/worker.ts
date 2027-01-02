@@ -1,3 +1,4 @@
+import { addLinkPreview } from "./linkPreview.ts";
 import { serveCatalog, type CatalogEnv } from "./metadataProvider.ts";
 import { channelFromCookieHeader } from "../lib/hostedChannel.ts";
 
@@ -35,12 +36,16 @@ export const routeHostedRequest = async (request: Request, env: HostedRouterEnv)
 
   const headers = new Headers(upstream.headers);
   addVaryCookie(headers);
-  if (isHtmlResponse(headers)) {
+  const isHtml = isHtmlResponse(headers);
+  if (isHtml) {
     headers.set("Cache-Control", "no-store");
+    headers.delete("Content-Length");
+    headers.delete("ETag");
   } else if (!headers.has("Cache-Control")) {
     headers.set("Cache-Control", "private, no-cache");
   }
-  return new Response(upstream.body, {
+  const body = isHtml ? await addLinkPreview(await upstream.text(), request, env) : upstream.body;
+  return new Response(body, {
     status: upstream.status,
     statusText: upstream.statusText,
     headers,
