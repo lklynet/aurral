@@ -354,6 +354,12 @@ details[open] summary:after {
 .hero .shot {
   box-shadow: 0 2cqw 5cqw #0005;
 }
+.start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.8em 1.6em;
+}
 .proof {
   display: flex;
   flex-wrap: wrap;
@@ -701,6 +707,7 @@ details p {
 }
 .world p,
 .web p {
+  max-width: 34em;
   margin: 2.4cqw auto;
 }
 .world small,
@@ -1290,7 +1297,7 @@ details p {
   }
   .world p,
   .web p {
-    margin: 5cqw 0;
+    margin: 5cqw auto;
   }
   .world small,
   .getpage small {
