@@ -411,14 +411,28 @@ function waveFile() {
   return bytes;
 }
 
-for (const { format, tunnel } of [
+// The codec list of an ASF file is optional. Turn it into padding of the same size.
+function removeAsfCodecList(audio: Buffer) {
+  const codecList = Buffer.from("4052d1861d31d011a3a400a0c90348f6", "hex");
+  const padding = Buffer.from("74d40618dfca0945a4ba9aabcb96aae8", "hex");
+  const offset = audio.indexOf(codecList);
+  assert.notEqual(offset, -1);
+  padding.copy(audio, offset);
+}
+
+for (const { format, tunnel, codec } of [
   { format: "wav", tunnel: QUICK_TUNNEL },
-  { format: "m4a", tunnel: CONNECT_TUNNEL },
+  {
+    format: "m4a",
+    tunnel: CONNECT_TUNNEL,
+    codec: ["aac", "-movflags", "frag_keyframe+empty_moov"],
+  },
+  { format: "wma", tunnel: QUICK_TUNNEL, codec: ["wmav2"] },
 ]) {
   test(`a permitted shared ${format} from ${new URL(tunnel).hostname} reaches the managed Library without a download integration`, async () => {
     let audio = waveFile();
-    if (format === "m4a") {
-      const file = path.join(paths.baseDir, "fragmented.m4a");
+    if (codec) {
+      const file = path.join(paths.baseDir, `shared.${format}`);
       const result = spawnSync(
         "ffmpeg",
         [
@@ -434,15 +448,14 @@ for (const { format, tunnel } of [
           "-t",
           "0.2",
           "-c:a",
-          "aac",
-          "-movflags",
-          "frag_keyframe+empty_moov",
+          ...codec,
           file,
         ],
         { encoding: "utf8" },
       );
       assert.equal(result.status, 0, result.stderr);
       audio = await readFile(file);
+      if (format === "wma") removeAsfCodecList(audio);
     }
     const downloadManifest = {
       ...manifest,
