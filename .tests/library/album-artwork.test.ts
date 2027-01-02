@@ -338,6 +338,13 @@ test("imported collaborations get artwork when Deezer lists only the lead artist
     { title: "Wrong Artist", artist: { name: "First" }, cover_xl: cover("prefix") },
     { title: "Ambiguous", artist: { name: "First Artist" }, cover_xl: cover("version-one") },
     { title: "Ambiguous", artist: { name: "First Artist" }, cover_xl: cover("version-two") },
+    {
+      title: "Group Ambiguous",
+      artist: { name: "Earth, Wind & Fire" },
+      cover_xl: cover("group-lead"),
+    },
+    { title: "Group Ambiguous", artist: { name: "Earth, Wind" }, cover_xl: cover("group-wind") },
+    { title: "Group Ambiguous", artist: { name: "Earth" }, cover_xl: cover("group-earth") },
     { title: "Exact", artist: { name: "First Artist" }, cover_xl: cover("primary") },
     { title: "Exact", artist: { name: "First Artist & Guest" }, cover_xl: cover("full-credit") },
   ]);
@@ -354,6 +361,7 @@ test("imported collaborations get artwork when Deezer lists only the lead artist
     { title: "Second Album", artistId: group.id, expected: true },
     { title: "Wrong Artist", artistId: duo.id, expected: false },
     { title: "Ambiguous", artistId: duo.id, expected: false },
+    { title: "Group Ambiguous", artistId: group.id, expected: false },
     { title: "Exact", artistId: duo.id, expected: true },
   ];
 
