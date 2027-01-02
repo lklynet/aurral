@@ -591,6 +591,41 @@ for (const { name, albumName = "1", fileAlbum, imported } of [
   });
 }
 
+test("yt-dlp keeps searching after an artist upload whose title only partly matches", async () => {
+  const trackName = "This Is A Longer Exact Track Title";
+  const query = `Stub Artist ${trackName}`;
+  await useFixtures((fixtures) => {
+    fixtures.songLists[query] = [];
+    fixtures.videos[query] = [
+      {
+        id: "CONCEPT0001",
+        title: `Stub Artist - ${trackName} (Concept)`,
+        channel: "Stub Artist - Topic",
+        duration: 200,
+      },
+    ];
+    fixtures.videos[`${query} official audio`] = [
+      {
+        id: "OFFICIALAUD",
+        title: `Stub Artist - ${trackName} (Official Audio)`,
+        channel: "Stub Artist - Topic",
+        duration: 200,
+      },
+    ];
+  });
+  const { next } = await search({
+    artistName: "Stub Artist",
+    trackName,
+    durationMs: 200000,
+  });
+  assert.equal(next.candidates[0]?.raw.id, "OFFICIALAUD");
+  assert.deepEqual(await calls(), [
+    `song search ${query}`,
+    `video search ${query}`,
+    `video search ${query} official audio`,
+  ]);
+});
+
 test("yt-dlp searches videos when no YouTube Music song is the requested recording", async () => {
   const { next } = await search({
     artistName: "宇多田ヒカル",
