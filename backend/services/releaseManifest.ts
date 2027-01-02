@@ -450,6 +450,22 @@ export function manifestIndexFor(
   return [...wanted.keys()][0] ?? null;
 }
 
+export function sameRecordingPressingDurations(job: ManifestJobInput, manifest: ReleaseManifest) {
+  if (
+    !job.releaseMbid ||
+    id(job.releaseMbid) !== id(manifest.releaseMbid) ||
+    id(job.albumMbid) !== id(manifest.releaseGroupMbid)
+  )
+    return [];
+  const index = manifestIndexFor(manifest, job);
+  const track = index == null ? null : manifest.tracks[index];
+  if (!track || !jobRecordings(job).some((recording) => recordingIds(track).includes(recording)))
+    return [];
+  return [track.durationMs, ...(track.pressingDurationsMs ?? [])].filter(
+    (duration): duration is number => duration != null && duration !== job.durationMs,
+  );
+}
+
 // The validation request for one job at its place on the edition: the
 // position, length, and recording come from the manifest, and the album's
 // tracklist is the whole edition rather than the tracks still wanted.

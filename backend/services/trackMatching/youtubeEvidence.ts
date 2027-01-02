@@ -14,6 +14,10 @@ const VIDEO_WORDS = /\b(?:video|mv|clip)\b/iu;
 const LYRIC_VIDEO = /\blyrics?\s+video\b/giu;
 const ARTIST_SEGMENT_SIMILARITY = 0.6;
 
+export function isYoutubeMusicVideoTitle(title: string | null | undefined) {
+  return VIDEO_WORDS.test(String(title || "").replace(LYRIC_VIDEO, ""));
+}
+
 // "Fleetwood Mac - Topic" and "DaftPunkVEVO" are the artist's own channels.
 function channelArtistName(channel: string | null | undefined) {
   return String(channel || "")
@@ -37,7 +41,7 @@ export function readYoutubeUpload(
     (bestArtistSimilarity(artistNames, channelArtist) ?? 0) >= MATCH_POLICY.minArtistSimilarity;
   return {
     channelArtist: artistChannel ? channelArtist : null,
-    officialAudio: artistChannel && !VIDEO_WORDS.test(String(title || "").replace(LYRIC_VIDEO, "")),
+    officialAudio: artistChannel && !isYoutubeMusicVideoTitle(title),
   };
 }
 

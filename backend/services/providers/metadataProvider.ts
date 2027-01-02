@@ -291,7 +291,7 @@ const musicbrainzTrackSearchCache = createCache<v.InferOutput<typeof recordingHi
   MUSICBRAINZ_FALLBACK_CACHE_TTL_SECONDS,
   500,
 );
-type RecordingReleasePlacement = {
+export type RecordingReleasePlacement = {
   releaseMbid: string;
   releaseGroupMbid: string;
   releaseTitle: string | null;
@@ -299,7 +299,12 @@ type RecordingReleasePlacement = {
   status: string | null;
   releaseDate: string | null;
   firstReleaseDate: string | null;
-  tracks: { id: string; trackNumber: number | null; discNumber: number }[];
+  tracks: {
+    id: string;
+    trackNumber: number | null;
+    discNumber: number;
+    durationMs: number | null;
+  }[];
 };
 type RecordingReleaseLookup = {
   placements: RecordingReleasePlacement[];
@@ -1671,6 +1676,7 @@ function toRecordingReleasePlacement(
         id: String(track.id || "").trim(),
         trackNumber: Number(track.position) || null,
         discNumber,
+        durationMs: Number(track.length) || null,
       }));
   });
   return [
