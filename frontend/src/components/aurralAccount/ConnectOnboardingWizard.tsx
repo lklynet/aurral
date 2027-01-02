@@ -41,12 +41,12 @@ const shortDate = (time: number) =>
 
 function describeConnectOption(alreadySubscribed: boolean, trialAvailable: boolean) {
   if (alreadySubscribed) {
-    return "Listen away from home at an aurral.dev address with no router setup.";
+    return "Play your music on your phone, anywhere, with no router setup.";
   }
   if (trialAvailable) {
-    return "Listen away from home at an aurral.dev address with no router setup. 14-day free trial, no card needed.";
+    return "Play your music on your phone, anywhere, with no router setup. 14-day free trial, no card needed.";
   }
-  return "Listen away from home at an aurral.dev address ($5/month or $50/year).";
+  return "Play your music on your phone, anywhere ($5/month or $50/year).";
 }
 
 function describeServerPresence(server: ConnectDiscoveredServer, current: boolean) {

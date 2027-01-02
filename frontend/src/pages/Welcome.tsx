@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { DISCOVERY_FEEDBACK_LIMIT } from "../../../lib/discoveryFeedback.ts";
 import { useAuth } from "../contexts/AuthContext";
+import { mayNeedConnect } from "../hooks/useConnectOffer.ts";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useSiteLogo } from "../hooks/useSiteLogo";
 import { parseResponse } from "hono/client";
@@ -30,9 +31,6 @@ import "./Settings/settings.css";
 
 const WelcomeHistory = lazy(() => import("./WelcomeHistory"));
 const SettingsModal = lazy(() => import("./Settings/SettingsModal"));
-
-// A page served over HTTPS already has a domain, a reverse proxy or Tailscale in front of it.
-const mayNeedConnect = onThisComputer || window.location.protocol === "http:";
 
 function AwayFromHome() {
   const { data } = useQuery(connectStatusQueryOptions);

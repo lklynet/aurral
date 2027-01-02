@@ -750,6 +750,52 @@ details p {
   letter-spacing: -0.06em;
   margin-bottom: 1.4cqw;
 }
+.trial {
+  width: min(30rem, 100vw - 2rem);
+  padding: 0;
+  border: 1px solid #333;
+  border-radius: 1.2rem;
+  background: #101010;
+  color: white;
+}
+.trial::backdrop {
+  background: #000b;
+}
+.trial form {
+  display: grid;
+  gap: 0.9rem;
+  padding: clamp(1.25rem, 5vw, 2rem);
+  font-size: 1rem;
+}
+.trial h2 {
+  font-size: 1.9rem;
+}
+.trial p,
+.trial small {
+  margin: 0;
+  color: #bbb;
+  font-size: 0.875rem;
+}
+.trial small a {
+  text-decoration: underline;
+}
+.trial input {
+  width: 100%;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid #555;
+  border-radius: 0.6rem;
+  background: black;
+  color: white;
+  font: inherit;
+}
+.trial input:focus-visible {
+  outline: 3px solid #4f82ff;
+}
+.trial form > div {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+}
 .plan {
   --fill: var(--green);
 }

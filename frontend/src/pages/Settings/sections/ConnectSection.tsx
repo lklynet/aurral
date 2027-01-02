@@ -95,8 +95,9 @@ function LinkedBillingHelp({ handle, hubOrigin }: { handle: string | null; hubOr
 function SetupIntro() {
   return (
     <>
-      Give this server its own address, like https://home.aurral.dev, so everyone on it can listen
-      away from home with no router setup. You don&apos;t need it at home.{" "}
+      Play your music on your phone, anywhere, with no router setup. Everyone on this server can use
+      its address, like https://home.aurral.dev. Nightly backups are included. You don&apos;t need
+      it at home.{" "}
       <a href={CONNECT_DOCS} target="_blank" rel="noopener noreferrer" className="settings-link">
         How it works
       </a>
