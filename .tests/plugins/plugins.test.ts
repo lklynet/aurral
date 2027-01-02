@@ -606,6 +606,7 @@ test("Library actions receive their targets and can return safe links", async (t
         { id: "open", label: "Open", target: "artist" },
         { id: "unsafeOpen", label: "Unsafe open", target: "artist" },
         { id: "album", label: "Album", target: "album" },
+        { id: "albumShape", label: "Album shape", target: "album" },
         { id: "tracks", label: "Tracks", target: "track" },
       ],
     },
@@ -615,6 +616,7 @@ test("Library actions receive their targets and can return safe links", async (t
       open: ({ artist }) => ({ message: artist.name, open: "https://example.org/release", links: [{ title: "Ignored", url: "https://example.org/" }] }),
       unsafeOpen: () => ({ open: "http://user:pass@example.org/" }),
       album: ({ album }) => ({ message: album.artist + " / " + album.title + ": " + album.tracks.map((track) => track.trackNumber + " " + track.title).join(", ") }),
+      albumShape: ({ album }) => ({ message: JSON.stringify({ ...album, tracks: album.tracks.length }) }),
       tracks: ({ tracks }) => ({ message: tracks.map((track) => track.title + " @ " + track.album + " " + (track.path !== null)).sort().join(", ") }),
     } };`,
   );
@@ -629,6 +631,39 @@ test("Library actions receive their targets and can return safe links", async (t
     message: "Morning Run @ Lowlands true, Night Drive @ Lowlands true",
   });
   assert.equal((await runOn("album", { albumId: "missing" })).status, 404);
+  const shape = async (body: object): Promise<unknown> => {
+    const response = await runOn("albumShape", body);
+    const { message } = v.parse(v.object({ message: v.string() }), await response.json());
+    return JSON.parse(message);
+  };
+  const catalogAlbum = {
+    releaseGroupMbid: "6f9619ff-8b86-4d01-b42d-00cf4fc964ff",
+    albumTitle: "Highlands",
+    artistName: "Glass Coast",
+  };
+  assert.deepEqual(await shape(catalogAlbum), {
+    id: null,
+    title: "Highlands",
+    artist: "Glass Coast",
+    mbid: null,
+    releaseGroupMbid: catalogAlbum.releaseGroupMbid,
+    year: null,
+    tracks: 0,
+  });
+  db.prepare("UPDATE library_albums SET release_group_mbid = ? WHERE id = ?").run(
+    catalogAlbum.releaseGroupMbid,
+    album.id,
+  );
+  const owned = v.parse(
+    v.object({ id: v.number(), title: v.string(), tracks: v.number() }),
+    await shape(catalogAlbum),
+  );
+  assert.deepEqual(
+    [owned.id, owned.title, owned.tracks],
+    [album.id, "Lowlands", 2],
+    "an album added since the page loaded is the Library's own",
+  );
+  assert.equal((await runOn("album", {})).status, 404);
   const artistId = album.artistId;
   const linked = await runOn("links", { artistId });
   assert.deepEqual(await linked.json(), {

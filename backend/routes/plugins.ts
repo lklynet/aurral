@@ -50,6 +50,9 @@ const actionParam = v.object({ id: v.string(), action: v.string() });
 const actionTargetFields = {
   playlistId: v.optional(v.pipe(v.string(), v.minLength(1))),
   albumId: v.optional(reference),
+  releaseGroupMbid: v.optional(v.string()),
+  albumTitle: v.optional(v.string()),
+  artistName: v.optional(v.string()),
   artistId: v.optional(reference),
   trackIds: v.optional(
     v.pipe(v.array(reference), v.minLength(1), v.maxLength(PLUGIN_ACTION_MAX_TRACKS)),

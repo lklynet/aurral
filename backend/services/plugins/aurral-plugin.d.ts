@@ -251,6 +251,7 @@ export interface Album {
   tracks: LibraryTrack[];
 }
 
+// An album outside the Library has no id, mbid, year or tracks.
 export interface AlbumSectionTarget {
   id: number | null;
   title: string;
@@ -301,7 +302,7 @@ export type ActionAnswer = {
 } | void;
 
 export type PlaylistActionInput = Base & ListenerContext & { playlist: Playlist };
-export type AlbumActionInput = Base & ListenerContext & { album: Album };
+export type AlbumActionInput = Base & ListenerContext & { album: AlbumSectionTarget };
 export type ArtistActionInput = Base & ListenerContext & { artist: Artist };
 export type TrackActionInput = Base & ListenerContext & { tracks: LibraryTrack[] };
 export type PlaylistsActionInput = Base & ListenerContext;

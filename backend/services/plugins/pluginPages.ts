@@ -4,7 +4,13 @@ import type { RequestUser } from "../../middleware/requestUser.ts";
 import { buildImageProxyUrl } from "../imageProxyService.ts";
 import { libraryAlbumCoverUrls } from "../libraryArtwork.ts";
 import { queueTrackLookup } from "../queueTracks.ts";
-import { actionTarget, albumTarget, artistTarget, PluginTargetMissing } from "./pluginContext.ts";
+import {
+  actionTarget,
+  albumOrCatalogTarget,
+  artistTarget,
+  PluginTargetMissing,
+  tryTarget,
+} from "./pluginContext.ts";
 import {
   PLUGIN_PAGE_TIMEOUT_MS,
   PLUGIN_SECTION_TIMEOUT_MS,
@@ -336,22 +342,13 @@ type PluginSectionTargetInput = {
   playlistId?: string;
 };
 
-function tryLookup<Result>(fn: () => Result): Result | null {
-  try {
-    return fn();
-  } catch (error) {
-    if (error instanceof PluginTargetMissing) return null;
-    throw error;
-  }
-}
-
 function resolveArtistSectionContext(target: PluginSectionTargetInput) {
   const fromId =
     target.artistId !== undefined && target.artistId !== ""
-      ? tryLookup(() => artistTarget(target.artistId))
+      ? tryTarget(() => artistTarget(target.artistId))
       : null;
   if (fromId) return { artist: fromId };
-  const fromMbid = target.artistMbid ? tryLookup(() => artistTarget(target.artistMbid)) : null;
+  const fromMbid = target.artistMbid ? tryTarget(() => artistTarget(target.artistMbid)) : null;
   if (fromMbid) return { artist: fromMbid };
   if (target.artistMbid || target.artistName) {
     return {
@@ -366,28 +363,11 @@ function resolveArtistSectionContext(target: PluginSectionTargetInput) {
   throw new PluginRequestError(400, "artistId, artistMbid, or artistName is required");
 }
 
-function lookupAlbumTarget(id: string | number | undefined) {
-  if (id === undefined || id === "") return null;
-  return tryLookup(() => albumTarget(id));
-}
-
 function resolveAlbumSectionContext(target: PluginSectionTargetInput) {
-  const existing = lookupAlbumTarget(target.albumId) ?? lookupAlbumTarget(target.releaseGroupMbid);
-  if (existing) return { album: existing };
-  if (target.releaseGroupMbid || target.albumTitle) {
-    return {
-      album: {
-        id: null,
-        title: target.albumTitle?.trim() || "",
-        artist: target.artistName?.trim() || null,
-        mbid: null,
-        releaseGroupMbid: target.releaseGroupMbid ?? null,
-        year: null,
-        tracks: [],
-      },
-    };
-  }
-  throw new PluginRequestError(400, "albumId, releaseGroupMbid, or albumTitle is required");
+  const album = albumOrCatalogTarget(target);
+  if (!album)
+    throw new PluginRequestError(400, "albumId, releaseGroupMbid, or albumTitle is required");
+  return { album };
 }
 
 async function resolveSectionTargetContext(
