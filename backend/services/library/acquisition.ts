@@ -464,6 +464,16 @@ async function processMissingTrack(
 ): Promise<TrackProcessOutcome> {
   if (!ctx.canChangeJobs()) return { kind: "skipped" };
   const matchingJobs = ctx.getAlbumJobs().filter((job) => jobMatchesTrack(job, track));
+  if (!matchingJobs.length) {
+    const detached = downloadTracker.detachedAlbumJob(
+      ctx.requestGroupId,
+      ctx.credit.mbid,
+      ctx.album.title,
+      track.title,
+      track.mbid,
+    );
+    if (detached) matchingJobs.push(detached);
+  }
   const activeJob = matchingJobs.find(isActiveJob);
   if (activeJob) {
     askJobForEdition(activeJob, ctx, false);

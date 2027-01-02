@@ -940,3 +940,42 @@ function getJob(id: Parameters<typeof downloadTracker.getJob>[0]) {
   assert.ok(job, `Expected download job ${id}`);
   return job;
 }
+
+test("a missing search reuses a detached album job and restores its recording before retry", async () => {
+  const { artist, album, tracks, albumMbid, jobIds } = createAlbum({
+    tracks: ["failed", "failed"],
+  });
+  const track = requireFixture(tracks[1]);
+  db.prepare(
+    "UPDATE library_albums SET metadata_json=json_set(coalesce(metadata_json,'{}'), '$.requestedRelease','edition') WHERE id=?",
+  ).run(album.id);
+  db.prepare("UPDATE library_tracks SET title='🌈' WHERE id=?").run(track.id);
+  db.prepare(
+    "UPDATE download_jobs SET artist_mbid=?, request_group_id='group', request_kind='album'",
+  ).run(artist.mbid);
+  db.prepare(
+    "UPDATE download_jobs SET album_mbid=NULL, track_mbid=NULL, track_name='🌈' WHERE id=?",
+  ).run(requireFixture(jobIds[1]));
+  assert.equal(await runMissingTrackSearch(), 1);
+  assert.equal(downloadTracker.getAll().length, 2);
+  const retried = getJob(jobIds[1]);
+  assert.equal(retried.status, "pending");
+  assert.equal(retried.albumMbid, albumMbid);
+  assert.equal(retried.releaseMbid, "edition");
+  assert.equal(retried.trackMbid, track.mbid);
+  assert.equal(retried.trackNumber, 2);
+  assert.equal(retried.discNumber, 1);
+  assert.equal(retried.albumName, album.title);
+});
+
+test("an isolated retry cannot inherit an unrelated request group's recording", () => {
+  const { artist, tracks, jobIds } = createAlbum({ tracks: ["failed", "failed"] });
+  const id = requireFixture(jobIds[1]);
+  db.prepare("UPDATE library_tracks SET title='🌈' WHERE id=?").run(requireFixture(tracks[1]).id);
+  db.prepare(
+    "UPDATE download_jobs SET artist_mbid=?, request_group_id='other', request_kind='album', album_mbid=NULL, track_mbid=NULL, track_name='🌈' WHERE id=?",
+  ).run(artist.mbid, id);
+  assert.equal(downloadTracker.setPending(id), true);
+  assert.equal(getJob(id).trackMbid, null);
+  assert.equal(getJob(id).albumMbid, null);
+});

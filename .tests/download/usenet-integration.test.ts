@@ -1784,3 +1784,39 @@ test("manual Usenet search sends typed text as is, and artist and album without 
   ]);
   search.mockRestore();
 });
+
+test("the tracker saves catalogue credits for a track imported under an uploader name", async (t) => {
+  const { resolveTrackSearchContext } =
+    await import("../../backend/services/downloadJobs/trackSearchContext.ts");
+  const artistId = "credited-artist";
+  const albumId = "catalogue-credits-album";
+  const recordingId = "catalogue-credits-recording";
+  const releaseId = "catalogue-credits-release";
+  await serveGroups(t, [
+    brainzmashGroup({
+      id: albumId,
+      title: "Credit Album",
+      artist: "Real Artist",
+      artistId,
+      releases: [{ id: releaseId, tracks: [{ title: "Credit Song", recordingId }] }],
+    }),
+  ]);
+  const id = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Uploader",
+      trackName: "Real Artist - Credit Song (Audio)",
+      albumName: "Credit Album",
+      albumMbid: albumId,
+      trackMbid: recordingId,
+    },
+    "usenet-credit",
+  );
+  const credits = await resolveTrackSearchContext(trackedJob(downloadTracker, id));
+  assert.equal(credits.artistMbid, artistId);
+  assert.equal(credits.trackMbid, recordingId);
+  downloadTracker.updateMetadata(id, credits, { useResolvedNames: true });
+  const reloaded = trackedJob(downloadTracker, id);
+  assert.equal(reloaded.artistName, "Real Artist");
+  assert.equal(reloaded.trackName, "Credit Song");
+});

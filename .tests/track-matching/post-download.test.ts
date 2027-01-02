@@ -1901,3 +1901,30 @@ test("a MusicBrainz release track ID is not read as a conflicting recording ID (
   });
   assert.equal(validated.decision, POST_DOWNLOAD_DECISIONS.VERIFIED);
 });
+
+test("an untagged numbered filename needs the requested symbol, not just its position", async () => {
+  for (const [file, title, expected] of [
+    ["06. 🌈", undefined, true],
+    ["06", undefined, false],
+    ["06. 👋", undefined, false],
+    ["06. 🌈", "👋", false],
+  ] as const) {
+    const result = await validateDownloadedTrackFile({
+      request: {
+        trackName: "🌈",
+        artistName: "Band",
+        albumName: "Album",
+        durationMs: 153000,
+        trackNumber: 6,
+      },
+      filePath: "/staging/" + file + ".flac",
+      source: "usenet",
+      options: {
+        parseFile: stubParseFile(
+          stubParsed({ title, artist: "Band", album: "Album", track: 6 }, 153),
+        ),
+      },
+    });
+    assert.equal(result.valid, expected, JSON.stringify(result));
+  }
+});

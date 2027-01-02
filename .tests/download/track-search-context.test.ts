@@ -1859,3 +1859,57 @@ test("an album the catalogue names for a song stays when the source names one of
   assert.equal(resolved.trackMbid, "legacy-steady");
   assert.equal(searched.mock.calls.length, 0, "no album search was needed");
 });
+
+test("symbol-only album titles follow a renamed recording at the same position", async (t) => {
+  const symbols = ["🌈", "👋", "*✧", "❍"];
+  const tracks = ["Spectrum", "A Wave", "Alien Choir", "Orbit"].map((title, i) => ({
+    title,
+    trackPosition: i + 1,
+    mediumNumber: 1,
+    durationMs: 153000,
+    recordingId: "rec" + i,
+  }));
+  stubMetadata(t, (path) =>
+    path === "/v1/album/symbols"
+      ? {
+          id: "symbols",
+          title: "Album",
+          artistId: "band",
+          artists: [{ id: "band", name: "Band" }],
+          releases: [{ id: "edition", status: "Official", tracks }],
+        }
+      : null,
+  );
+  const request = {
+    artistName: "Band",
+    artistMbid: "band",
+    albumName: "Album",
+    albumMbid: "symbols",
+    releaseMbid: "edition",
+    durationMs: 153000,
+    albumTrackTitles: symbols,
+    discNumber: 1,
+  };
+  for (const [index, trackName] of symbols.entries()) {
+    const result = await resolveTrackSearchContext({
+      ...request,
+      trackName,
+      trackNumber: index + 1,
+      trackMbid: "rec" + index,
+    });
+    assert.equal(result.trackName, tracks[index]?.title);
+    assert.equal(result.albumMbid, "symbols");
+    assert.equal(result.releaseMbid, "edition");
+    assert.equal(result.trackMbid, "rec" + index);
+    assert.equal(result.trackNumber, index + 1);
+  }
+  for (const trackMbid of ["other", "rec1", null]) {
+    const result = await resolveTrackSearchContext({
+      ...request,
+      trackName: "🌈",
+      trackNumber: 1,
+      trackMbid,
+    });
+    assert.equal(result.trackName, "🌈");
+  }
+});
