@@ -662,6 +662,26 @@ test.skipIf(!available("qbittorrent"))(
       kept.push(name);
       assert.deepEqual(await downloaded(), kept.toSorted());
     }
+
+    const base = local(ports.qbittorrent);
+    const login = await fetch(`${base}/api/v2/auth/login`, {
+      method: "POST",
+      headers: { referer: base },
+      body: new URLSearchParams(LOGIN),
+    });
+    const torrents = v.parse(
+      v.array(v.object({ name: v.string(), seeding_time_limit: v.number() })),
+      await getJson(`${base}/api/v2/torrents/info`, {
+        headers: {
+          cookie: login.headers.getSetCookie()[0]?.split(";")[0] ?? "",
+        },
+      }),
+    );
+    assert.equal(
+      torrents.find((torrent) => torrent.name === release.name)?.seeding_time_limit,
+      600,
+      "the torrent carries the seed time Prowlarr has for its indexer",
+    );
   },
 );
 

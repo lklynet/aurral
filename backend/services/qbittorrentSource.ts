@@ -41,6 +41,15 @@ export const torrentSearches = createSearchResultCache<ProwlarrSearchRelease>();
 const releaseData = v.object({
   downloadUrl: v.nullish(v.string()),
   magnetUrl: v.nullish(v.string()),
+  seedRatio: v.optional(v.number()),
+  seedMinutes: v.optional(v.number()),
+});
+
+const toReleaseData = (release: ProwlarrSearchRelease): v.InferInput<typeof releaseData> => ({
+  downloadUrl: release.downloadUrl || null,
+  magnetUrl: release.magnetUrl || null,
+  seedRatio: release.seedRatio,
+  seedMinutes: release.seedMinutes,
 });
 
 const BUSY_STATES = new Set(["checkingUP", "checkingDL", "checkingResumeData", "moving", "metaDL"]);
@@ -327,7 +336,7 @@ function toManualTorrentResult(release: ProwlarrSearchRelease, fallbackArtist: s
     indexer: release.indexer,
     format: tierFormatPrefix(tier),
     qualityTier: tier,
-    data: { downloadUrl, magnetUrl },
+    data: toReleaseData(release),
   };
 }
 
@@ -347,7 +356,7 @@ export const qbittorrentSource = {
         id: releaseId(raw.release.guid) || String(raw.downloadUrl),
         title: String(resolvedAlbumName),
         artist: album.artist || raw.release.title,
-        data: { downloadUrl: raw.release.downloadUrl, magnetUrl: raw.release.magnetUrl },
+        data: toReleaseData(raw.release),
       }));
     },
     async manualSearch(album, track, input?: string) {
@@ -374,10 +383,11 @@ export const qbittorrentSource = {
     },
     async download({ result }) {
       const tag = `aurral-${randomUUID()}`;
-      const torrent = await fetchTorrent(v.parse(releaseData, result.data));
+      const data = v.parse(releaseData, result.data);
+      const torrent = await fetchTorrent(data);
       let pending: string | null = null;
       try {
-        pending = await qbittorrentClient.addTorrent(torrent, tag);
+        pending = await qbittorrentClient.addTorrent(torrent, tag, data);
       } catch (error) {
         await deleteDownloadTags([tag]);
         throw error;

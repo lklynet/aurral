@@ -21,7 +21,12 @@ export const prowlarr: Service = {
         "indexer",
         implementation,
         { name, enable: true, appProfileId: 1, priority: 25 },
-        { baseUrl: `${WORLD}${path}`, apiPath: "/api", apiKey: "eden" },
+        {
+          baseUrl: `${WORLD}${path}`,
+          apiPath: "/api",
+          apiKey: "eden",
+          "torrentBaseSettings.seedTime": 600,
+        },
       );
     }
     await api.post("/settings", {

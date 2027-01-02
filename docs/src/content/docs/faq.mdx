@@ -98,7 +98,7 @@ Aurral natively supports [slskd (Soulseek)](/integrations/slskd/), [Usenet (Prow
 
 ### "Does it even seed torrents?"
 
-Yes. Aurral uses your own [qBittorrent](/integrations/qbittorrent/) instance and respects its seeding rules. When a torrent finishes, Aurral hardlinks (or copies, if across disks) the audio files into your Library and **leaves the torrent in qBittorrent to seed**. Aurral only cleans it up after qBittorrent itself stops the torrent at whatever ratio or time limit you configured.
+Yes. Aurral uses your own [qBittorrent](/integrations/qbittorrent/) instance and respects its seeding rules. When a torrent finishes, Aurral hardlinks (or copies, if across disks) the audio files into your Library and **leaves the torrent in qBittorrent to seed**. Aurral only cleans it up after qBittorrent itself stops the torrent at whatever ratio or time limit you configured, in qBittorrent or for that indexer in Prowlarr.
 
 ### "How is this not piracy / copyright infringement?"
 
