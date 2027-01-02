@@ -16,6 +16,7 @@ import {
   requireRecentAuth,
   requireUserAccount,
 } from "../middleware/guards.ts";
+import { logFailedSignIn } from "../middleware/signInLog.ts";
 import { validate } from "../middleware/validate.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { normalizeUserThemeDocument, ThemeValidationError } from "../services/userTheme.ts";
@@ -480,6 +481,7 @@ export default new Hono<AppEnv>()
         return c.json({ error: "Current password is incorrect" }, 400);
       }
       if (u.hasLocalPassword && !verifyPassword(currentPassword || "", u.passwordHash)) {
+        logFailedSignIn(c);
         return c.json({ error: "Current password is incorrect" }, 400);
       }
       userOps.updateUser(c.var.user.id, {

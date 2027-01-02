@@ -15,6 +15,7 @@ import { getPlayQueue, getPlayQueueByIndex, savePlayQueue } from "../services/pl
 import { streamBitRate, streamFormat, streamOffset } from "../services/subsonicTranscodeService.ts";
 import { accountRequestLimit } from "../middleware/rateLimit.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
+import { logFailedSignIn } from "../middleware/signInLog.ts";
 import { getLyricsBySongId } from "../services/lyricsService.ts";
 import { sendAudioFile } from "../services/audioFileStream.ts";
 import { parseFriendMediaPath } from "../services/friendLibraries/friendLibraryStore.ts";
@@ -359,6 +360,7 @@ function resolveAuthenticatedUser(auth: SubsonicAuth) {
 }
 
 function authenticate(
+  c: Context<AppEnv>,
   params: SubsonicParams,
   method: string,
 ): { format: SubsonicFormat } & (
@@ -379,6 +381,7 @@ function authenticate(
   }
   const user = resolveAuthenticatedUser(auth);
   if (user) return { format, user };
+  logFailedSignIn(c);
   logger.debug("subsonic", "Authentication failed", {
     ...(auth.kind !== "apiKey" && { username: auth.username }),
     method,
@@ -1006,7 +1009,7 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
   if (method === "artistimage") return await handlePublicArtistImage(c, params);
   if (method === "albumimage") return await handlePublicAlbumImage(c, params);
 
-  const auth = authenticate(params, method);
+  const auth = authenticate(c, params, method);
   if ("error" in auth) return reply(c, failedResponse(auth.format, ...auth.error));
   const { format, user } = auth;
   c.set("user", user);

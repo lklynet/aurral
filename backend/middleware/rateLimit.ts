@@ -30,11 +30,13 @@ export function rateLimit({
   limit,
   skipSuccessfulRequests = false,
   scope = "client",
+  onLimit,
 }: {
   windowMs: number;
   limit: number;
   skipSuccessfulRequests?: boolean;
   scope?: "client" | "anonymous" | "account";
+  onLimit?: (c: Context<AppEnv>) => void;
 }) {
   const windows = new Map<string, { hits: number; resetAt: number }>();
   setInterval(() => {
@@ -56,6 +58,7 @@ export function rateLimit({
     }
     window.hits += 1;
     if (window.hits > limit) {
+      if (window.hits === limit + 1) onLimit?.(c);
       c.header("Retry-After", String(Math.ceil((window.resetAt - now) / 1000)));
       return Promise.resolve(c.text("Too many requests, please try again later.", 429));
     }
