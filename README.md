@@ -29,7 +29,19 @@
 
 **Where do downloads come from?** Sources you choose. A built-in one works right away, and you can connect your own Soulseek, Usenet or qBittorrent. Or turn downloads off and play the music you already have.
 
-**Does my computer have to stay on?** Yes, while you listen on other devices. [Docker](https://docs.aurral.org/getting-started/docker/) is there if you already run a server.
+**Does my computer have to stay on?** Yes, while you listen on other devices. If you already run a server, install Aurral there.
+
+## Install
+
+**Desktop app:** [Download Aurral](https://aurral.org/download) for macOS, Windows or Linux.
+
+**Server:** On Linux or a Mac, this installs the `aurral` command. Then `aurral up` starts it.
+
+```bash
+curl -fsSL https://aurral.org/install.sh | sh
+```
+
+To try it once, run `npx aurral`. See the [server guide](https://docs.aurral.org/getting-started/server/), or use [Docker](https://docs.aurral.org/getting-started/docker/).
 
 ---
 
