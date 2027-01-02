@@ -9274,6 +9274,13 @@ button.playlist-detail__cover {
   min-height: 16rem;
 }
 
+.phone-sign-in__offer {
+  margin: 1rem 0 0;
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-sm);
+  text-align: center;
+}
+
 .qr-code {
   width: 16rem;
   max-width: 100%;

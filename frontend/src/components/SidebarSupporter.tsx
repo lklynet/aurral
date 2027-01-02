@@ -1,12 +1,13 @@
 import { useId, useRef } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
+import { useConnectOffer } from "../hooks/useConnectOffer.ts";
 import { useConnectTrial } from "../hooks/useConnectTrial.ts";
 import { supporterCheckoutUrl, useSupporter, useUpdateSupporter } from "../hooks/useSupporter";
 import { SettingsLink } from "../navigation/settingsRoute";
 import { ConnectTrialNotice } from "./ConnectTrialNotice";
 import TooltipButton from "./TooltipButton";
-import { Info, X } from "./icons";
+import { Globe, Info, X } from "./icons";
 import "./SidebarSupporter.css";
 
 export function MobileSupporter({ onClose }: { onClose: () => void }) {
@@ -29,17 +30,107 @@ export function MobileSupporter({ onClose }: { onClose: () => void }) {
       <span className="sidebar-supporter">{label}</span>
     );
   }
-  return data?.showPrompt ? <SupporterPrompt /> : null;
+  return data?.showPrompt ? <SupporterPrompt onOpen={onClose} /> : null;
 }
 
-export function SupporterPrompt({ compact = false }: { compact?: boolean }) {
+function PromptLink({
+  offerConnect,
+  title,
+  onOpen,
+}: {
+  offerConnect: boolean;
+  title: string;
+  onOpen?: () => void;
+}) {
+  if (offerConnect) {
+    return (
+      <SettingsLink to="connect" className="supporter-prompt__link" onClick={onOpen}>
+        <strong>{title}</strong>
+        <span>Connect · 14 days free</span>
+      </SettingsLink>
+    );
+  }
+  return (
+    <a
+      className="supporter-prompt__link"
+      href={supporterCheckoutUrl ?? undefined}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      <strong>{title}</strong>
+      <span>Lifetime key · $25</span>
+    </a>
+  );
+}
+
+function PromptPitch({
+  offerConnect,
+  onHide,
+  onOpen,
+}: {
+  offerConnect: boolean;
+  onHide: () => void;
+  onOpen?: () => void;
+}) {
+  if (offerConnect) {
+    return (
+      <>
+        <p>
+          Aurral Connect plays your music on your phone, anywhere, with no router setup. It covers
+          everyone on your server and can back it up every night.
+        </p>
+        <p>
+          14 days free, no card. Then $5/month or $50/year, which helps me keep building Aurral.
+        </p>
+        <SettingsLink
+          to="connect"
+          className="btn btn-primary btn--full"
+          onClick={() => {
+            onHide();
+            onOpen?.();
+          }}
+        >
+          Set up Connect
+        </SettingsLink>
+      </>
+    );
+  }
+  return (
+    <>
+      <p>
+        If Aurral is part of your daily rotation, buying a key helps me pay for servers and keep
+        building the app.
+      </p>
+      <p>Every feature stays free. Your key gives everyone on your server a gold record.</p>
+      <a
+        className="btn btn-primary btn--full"
+        href={supporterCheckoutUrl ?? undefined}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={onHide}
+      >
+        Buy Aurral for $25
+      </a>
+    </>
+  );
+}
+
+export function SupporterPrompt({
+  compact = false,
+  onOpen,
+}: {
+  compact?: boolean;
+  onOpen?: () => void;
+}) {
   const panelId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLDivElement>(null);
   const { showError } = useToast();
   const save = useUpdateSupporter();
+  const { offer: offerConnect, loading } = useConnectOffer();
 
-  if (!supporterCheckoutUrl) return null;
+  if (loading || (!offerConnect && !supporterCheckoutUrl)) return null;
+  const title = offerConnect ? "Listen anywhere" : "Support Aurral";
 
   function show() {
     const popup = panel.current;
@@ -80,38 +171,28 @@ export function SupporterPrompt({ compact = false }: { compact?: boolean }) {
         if (!event.currentTarget.contains(event.relatedTarget)) panel.current?.hidePopover();
       }}
     >
-      {!compact && (
-        <a
-          className="supporter-prompt__link"
-          href={supporterCheckoutUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <strong>Support Aurral</strong>
-          <span>Lifetime key · $25</span>
-        </a>
-      )}
+      {!compact && <PromptLink offerConnect={offerConnect} title={title} onOpen={onOpen} />}
       <TooltipButton
-        label="Support Aurral and reminder options"
+        label={`${title} and reminder options`}
         className="btn btn-ghost btn-icon"
         aria-controls={panelId}
         popoverTarget={panelId}
         popoverTargetAction="show"
         onClick={show}
       >
-        <Info aria-hidden="true" />
+        {offerConnect ? <Globe aria-hidden="true" /> : <Info aria-hidden="true" />}
       </TooltipButton>
       <div
         id={panelId}
         ref={panel}
         popover="auto"
         role="dialog"
-        aria-label="Support Aurral"
+        aria-label={title}
         className="supporter-prompt__panel"
       >
         <div className="supporter-prompt__title">
           <img src={`${import.meta.env.BASE_URL}arralogo.svg`} alt="" />
-          <strong>Support Aurral</strong>
+          <strong>{title}</strong>
           <TooltipButton
             label="Close"
             className="btn btn-ghost btn-icon"
@@ -121,20 +202,11 @@ export function SupporterPrompt({ compact = false }: { compact?: boolean }) {
             <X aria-hidden="true" />
           </TooltipButton>
         </div>
-        <p>
-          If Aurral is part of your daily rotation, buying a key helps me pay for servers and keep
-          building the app.
-        </p>
-        <p>Every feature stays free. Your key gives everyone on your server a gold record.</p>
-        <a
-          className="btn btn-primary btn--full"
-          href={supporterCheckoutUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={() => panel.current?.hidePopover()}
-        >
-          Buy Aurral for $25
-        </a>
+        <PromptPitch
+          offerConnect={offerConnect}
+          onHide={() => panel.current?.hidePopover()}
+          onOpen={onOpen}
+        />
         <div className="supporter-prompt__actions">
           <button
             type="button"

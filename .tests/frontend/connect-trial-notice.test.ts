@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
-import { connectTrialNotice } from "../../frontend/src/utils/connectTrial.ts";
+import { canOfferConnect, connectTrialNotice } from "../../frontend/src/utils/connectTrial.ts";
 
 const DAY = 86_400_000;
 const END = Date.UTC(2026, 11, 31, 12);
@@ -24,4 +24,13 @@ test("subscribers, free grants and servers without a stopped trial see nothing",
   assert.equal(connectTrialNotice({ ...online, enabled: false }, trial, last), null);
   assert.equal(connectTrialNotice(online, trial, END + DAY), null);
   assert.equal(connectTrialNotice(online, null, last), null);
+});
+
+test("Connect is offered only to servers that never used it", () => {
+  const fresh = { available: true, enabled: false, slug: null };
+  assert.equal(canOfferConnect(fresh), true);
+  assert.equal(canOfferConnect({ ...fresh, enabled: true, slug: "home" }), false);
+  assert.equal(canOfferConnect({ ...fresh, slug: "home" }), false);
+  assert.equal(canOfferConnect({ ...fresh, available: false }), false);
+  assert.equal(canOfferConnect(undefined), false);
 });

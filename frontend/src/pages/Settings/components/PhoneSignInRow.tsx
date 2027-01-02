@@ -6,6 +6,7 @@ import { ModalShell } from "../../../components/PlaylistModals";
 import { QrCode } from "../../../components/QrCode";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useToast } from "../../../contexts/ToastContext";
+import { useConnectOffer } from "../../../hooks/useConnectOffer.ts";
 import { SettingsLink } from "../../../navigation/settingsRoute";
 import { queryKeys } from "../../../queryClient.ts";
 import { authClient } from "../../../utils/api/clients/auth.ts";
@@ -53,6 +54,7 @@ function PhoneSignInDialog({
   const sessions = useQuery({ ...mySessionsQuery(userId), refetchInterval: 2000 });
   const ids = sessions.data?.sessions.map(({ id }) => id) ?? [];
   const [before] = useState(ids);
+  const { offer } = useConnectOffer(!anywhere);
   const signedIn = ids.some((id) => !before.includes(id));
   useEffect(() => {
     if (!signedIn) return;
@@ -69,6 +71,14 @@ function PhoneSignInDialog({
       <div className="phone-sign-in">
         <PhoneSignInCode link={link} />
       </div>
+      {offer ? (
+        <p className="phone-sign-in__offer">
+          Want this to work away from home?{" "}
+          <SettingsLink to="connect" className="settings-link" onClick={onClose}>
+            Try Connect free
+          </SettingsLink>
+        </p>
+      ) : null}
     </ModalShell>
   );
 }

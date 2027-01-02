@@ -6,6 +6,11 @@ type Trial = { status: string; currentPeriodEnd: number | null };
 export const isConnectOn = (connect: Connect | undefined) =>
   Boolean(connect?.available && connect.enabled);
 
+// Turning Connect off keeps its address, so a saved one means this server already tried it.
+export const canOfferConnect = (
+  connect: (Pick<Connect, "available" | "enabled"> & { slug: string | null }) | undefined,
+) => Boolean(connect?.available && !connect.enabled && !connect.slug);
+
 export function connectTrialNotice(
   connect: Connect | undefined,
   trial: Trial | null | undefined,
